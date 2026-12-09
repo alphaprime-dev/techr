@@ -1,12 +1,30 @@
 /// Volume Ratio (VR)
 pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
-    let mut result = vec![None; len];
-
     if len != volumes.len() || period == 0 || len <= period {
-        return result;
+        return vec![None; len];
     }
 
+    // Each bucket stays below the largest consecutive integer representable by f64.
+    let limit = (1_u64 << f64::MANTISSA_DIGITS) as f64 / period as f64;
+    if volumes
+        .iter()
+        .flatten()
+        .all(|&volume| volume >= 0.0 && volume < limit && volume.fract() == 0.0)
+    {
+        volume_ratio::<false>(closes, volumes, period)
+    } else {
+        volume_ratio::<true>(closes, volumes, period)
+    }
+}
+
+fn volume_ratio<const COMPENSATE: bool>(
+    closes: &[Option<f64>],
+    volumes: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let len = closes.len();
+    let mut result = vec![None; len];
     let mut window: Vec<Option<[f64; 3]>> = vec![None; period];
     let mut up = VolumeSum::default();
     let mut down = VolumeSum::default();
@@ -16,9 +34,9 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
     for i in 1..len {
         let slot = &mut window[(i - 1) % period];
         if let Some([outgoing_up, outgoing_down, outgoing_flat]) = slot.take() {
-            up.remove(outgoing_up);
-            down.remove(outgoing_down);
-            flat.remove(outgoing_flat);
+            up.remove::<COMPENSATE>(outgoing_up);
+            down.remove::<COMPENSATE>(outgoing_down);
+            flat.remove::<COMPENSATE>(outgoing_flat);
             valid_count -= 1;
         }
 
@@ -34,16 +52,16 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
             [0.0, 0.0, volume]
         };
         *slot = Some([up_volume, down_volume, flat_volume]);
-        up.add(up_volume);
-        down.add(down_volume);
-        flat.add(flat_volume);
+        up.add::<COMPENSATE>(up_volume);
+        down.add::<COMPENSATE>(down_volume);
+        flat.add::<COMPENSATE>(flat_volume);
         valid_count += 1;
 
         if valid_count == period {
-            let half_flat = flat.total() * 0.5;
-            let denominator = down.total() + half_flat;
+            let half_flat = flat.total::<COMPENSATE>() * 0.5;
+            let denominator = down.total::<COMPENSATE>() + half_flat;
             if denominator != 0.0 {
-                result[i] = Some((up.total() + half_flat) / denominator * 100.0);
+                result[i] = Some((up.total::<COMPENSATE>() + half_flat) / denominator * 100.0);
             }
         }
     }
@@ -59,15 +77,19 @@ struct VolumeSum {
 }
 
 impl VolumeSum {
-    fn add(&mut self, volume: f64) {
-        if volume != 0.0 {
+    fn add<const COMPENSATE: bool>(&mut self, volume: f64) {
+        if !COMPENSATE {
+            self.sum += volume;
+        } else if volume != 0.0 {
             self.nonzero_count += 1;
             self.accumulate(volume);
         }
     }
 
-    fn remove(&mut self, volume: f64) {
-        if volume != 0.0 {
+    fn remove<const COMPENSATE: bool>(&mut self, volume: f64) {
+        if !COMPENSATE {
+            self.sum -= volume;
+        } else if volume != 0.0 {
             self.nonzero_count -= 1;
             if self.nonzero_count == 0 {
                 *self = Self::default();
@@ -77,8 +99,12 @@ impl VolumeSum {
         }
     }
 
-    fn total(&self) -> f64 {
-        self.sum + self.correction
+    fn total<const COMPENSATE: bool>(&self) -> f64 {
+        if COMPENSATE {
+            self.sum + self.correction
+        } else {
+            self.sum
+        }
     }
 
     fn accumulate(&mut self, volume: f64) {
