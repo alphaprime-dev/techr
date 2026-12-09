@@ -118,7 +118,7 @@ jobs:
   build-macos:
     if: needs.prepare.outputs.release_needed == 'true'
     needs: prepare
-    runs-on: macos-14
+    runs-on: macos-26
     defaults:
       run:
         shell: bash
