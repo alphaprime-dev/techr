@@ -12,7 +12,7 @@ pub fn cmf(
         || len != closes.len()
         || len != volumes.len()
         || len < period
-        || period <= 1
+        || period == 0
     {
         return cmf;
     }
@@ -34,8 +34,12 @@ pub fn cmf(
         sum_money_flow -= slot.0;
         sum_volume -= slot.1;
 
-        let (Some(high), Some(low), Some(close), Some(volume)) = (*high, *low, *close, *volume)
-        else {
+        let (Some(high), Some(low), Some(close), Some(volume)) = (
+            *high,
+            *low,
+            *close,
+            volume.filter(|volume| volume.is_finite()),
+        ) else {
             *slot = (0.0, 0.0);
             valid_start = i + 1;
             continue;
@@ -120,6 +124,34 @@ mod tests {
         let result = cmf(&highs, &lows, &closes, &volumes, 2);
 
         assert_eq!(result, vec![None, Some(0.0), None, None, Some(0.0)]);
+    }
+
+    #[test]
+    fn test_cmf_period_one_reports_each_bar() {
+        let highs = [Some(2.0); 3];
+        let lows = [Some(0.0); 3];
+        let closes = [2.0, 2.0, 0.0].map(Some);
+        let volumes = [100.0, 0.0, 100.0].map(Some);
+
+        assert_eq!(
+            cmf(&highs, &lows, &closes, &volumes, 1),
+            [Some(1.0), Some(0.0), Some(-1.0)]
+        );
+    }
+
+    #[test]
+    fn test_cmf_recovers_when_nonfinite_volume_leaves_the_window() {
+        let highs = [Some(2.0); 6];
+        let lows = [Some(0.0); 6];
+        let closes = highs;
+
+        for missing_volume in [f64::NAN, f64::INFINITY] {
+            let volumes = [100.0, 100.0, missing_volume, 0.0, 0.0, 100.0].map(Some);
+            assert_eq!(
+                cmf(&highs, &lows, &closes, &volumes, 2),
+                [None, Some(1.0), None, None, Some(0.0), Some(1.0)]
+            );
+        }
     }
 
     #[test]
