@@ -9,109 +9,58 @@ pub fn psar(
     let len = highs.len();
     let mut psar = vec![None; len];
 
-    if len != lows.len() || len != closes.len() || len < 3 {
+    if len != lows.len() || len != closes.len() {
         return psar;
     }
 
-    let mut direction = None;
-    let mut extreme_point = None;
-    let mut current_psar = None;
-    let mut acceleration_factor = initial_acceleration_factor;
-    let mut last_valid_highs = [0.0; 2];
-    let mut last_valid_lows = [0.0; 2];
-    let mut last_valid_count = 0usize;
-    let mut emitted_points = 0usize;
+    // Close presence gates the seed, while directional movement uses only highs and lows.
+    let seed = (1..len).find_map(|i| {
+        closes[i - 1]?;
+        closes[i]?;
+        Some((i, highs[i - 1]?, lows[i - 1]?, highs[i]?, lows[i]?))
+    });
+    let Some((start, first_high, first_low, second_high, second_low)) = seed else {
+        return psar;
+    };
 
-    for i in 1..len {
-        if direction.is_none() {
-            let (
-                Some(prev_close),
-                Some(close),
-                Some(prev_low),
-                Some(low),
-                Some(prev_high),
-                Some(high),
-            ) = (
-                closes[i - 1],
-                closes[i],
-                lows[i - 1],
-                lows[i],
-                highs[i - 1],
-                highs[i],
-            )
-            else {
-                continue;
-            };
+    let up_move = (second_high - first_high).max(0.0);
+    let down_move = (first_low - second_low).max(0.0);
+    let mut is_long = up_move >= down_move;
+    let mut extreme = if is_long { second_high } else { second_low };
+    let mut sar = if is_long { first_low } else { first_high };
+    let mut af = initial_acceleration_factor;
+    let mut previous = [(first_high, first_low), (second_high, second_low)];
+    let mut has_output = false;
 
-            let next_direction = (close > prev_close) as usize;
-            direction = Some(next_direction);
-            extreme_point = Some(if next_direction == 1 { high } else { low });
-            current_psar = Some(if next_direction == 1 {
-                prev_low
-            } else {
-                prev_high
-            });
-            last_valid_highs = [prev_high, high];
-            last_valid_lows = [prev_low, low];
-            last_valid_count = 2;
-            continue;
-        }
-
-        let (
-            Some(high),
-            Some(low),
-            Some(mut psar_point),
-            Some(mut current_extreme),
-            Some(mut current_direction),
-        ) = (highs[i], lows[i], current_psar, extreme_point, direction)
-        else {
+    for i in start + 1..len {
+        let (Some(high), Some(low)) = (highs[i], lows[i]) else {
             continue;
         };
 
-        psar_point += acceleration_factor * (current_extreme - psar_point);
-
-        if emitted_points > 0 && last_valid_count == 2 {
-            psar_point = if current_direction == 1 {
-                psar_point.min(last_valid_lows[0].min(last_valid_lows[1]))
+        sar += af * (extreme - sar);
+        if has_output {
+            let [(older_high, older_low), (prev_high, prev_low)] = previous;
+            sar = if is_long {
+                sar.min(older_low.min(prev_low))
             } else {
-                psar_point.max(last_valid_highs[0].max(last_valid_highs[1]))
+                sar.max(older_high.max(prev_high))
             };
         }
 
-        let is_direction_changed = if current_direction == 1 {
-            low < psar_point
-        } else {
-            high > psar_point
-        };
-
-        if is_direction_changed {
-            current_direction = 1 - current_direction;
-            psar_point = current_extreme;
-            current_extreme = if current_direction == 1 { high } else { low };
-            acceleration_factor = initial_acceleration_factor;
-        } else if (current_direction == 1 && high > current_extreme)
-            || (current_direction == 0 && low < current_extreme)
-        {
-            current_extreme = if current_direction == 1 { high } else { low };
-            acceleration_factor = (acceleration_factor + increment).min(max_acceleration_factor);
+        let reverses = if is_long { low < sar } else { high > sar };
+        if reverses {
+            is_long = !is_long;
+            sar = extreme;
+            extreme = if is_long { high } else { low };
+            af = initial_acceleration_factor;
+        } else if (is_long && high > extreme) || (!is_long && low < extreme) {
+            extreme = if is_long { high } else { low };
+            af = (af + increment).min(max_acceleration_factor);
         }
 
-        current_psar = Some(psar_point);
-        extreme_point = Some(current_extreme);
-        direction = Some(current_direction);
-        psar[i] = Some(psar_point);
-        emitted_points += 1;
-
-        if last_valid_count < 2 {
-            last_valid_highs[last_valid_count] = high;
-            last_valid_lows[last_valid_count] = low;
-            last_valid_count += 1;
-        } else {
-            last_valid_highs[0] = last_valid_highs[1];
-            last_valid_highs[1] = high;
-            last_valid_lows[0] = last_valid_lows[1];
-            last_valid_lows[1] = low;
-        }
+        psar[i] = Some(sar);
+        previous = [previous[1], (high, low)];
+        has_output = true;
     }
 
     psar
@@ -155,8 +104,59 @@ mod tests {
     }
 
     #[test]
+    fn test_psar_starts_at_the_third_bar_and_reverses_on_strict_crosses() {
+        let highs = [11.0, 12.0, 13.0, 14.0, 15.0].map(Some);
+        let lows = [Some(9.0); 5];
+        let closes = [Some(10.0); 5];
+
+        let result = psar(&highs, &lows, &closes, 0.02, 0.02, 0.2);
+
+        assert_eq!(result, [None, None, Some(12.0), Some(9.0), Some(9.0)]);
+    }
+
+    #[test]
+    fn test_psar_seeds_from_directional_movement() {
+        let closes = [Some(10.0); 3];
+        for (highs, lows, expected) in [
+            ([11.0, 12.0, 11.0], [9.0, 7.0, 6.0], 7.0),
+            ([11.0, 12.0, 13.0], [9.0, 8.0, 10.0], 9.06),
+        ] {
+            let result = psar(&highs.map(Some), &lows.map(Some), &closes, 0.02, 0.02, 0.2);
+            assert_eq!(round_vec(result, 8), [None, None, Some(expected)]);
+        }
+    }
+
+    #[test]
+    fn test_psar_caps_and_resets_acceleration_on_reversal() {
+        let highs = [
+            11.0, 12.0, 20.0, 17.0, 16.0, 13.0, 14.0, 12.0, 11.0, 18.0, 19.0, 20.0,
+        ]
+        .map(Some);
+        let lows = [
+            9.0, 10.0, 12.0, 13.0, 12.0, 8.0, 7.0, 6.0, 5.0, 10.0, 11.0, 12.0,
+        ]
+        .map(Some);
+        let closes = [Some(11.0); 12];
+
+        let result = psar(&highs, &lows, &closes, 0.07, 0.03, 0.1);
+
+        let expected = [None, None]
+            .into_iter()
+            .chain(
+                [
+                    9.09, 10.0, 11.0, 20.0, 19.64, 18.376, 17.1384, 5.0, 5.0, 6.4,
+                ]
+                .map(Some),
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(round_vec(result, 8), expected);
+    }
+
+    #[test]
     fn test_psar_gap_preserves_state_and_resumes_without_reseed() {
-        let highs = vec![
+        let highs = [
+            Some(20.0),
+            Some(21.0),
             Some(10.0),
             Some(11.0),
             Some(12.0),
@@ -164,18 +164,13 @@ mod tests {
             Some(13.0),
             Some(14.0),
         ];
-        let lows = vec![
-            Some(8.0),
+        let lows = highs.map(|high| high.map(|price| price - 2.0));
+        let closes = [
+            Some(19.0),
+            None,
             Some(9.0),
             Some(10.0),
             None,
-            Some(11.0),
-            Some(12.0),
-        ];
-        let closes = vec![
-            Some(9.0),
-            Some(10.0),
-            Some(11.0),
             None,
             Some(12.0),
             Some(13.0),
@@ -186,6 +181,8 @@ mod tests {
         assert_eq!(
             result,
             vec![
+                None,
+                None,
                 None,
                 None,
                 Some(8.06),
