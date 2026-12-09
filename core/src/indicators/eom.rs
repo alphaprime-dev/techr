@@ -35,17 +35,20 @@ pub fn eom_line(
         return vec![None; len];
     }
 
-    let raw_values = (0..len).map(|i| {
-        let previous = i.checked_sub(1)?;
-        raw_eom(
-            highs[previous]?,
-            lows[previous]?,
-            highs[i]?,
-            lows[i]?,
-            volumes[i]?,
-            scale,
-        )
-    });
+    let mut previous_midpoint = None;
+    let raw_values = highs
+        .iter()
+        .zip(lows)
+        .zip(volumes)
+        .map(|((&high, &low), &volume)| {
+            let (Some(high), Some(low)) = (high, low) else {
+                previous_midpoint = None;
+                return None;
+            };
+            let midpoint = (high + low) / 2.0;
+            let previous = previous_midpoint.replace(midpoint)?;
+            raw_eom(midpoint - previous, high - low, volume?, scale)
+        });
     eom_sma(raw_values, period)
 }
 
@@ -56,40 +59,33 @@ fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) ->
         return result;
     }
 
-    let mut window = vec![None; period];
+    let mut window = vec![0.0; period];
     let mut sum = 0.0;
-    let mut valid_count = 0;
+    let mut valid_start = 0;
+    let mut slot_index = 0;
 
-    for (i, value) in values.enumerate() {
-        let slot = &mut window[i % period];
-        if let Some(outgoing) = *slot {
-            sum -= outgoing;
-            valid_count -= 1;
+    for (i, (value, result)) in values.zip(&mut result).enumerate() {
+        let slot = &mut window[slot_index];
+        slot_index += 1;
+        if slot_index == period {
+            slot_index = 0;
         }
-
-        *slot = value;
-        if let Some(raw) = value {
-            sum += raw;
-            valid_count += 1;
-        }
-
-        if valid_count == period {
-            result[i] = Some(sum / period as f64);
+        sum -= *slot;
+        *slot = value.unwrap_or(0.0);
+        if let Some(value) = value {
+            sum += value;
+            if i + 1 - valid_start >= period {
+                *result = Some(sum / period as f64);
+            }
+        } else {
+            valid_start = i + 1;
         }
     }
 
     result
 }
 
-fn raw_eom(
-    prev_high: f64,
-    prev_low: f64,
-    high: f64,
-    low: f64,
-    volume: f64,
-    scale: f64,
-) -> Option<f64> {
-    let range = high - low;
+fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
     if range == 0.0 || volume == 0.0 {
         return Some(0.0);
     }
@@ -99,7 +95,6 @@ fn raw_eom(
         return Some(0.0);
     }
 
-    let distance = (high + low) / 2.0 - (prev_high + prev_low) / 2.0;
     let raw = distance / box_ratio;
     raw.is_finite().then_some(raw)
 }

@@ -1,5 +1,3 @@
-use crate::utils::calc_clv;
-
 pub fn cmf(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -19,47 +17,48 @@ pub fn cmf(
         return cmf;
     }
 
-    let mut window: Vec<Option<(f64, f64)>> = vec![None; period];
+    let mut window = vec![(0.0, 0.0); period];
     let mut sum_money_flow = 0.0;
     let mut sum_volume = 0.0;
-    let mut valid_count = 0;
-    let mut zero_volume_run = 0;
+    let mut valid_start = 0;
+    let mut last_nonzero_volume_end = 0;
+    let mut slot_index = 0;
 
-    for i in 0..len {
-        let slot = &mut window[i % period];
-        if let Some((money_flow, volume)) = slot.take() {
-            sum_money_flow -= money_flow;
-            sum_volume -= volume;
-            valid_count -= 1;
+    let rows = highs.iter().zip(lows).zip(closes).zip(volumes);
+    for (i, ((((high, low), close), volume), result)) in rows.zip(&mut cmf).enumerate() {
+        let slot = &mut window[slot_index];
+        slot_index += 1;
+        if slot_index == period {
+            slot_index = 0;
         }
+        sum_money_flow -= slot.0;
+        sum_volume -= slot.1;
 
-        let (Some(high), Some(low), Some(close), Some(volume)) =
-            (highs[i], lows[i], closes[i], volumes[i])
+        let (Some(high), Some(low), Some(close), Some(volume)) = (*high, *low, *close, *volume)
         else {
-            zero_volume_run = 0;
+            *slot = (0.0, 0.0);
+            valid_start = i + 1;
             continue;
         };
-        let money_flow = if high > low {
-            calc_clv(high, low, close) * volume
+        let range = high - low;
+        let flow = if range > 0.0 {
+            ((close - low) - (high - close)) / range * volume
         } else {
             0.0
         };
-        *slot = Some((money_flow, volume));
-        sum_money_flow += money_flow;
+        *slot = (flow, volume);
+        sum_money_flow += flow;
         sum_volume += volume;
-        valid_count += 1;
-        zero_volume_run = if volume == 0.0 {
-            zero_volume_run + 1
-        } else {
-            0
-        };
+        if volume != 0.0 {
+            last_nonzero_volume_end = i + 1;
+        }
 
-        if valid_count == period {
-            if zero_volume_run >= period {
+        if i + 1 - valid_start >= period {
+            if last_nonzero_volume_end <= i + 1 - period {
                 sum_money_flow = 0.0;
                 sum_volume = 0.0;
             }
-            cmf[i] = Some(if sum_volume > 0.0 {
+            *result = Some(if sum_volume > 0.0 {
                 sum_money_flow / sum_volume
             } else {
                 0.0
