@@ -2,7 +2,7 @@ pub fn psl(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut result = vec![None; len];
 
-    if len <= period || period <= 1 {
+    if len <= period || period == 0 {
         return result;
     }
 
@@ -80,6 +80,16 @@ mod tests {
         assert_eq!(
             result,
             vec![None, None, Some(100.0), None, None, None, Some(50.0)]
+        );
+    }
+
+    #[test]
+    fn test_psl_period_one_counts_only_strict_increases() {
+        let closes = [1.0, 2.0, 2.0, 1.0, 2.0].map(Some);
+
+        assert_eq!(
+            psl(&closes, 1),
+            [None, Some(100.0), Some(0.0), Some(0.0), Some(100.0)]
         );
     }
 }

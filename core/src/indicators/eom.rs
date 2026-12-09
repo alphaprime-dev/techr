@@ -1,5 +1,3 @@
-use crate::indicators::sma::sma;
-
 pub fn eom(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -9,7 +7,7 @@ pub fn eom(
     scale: f64,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     let eom_line = eom_line(highs, lows, volumes, period, scale);
-    let signal = sma(&eom_line, signal_period);
+    let signal = eom_sma(eom_line.iter().copied(), signal_period);
 
     (eom_line, signal)
 }
@@ -22,8 +20,7 @@ pub fn eom_signal(
     signal_period: usize,
     scale: f64,
 ) -> Vec<Option<f64>> {
-    let eom_line = eom_line(highs, lows, volumes, period, scale);
-    sma(&eom_line, signal_period)
+    eom(highs, lows, volumes, period, signal_period, scale).1
 }
 
 pub fn eom_line(
@@ -34,36 +31,77 @@ pub fn eom_line(
     scale: f64,
 ) -> Vec<Option<f64>> {
     let len = highs.len();
-    if len < 2 || len != lows.len() || len != volumes.len() {
+    if len != lows.len() || len != volumes.len() || len <= period {
         return vec![None; len];
     }
 
-    let mut eom_values = vec![None; len];
-    for i in 1..len {
-        let (Some(high), Some(low), Some(prev_high), Some(prev_low), Some(volume)) =
-            (highs[i], lows[i], highs[i - 1], lows[i - 1], volumes[i])
-        else {
-            continue;
-        };
+    let raw_values = (0..len).map(|i| {
+        let previous = i.checked_sub(1)?;
+        raw_eom(
+            highs[previous]?,
+            lows[previous]?,
+            highs[i]?,
+            lows[i]?,
+            volumes[i]?,
+            scale,
+        )
+    });
+    eom_sma(raw_values, period)
+}
 
-        let high_low_avg = (high + low) / 2.0;
-        let prev_high_low_avg = (prev_high + prev_low) / 2.0;
-        let distance_moved = high_low_avg - prev_high_low_avg;
+fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) -> Vec<Option<f64>> {
+    let len = values.len();
+    let mut result = vec![None; len];
+    if period == 0 || len < period {
+        return result;
+    }
 
-        let high_low_diff = high - low;
-        if high_low_diff == 0.0 || volume == 0.0 {
-            continue;
+    let mut window = vec![None; period];
+    let mut sum = 0.0;
+    let mut valid_count = 0;
+
+    for (i, value) in values.enumerate() {
+        let slot = &mut window[i % period];
+        if let Some(outgoing) = *slot {
+            sum -= outgoing;
+            valid_count -= 1;
         }
 
-        let box_ratio = (volume / scale) / high_low_diff;
-        let eom_point = distance_moved / box_ratio;
+        *slot = value;
+        if let Some(raw) = value {
+            sum += raw;
+            valid_count += 1;
+        }
 
-        if eom_point.is_finite() {
-            eom_values[i] = Some(eom_point);
+        if valid_count == period {
+            result[i] = Some(sum / period as f64);
         }
     }
 
-    sma(&eom_values, period)
+    result
+}
+
+fn raw_eom(
+    prev_high: f64,
+    prev_low: f64,
+    high: f64,
+    low: f64,
+    volume: f64,
+    scale: f64,
+) -> Option<f64> {
+    let range = high - low;
+    if range == 0.0 || volume == 0.0 {
+        return Some(0.0);
+    }
+
+    let box_ratio = (volume / scale) / range;
+    if box_ratio == 0.0 {
+        return Some(0.0);
+    }
+
+    let distance = (high + low) / 2.0 - (prev_high + prev_low) / 2.0;
+    let raw = distance / box_ratio;
+    raw.is_finite().then_some(raw)
 }
 
 #[cfg(test)]
@@ -122,55 +160,65 @@ mod tests {
 
     #[test]
     fn test_eom_gap_invalidates_sma_window_until_full_valid_window_returns() {
-        let highs = vec![
+        let highs = [
             Some(10.0),
             Some(12.0),
             Some(14.0),
             None,
             Some(16.0),
             Some(18.0),
+            Some(20.0),
+            Some(22.0),
+            Some(24.0),
+            Some(26.0),
         ];
-        let lows = vec![
-            Some(8.0),
-            Some(10.0),
-            Some(12.0),
-            None,
-            Some(14.0),
-            Some(16.0),
-        ];
-        let volumes = vec![
-            Some(100.0),
-            Some(100.0),
-            Some(100.0),
-            None,
-            Some(100.0),
-            Some(100.0),
-        ];
+        let lows = highs.map(|high| high.map(|price| price - 2.0));
+        let mut volumes = [Some(100.0); 10];
+        volumes[7] = None;
 
         let result = eom_line(&highs, &lows, &volumes, 2, 100.0);
 
-        assert_eq!(result, vec![None, None, Some(4.0), None, None, None]);
+        assert_eq!(
+            result,
+            [
+                None,
+                None,
+                Some(4.0),
+                None,
+                None,
+                None,
+                Some(4.0),
+                None,
+                None,
+                Some(4.0)
+            ]
+        );
     }
 
     #[test]
-    fn test_eom_flat_candles_fail_closed_instead_of_emitting_nan() {
-        let highs = vec![Some(10.0); 4];
-        let lows = vec![Some(10.0); 4];
-        let volumes = vec![Some(1000.0); 4];
+    fn test_eom_uses_flat_and_zero_volume_bars_in_aligned_windows() {
+        let highs = [10.0, 12.0, 14.0, 16.0, 18.0, 22.0].map(Some);
+        let lows = [8.0, 10.0, 14.0, 14.0, 16.0, 20.0].map(Some);
+        let volumes = [100.0, 100.0, 100.0, 100.0, 0.0, 100.0].map(Some);
 
         let result = eom_line(&highs, &lows, &volumes, 2, 100.0);
 
-        assert_eq!(result, vec![None, None, None, None]);
+        assert_eq!(
+            result,
+            [None, None, Some(2.0), Some(1.0), Some(1.0), Some(4.0)]
+        );
     }
 
     #[test]
-    fn test_eom_zero_volume_fails_closed_instead_of_emitting_inf() {
-        let highs = vec![Some(10.0), Some(11.0), Some(12.0), Some(13.0)];
-        let lows = vec![Some(9.0), Some(10.0), Some(11.0), Some(12.0)];
-        let volumes = vec![Some(1000.0), Some(0.0), Some(1000.0), Some(1000.0)];
+    fn test_eom_period_one_preserves_small_raw_values_following_a_large_value() {
+        let highs = [2.0, 3.0, 4.0, 5.0].map(Some);
+        let lows = [0.0, 1.0, 2.0, 3.0].map(Some);
+        let volumes = [1.0, 2.0_f64.powi(-54), 2.0, 2.0].map(Some);
 
-        let result = eom_line(&highs, &lows, &volumes, 2, 100.0);
+        let (line, signal) = eom(&highs, &lows, &volumes, 1, 1, 1.0);
 
-        assert_eq!(result, vec![None, None, None, Some(0.1)]);
+        let expected = [None, Some(2.0_f64.powi(55)), Some(1.0), Some(1.0)];
+        assert_eq!(line, expected);
+        assert_eq!(signal, expected);
     }
 }

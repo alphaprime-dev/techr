@@ -19,42 +19,51 @@ pub fn cmf(
         return cmf;
     }
 
-    let mut money_flow_values = vec![0.0; len];
-    let mut volume_values = vec![0.0; len];
-    let mut valid = vec![false; len];
+    let mut window: Vec<Option<(f64, f64)>> = vec![None; period];
     let mut sum_money_flow = 0.0;
     let mut sum_volume = 0.0;
-    let mut valid_count = 0usize;
+    let mut valid_count = 0;
+    let mut zero_volume_run = 0;
 
     for i in 0..len {
-        if let (Some(high), Some(low), Some(close), Some(volume)) =
-            (highs[i], lows[i], closes[i], volumes[i])
-        {
-            let money_flow = calc_clv(high, low, close) * volume;
-            money_flow_values[i] = money_flow;
-            volume_values[i] = volume;
-            valid[i] = true;
-            sum_money_flow += money_flow;
-            sum_volume += volume;
-            valid_count += 1;
+        let slot = &mut window[i % period];
+        if let Some((money_flow, volume)) = slot.take() {
+            sum_money_flow -= money_flow;
+            sum_volume -= volume;
+            valid_count -= 1;
         }
 
-        if i >= period {
-            sum_money_flow -= money_flow_values[i - period];
-            sum_volume -= volume_values[i - period];
-            valid_count -= valid[i - period] as usize;
-        }
+        let (Some(high), Some(low), Some(close), Some(volume)) =
+            (highs[i], lows[i], closes[i], volumes[i])
+        else {
+            zero_volume_run = 0;
+            continue;
+        };
+        let money_flow = if high > low {
+            calc_clv(high, low, close) * volume
+        } else {
+            0.0
+        };
+        *slot = Some((money_flow, volume));
+        sum_money_flow += money_flow;
+        sum_volume += volume;
+        valid_count += 1;
+        zero_volume_run = if volume == 0.0 {
+            zero_volume_run + 1
+        } else {
+            0
+        };
 
         if valid_count == period {
-            cmf[i] = if sum_volume == 0.0 {
-                if i == period - 1 {
-                    None
-                } else {
-                    Some(0.0)
-                }
+            if zero_volume_run >= period {
+                sum_money_flow = 0.0;
+                sum_volume = 0.0;
+            }
+            cmf[i] = Some(if sum_volume > 0.0 {
+                sum_money_flow / sum_volume
             } else {
-                Some(sum_money_flow / sum_volume)
-            };
+                0.0
+            });
         }
     }
 
@@ -112,5 +121,39 @@ mod tests {
         let result = cmf(&highs, &lows, &closes, &volumes, 2);
 
         assert_eq!(result, vec![None, Some(0.0), None, None, Some(0.0)]);
+    }
+
+    #[test]
+    fn test_cmf_returns_zero_for_the_first_and_later_zero_volume_windows() {
+        let highs = [Some(2.0); 7];
+        let lows = [Some(0.0); 7];
+        let closes = [0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 0.0].map(Some);
+        let volumes = [0.0, 0.0, 0.1, 0.2, 0.0, 0.0, 1.0].map(Some);
+
+        assert_eq!(
+            cmf(&highs, &lows, &closes, &volumes, 2),
+            [
+                None,
+                Some(0.0),
+                Some(1.0),
+                Some(1.0),
+                Some(1.0),
+                Some(0.0),
+                Some(-1.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn test_cmf_counts_volume_but_no_money_flow_for_nonpositive_ranges() {
+        let highs = [2.0, 1.0, 1.0].map(Some);
+        let lows = [0.0, 1.0, 3.0].map(Some);
+        let closes = [2.0, 2.0, 3.0].map(Some);
+        let volumes = [Some(1.0); 3];
+
+        assert_eq!(
+            cmf(&highs, &lows, &closes, &volumes, 2),
+            [None, Some(0.5), Some(0.0)]
+        );
     }
 }
