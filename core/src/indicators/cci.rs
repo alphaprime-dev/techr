@@ -41,47 +41,64 @@ pub fn cci_line(
         }
     }
 
-    let mut valid_count = 0usize;
+    // Expired prices must not contribute rounding errors to the window mean.
+    let mut previous_suffixes = vec![0.0; period];
+    let mut previous_origin = 0.0;
+    let mut valid_start = 0usize;
     let mut same_price_count = 0usize;
 
-    for i in 0..len {
-        if valid_typical_prices[i] {
-            valid_count += 1;
-            same_price_count = if i > 0 && typical_prices[i] == typical_prices[i - 1] {
-                same_price_count + 1
+    for (block_index, block) in typical_prices.chunks(period).enumerate() {
+        let block_start = block_index * period;
+        let origin = block[0];
+        let mut prefix = 0.0;
+        for (offset, &price) in block.iter().enumerate() {
+            let i = block_start + offset;
+            prefix += price - origin;
+            if valid_typical_prices[i] {
+                same_price_count = if i > 0 && price == typical_prices[i - 1] {
+                    same_price_count + 1
+                } else {
+                    1
+                };
             } else {
-                1
-            };
-        } else {
-            same_price_count = 0;
-        }
+                valid_start = i + 1;
+                same_price_count = 0;
+            }
 
-        if i >= period && valid_typical_prices[i - period] {
-            valid_count -= 1;
-        }
+            if i + 1 - valid_start < period || same_price_count >= period {
+                continue;
+            }
 
-        if i < period - 1 || valid_count != period || same_price_count >= period {
-            continue;
-        }
+            let tail = previous_suffixes.get(offset + 1).map_or(0.0, |suffix| {
+                suffix + (previous_origin - origin) * (period - offset - 1) as f64
+            });
+            let sma_tp = origin + (tail + prefix) / period as f64;
+            let window = &typical_prices[i + 1 - period..=i];
+            let mut deviations = [0.0; 4];
+            let mut chunks = window.chunks_exact(4);
+            for chunk in &mut chunks {
+                for (sum, value) in deviations.iter_mut().zip(chunk) {
+                    *sum += (value - sma_tp).abs();
+                }
+            }
+            let mean_deviation = (deviations.iter().sum::<f64>()
+                + chunks
+                    .remainder()
+                    .iter()
+                    .map(|value| (value - sma_tp).abs())
+                    .sum::<f64>())
+                / period as f64;
 
-        let window = &typical_prices[i + 1 - period..=i];
-        let mut sums = [0.0; 4];
-        let mut chunks = window.chunks_exact(4);
-        for chunk in &mut chunks {
-            for (sum, value) in sums.iter_mut().zip(chunk) {
-                *sum += value;
+            if mean_deviation != 0.0 {
+                result[i] = Some((price - sma_tp) / (0.015 * mean_deviation));
             }
         }
-        let sma_tp =
-            (sums.iter().sum::<f64>() + chunks.remainder().iter().sum::<f64>()) / period as f64;
-        let mean_deviation = window
-            .iter()
-            .map(|&value| (value - sma_tp).abs())
-            .sum::<f64>()
-            / period as f64;
 
-        if mean_deviation != 0.0 {
-            result[i] = Some((typical_prices[i] - sma_tp) / (0.015 * mean_deviation));
+        previous_origin = block[block.len() - 1];
+        let mut suffix = 0.0;
+        for (slot, &price) in previous_suffixes.iter_mut().zip(block).rev() {
+            suffix += price - previous_origin;
+            *slot = suffix;
         }
     }
 

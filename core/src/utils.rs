@@ -278,29 +278,31 @@ pub fn rolling_mean_stddev_strict(
     let inverse_counts: Vec<_> = (0..=period)
         .map(|count| 1.0 / count.max(1) as f64)
         .collect();
+    let inverse_period = inverse_counts[period];
     let mut previous_suffixes = vec![PriceMoments::default(); period];
+    let mut next_suffixes = vec![PriceMoments::default(); period];
     for (block_index, block) in data.chunks(period).enumerate() {
         let block_start = block_index * period;
         let mut prefix = PriceMoments::default();
+        let mut suffix = PriceMoments::default();
         for (offset, &value) in block.iter().enumerate() {
             prefix.add(value, &inverse_counts);
+            let reverse = block.len() - 1 - offset;
+            suffix.add(block[reverse], &inverse_counts);
+            next_suffixes[reverse] = suffix;
             let tail = previous_suffixes
                 .get(offset + 1)
                 .copied()
                 .unwrap_or_default();
-            let window = tail.combine(prefix, &inverse_counts);
-            if window.count == period {
+            if tail.count + prefix.count == period {
+                let window = tail.combine(prefix, inverse_period);
                 let i = block_start + offset;
                 means[i] = Some(window.origin + window.mean_offset);
                 stddevs[i] = Some((window.m2 / period as f64).max(0.0).sqrt());
             }
         }
 
-        let mut suffix = PriceMoments::default();
-        for (slot, &value) in previous_suffixes.iter_mut().zip(block).rev() {
-            suffix.add(value, &inverse_counts);
-            *slot = suffix;
-        }
+        std::mem::swap(&mut previous_suffixes, &mut next_suffixes);
     }
 
     (means, stddevs)
@@ -330,7 +332,7 @@ impl PriceMoments {
         self.m2 += delta * (offset - self.mean_offset);
     }
 
-    fn combine(self, other: Self, inverse_counts: &[f64]) -> Self {
+    fn combine(self, other: Self, inverse_count: f64) -> Self {
         if self.count == 0 {
             return other;
         }
@@ -339,7 +341,7 @@ impl PriceMoments {
         }
 
         let count = self.count + other.count;
-        let right_fraction = other.count as f64 * inverse_counts[count];
+        let right_fraction = other.count as f64 * inverse_count;
         let delta = (other.origin - self.origin) + (other.mean_offset - self.mean_offset);
         Self {
             count,

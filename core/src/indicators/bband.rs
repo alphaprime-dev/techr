@@ -31,19 +31,18 @@ fn bband_bands(
     sigma: Option<f64>,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     let sigma = sigma.unwrap_or(2.0);
-    let (means, stddevs) = rolling_mean_stddev_strict(data, period);
+    let (mut upper_band, mut lower_band) = rolling_mean_stddev_strict(data, period);
 
-    means
-        .into_iter()
-        .zip(stddevs)
-        .map(|(mean, stddev)| match (mean, stddev) {
+    for (upper, lower) in upper_band.iter_mut().zip(&mut lower_band) {
+        (*upper, *lower) = match (*upper, *lower) {
             (Some(mean), Some(stddev)) => {
                 let deviation = sigma * stddev;
                 (Some(mean + deviation), Some(mean - deviation))
             }
             _ => (None, None),
-        })
-        .unzip()
+        };
+    }
+    (upper_band, lower_band)
 }
 
 #[cfg(test)]

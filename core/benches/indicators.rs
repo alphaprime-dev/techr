@@ -28,10 +28,12 @@ fn main() {
                 .collect();
             let volume = vec![Some(10_000.0); rows];
 
-            for period in [20, 120] {
-                measure("bband", rows, period, input, || {
-                    black_box(techr_core::bband(black_box(&close), period, Some(2.0)));
-                });
+            for period in [2, 20, 120] {
+                if period != 2 {
+                    measure("bband", rows, period, input, || {
+                        black_box(techr_core::bband(black_box(&close), period, Some(2.0)));
+                    });
+                }
                 measure("cci", rows, period, input, || {
                     black_box(techr_core::cci_line(black_box(&high), &low, &close, period));
                 });
