@@ -1,5 +1,5 @@
 use crate::indicators::sma::sma;
-use crate::utils::{rolling_mean_stddev_strict, round_scalar};
+use crate::utils::rolling_mean_stddev_strict;
 
 pub fn bband(
     data: &[Option<f64>],
@@ -39,10 +39,7 @@ fn bband_bands(
         .map(|(mean, stddev)| match (mean, stddev) {
             (Some(mean), Some(stddev)) => {
                 let deviation = sigma * stddev;
-                (
-                    Some(round_scalar(mean + deviation, 8)),
-                    Some(round_scalar(mean - deviation, 8)),
-                )
+                (Some(mean + deviation), Some(mean - deviation))
             }
             _ => (None, None),
         })
@@ -97,6 +94,26 @@ mod tests {
     }
 
     #[test]
+    fn test_bband_preserves_small_price_crossings() {
+        // Given
+        let mut input = vec![Some(0.0005); 10];
+        input.extend(vec![Some(0.0005002); 9]);
+        input.extend([Some(0.00049987), Some(0.0005)]);
+
+        // When
+        let (upper, _, lower) = bband(&input, 20, Some(2.0));
+
+        // Then
+        assert_eq!(&lower[..19], &[None; 19]);
+        assert!((lower[19].unwrap() - 0.0004998655757).abs() < 1e-13);
+        assert!((upper[19].unwrap() - 0.0005003014243).abs() < 1e-13);
+        assert!(input[19].unwrap() > lower[19].unwrap());
+        assert!(input[20].unwrap() > lower[20].unwrap());
+        assert_eq!(upper, bband_upper(&input, 20, Some(2.0)));
+        assert_eq!(lower, bband_lower(&input, 20, Some(2.0)));
+    }
+
+    #[test]
     fn test_bband_with_interior_gap_invalidates_full_window() {
         let input = vec![Some(1.0), Some(2.0), None, Some(4.0), Some(5.0)];
 
@@ -116,5 +133,18 @@ mod tests {
         assert_eq!(upper, vec![None, None, None, None]);
         assert_eq!(middle, vec![None, None, None, None]);
         assert_eq!(lower, vec![None, None, None, None]);
+    }
+
+    #[test]
+    fn test_bband_keeps_nonzero_variance_at_large_price_levels() {
+        // Given
+        let input = [Some(100_000_000.0), Some(100_000_001.0)].repeat(30);
+
+        // When
+        let (upper, _, lower) = bband(&input, 20, Some(2.0));
+
+        // Then
+        assert_eq!(upper[19..], [Some(100_000_001.5); 41]);
+        assert_eq!(lower[19..], [Some(99_999_999.5); 41]);
     }
 }

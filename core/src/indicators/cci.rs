@@ -41,17 +41,14 @@ pub fn cci_line(
         }
     }
 
-    let mut sum = 0.0;
     let mut valid_count = 0usize;
 
     for i in 0..len {
         if valid_typical_prices[i] {
-            sum += typical_prices[i];
             valid_count += 1;
         }
 
         if i >= period && valid_typical_prices[i - period] {
-            sum -= typical_prices[i - period];
             valid_count -= 1;
         }
 
@@ -59,8 +56,12 @@ pub fn cci_line(
             continue;
         }
 
-        let sma_tp = sum / period as f64;
         let window = &typical_prices[i + 1 - period..=i];
+        if window.iter().all(|&value| value == window[0]) {
+            continue;
+        }
+
+        let sma_tp = window.iter().sum::<f64>() / period as f64;
         let mean_deviation = window
             .iter()
             .map(|&value| (value - sma_tp).abs())
@@ -113,6 +114,30 @@ mod tests {
             );
             assert_eq!(signal, cci_signal(&high, &low, &close, 20, 9));
         }
+    }
+
+    #[test]
+    fn test_cci_flat_window_is_missing_and_recovers() {
+        // Given
+        let prices = [
+            Some(14864.666666666666),
+            Some(0.3),
+            Some(0.3),
+            None,
+            Some(0.3),
+            Some(0.3),
+            Some(0.5),
+        ];
+
+        // When
+        let line = cci_line(&prices, &prices, &prices, 2);
+
+        // Then
+        assert_eq!(line.len(), prices.len());
+        assert_eq!(line[0], None);
+        assert!((line[1].unwrap() + 66.66666666666667).abs() < 1e-10);
+        assert_eq!(&line[2..6], &[None; 4]);
+        assert!((line[6].unwrap() - 66.66666666666667).abs() < 1e-10);
     }
 
     #[test]

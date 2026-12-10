@@ -13,92 +13,96 @@ pub fn ultosc(
         return ultosc;
     }
 
-    let mut bp_values = vec![0.0; len];
-    let mut tr_values = vec![0.0; len];
-    let mut bp_valid = vec![false; len];
-    let mut tr_valid = vec![false; len];
-
-    let mut short_bp_sum = 0.0;
-    let mut medium_bp_sum = 0.0;
-    let mut long_bp_sum = 0.0;
-    let mut short_tr_sum = 0.0;
-    let mut medium_tr_sum = 0.0;
-    let mut long_tr_sum = 0.0;
-    let mut short_bp_valid = 0usize;
-    let mut medium_bp_valid = 0usize;
-    let mut long_bp_valid = 0usize;
-    let mut short_tr_valid = 0usize;
-    let mut medium_tr_valid = 0usize;
-    let mut long_tr_valid = 0usize;
+    let periods = [period_short, period_medium, period_long];
+    let mut history = vec![(None, None); len];
+    let mut windows = [OscillatorWindow::default(); 3];
+    let mut last_pressure_end = 0;
+    let mut last_range_end = 0;
 
     for i in 1..len {
-        if let (Some(close), Some(low), Some(prev_close)) = (closes[i], lows[i], closes[i - 1]) {
-            let bp = close - low.min(prev_close);
-            bp_values[i] = bp;
-            bp_valid[i] = true;
-            short_bp_sum += bp;
-            medium_bp_sum += bp;
-            long_bp_sum += bp;
-            short_bp_valid += 1;
-            medium_bp_valid += 1;
-            long_bp_valid += 1;
+        let pressure = closes[i]
+            .zip(lows[i])
+            .zip(closes[i - 1])
+            .map(|((close, low), previous)| close - low.min(previous));
+        let range = closes[i - 1]
+            .zip(highs[i])
+            .zip(lows[i])
+            .map(|((previous, high), low)| high.max(previous) - low.min(previous));
+        history[i] = (pressure, range);
+        let end = i + 1;
+        if pressure.is_some_and(|value| value != 0.0) {
+            last_pressure_end = end;
+        }
+        if range.is_some_and(|value| value != 0.0) {
+            last_range_end = end;
         }
 
-        if let (Some(prev_close), Some(high), Some(low)) = (closes[i - 1], highs[i], lows[i]) {
-            let tr = high.max(prev_close) - low.min(prev_close);
-            tr_values[i] = tr;
-            tr_valid[i] = true;
-            short_tr_sum += tr;
-            medium_tr_sum += tr;
-            long_tr_sum += tr;
-            short_tr_valid += 1;
-            medium_tr_valid += 1;
-            long_tr_valid += 1;
-        }
+        for (window, period) in windows.iter_mut().zip(periods) {
+            let (old_pressure, old_range) = i
+                .checked_sub(period)
+                .map(|outgoing| history[outgoing])
+                .unwrap_or_default();
+            window.pressure.update(pressure, old_pressure);
+            window.range.update(range, old_range);
 
-        if i >= period_short {
-            short_bp_sum -= bp_values[i - period_short];
-            short_tr_sum -= tr_values[i - period_short];
-            short_bp_valid -= bp_valid[i - period_short] as usize;
-            short_tr_valid -= tr_valid[i - period_short] as usize;
-        }
-        if i >= period_medium {
-            medium_bp_sum -= bp_values[i - period_medium];
-            medium_tr_sum -= tr_values[i - period_medium];
-            medium_bp_valid -= bp_valid[i - period_medium] as usize;
-            medium_tr_valid -= tr_valid[i - period_medium] as usize;
-        }
-        if i >= period_long {
-            long_bp_sum -= bp_values[i - period_long];
-            long_tr_sum -= tr_values[i - period_long];
-            long_bp_valid -= bp_valid[i - period_long] as usize;
-            long_tr_valid -= tr_valid[i - period_long] as usize;
-        }
-
-        if short_bp_valid == period_short
-            && medium_bp_valid == period_medium
-            && long_bp_valid == period_long
-            && short_tr_valid == period_short
-            && medium_tr_valid == period_medium
-            && long_tr_valid == period_long
-        {
-            if short_tr_sum == 0.0 || medium_tr_sum == 0.0 || long_tr_sum == 0.0 {
-                continue;
+            let start = end.saturating_sub(period);
+            if last_pressure_end <= start {
+                window.pressure.sum = 0.0;
             }
+            if last_range_end <= start {
+                window.range.sum = 0.0;
+            }
+        }
 
-            let uo_point = ((long_bp_sum / long_tr_sum
-                + 2.0 * (medium_bp_sum / medium_tr_sum)
-                + 4.0 * (short_bp_sum / short_tr_sum))
-                * 100.0)
-                / 7.0;
-
-            if uo_point.is_finite() {
-                ultosc[i] = Some(uo_point);
+        let [short, medium, long] = windows;
+        if let (Some(short), Some(medium), Some(long)) = (
+            short.ratio(period_short),
+            medium.ratio(period_medium),
+            long.ratio(period_long),
+        ) {
+            let point = ((long + 2.0 * medium + 4.0 * short) * 100.0) / 7.0;
+            if point.is_finite() {
+                ultosc[i] = Some(point);
             }
         }
     }
 
     ultosc
+}
+
+#[derive(Clone, Copy, Default)]
+struct OscillatorWindow {
+    pressure: RangeSum,
+    range: RangeSum,
+}
+
+impl OscillatorWindow {
+    fn ratio(self, period: usize) -> Option<f64> {
+        if self.pressure.count == period && self.range.count == period && self.range.sum != 0.0 {
+            Some(self.pressure.sum / self.range.sum)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct RangeSum {
+    sum: f64,
+    count: usize,
+}
+
+impl RangeSum {
+    fn update(&mut self, current: Option<f64>, outgoing: Option<f64>) {
+        if let Some(value) = current {
+            self.sum += value;
+            self.count += 1;
+        }
+        if let Some(value) = outgoing {
+            self.sum -= value;
+            self.count -= 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,5 +186,30 @@ mod tests {
         let result = ultosc(&highs, &lows, &closes, 2, 3, 4);
 
         assert_eq!(result, vec![None, None, None, None, None, None]);
+    }
+
+    #[test]
+    fn test_ultosc_leaves_zero_range_windows_missing_after_price_movement() {
+        // Given
+        let highs = [
+            0.06, 0.06, 0.06, 2.04, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
+        ]
+        .map(Some);
+        let lows = [
+            0.01, 0.01, 0.01, 1.99, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
+        ]
+        .map(Some);
+        let closes = [
+            0.03, 0.03, 0.03, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
+        ]
+        .map(Some);
+
+        // When
+        let actual = ultosc(&highs, &lows, &closes, 2, 3, 4);
+
+        // Then
+        assert_eq!(actual.len(), closes.len());
+        assert_eq!(actual[6..10], [None; 4]);
+        assert_eq!(actual[10], Some(100.0));
     }
 }

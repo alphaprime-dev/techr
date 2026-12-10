@@ -62,6 +62,7 @@ fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) ->
     let mut window = vec![0.0; period];
     let mut sum = 0.0;
     let mut valid_start = 0;
+    let mut last_nonzero_end = 0;
     let mut slot_index = 0;
 
     for (i, (value, result)) in values.zip(&mut result).enumerate() {
@@ -74,11 +75,19 @@ fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) ->
         *slot = value.unwrap_or(0.0);
         if let Some(value) = value {
             sum += value;
-            if i + 1 - valid_start >= period {
-                *result = Some(sum / period as f64);
+            if value != 0.0 {
+                last_nonzero_end = i + 1;
             }
         } else {
             valid_start = i + 1;
+        }
+
+        let end = i + 1;
+        if last_nonzero_end <= end.saturating_sub(period) {
+            sum = 0.0;
+        }
+        if end - valid_start >= period {
+            *result = Some(sum / period as f64);
         }
     }
 
@@ -215,5 +224,21 @@ mod tests {
         let expected = [None, Some(2.0_f64.powi(55)), Some(1.0), Some(1.0)];
         assert_eq!(line, expected);
         assert_eq!(signal, expected);
+    }
+
+    #[test]
+    fn test_eom_returns_exact_zero_after_nonzero_observations_leave() {
+        // Given
+        let highs = [1.5, 2.5, 3.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 5.5].map(Some);
+        let lows = [0.5, 1.5, 2.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 4.5].map(Some);
+        let volumes = [1.0, 10.0, 5.0, 10.0 / 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0].map(Some);
+
+        // When
+        let (line, signal) = eom(&highs, &lows, &volumes, 3, 3, 1.0);
+
+        // Then
+        assert_eq!(line[6..9], [Some(0.0); 3]);
+        assert_eq!(signal[8], Some(0.0));
+        assert_eq!(line[9], Some(1.0 / 3.0));
     }
 }

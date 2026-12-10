@@ -273,34 +273,78 @@ pub fn rolling_mean_stddev_strict(
         return (means, stddevs);
     }
 
-    let mut sum = 0.0;
-    let mut sum_sq = 0.0;
-    let mut valid_count = 0usize;
-
-    for i in 0..len {
-        if let Some(value) = data[i] {
-            sum += value;
-            sum_sq += value * value;
-            valid_count += 1;
-        }
-
-        if i >= period {
-            if let Some(value) = data[i - period] {
-                sum -= value;
-                sum_sq -= value * value;
-                valid_count -= 1;
+    // Each window spans at most two period-sized blocks. Combine its suffix
+    // and prefix without subtracting large, nearly equal second moments.
+    let mut previous_suffixes = vec![PriceMoments::default(); period];
+    for (block_index, block) in data.chunks(period).enumerate() {
+        let block_start = block_index * period;
+        let mut prefix = PriceMoments::default();
+        for (offset, &value) in block.iter().enumerate() {
+            prefix.add(value);
+            let tail = previous_suffixes
+                .get(offset + 1)
+                .copied()
+                .unwrap_or_default();
+            let window = tail.combine(prefix);
+            if window.count == period {
+                let i = block_start + offset;
+                means[i] = Some(window.origin + window.mean_offset);
+                stddevs[i] = Some((window.m2 / period as f64).max(0.0).sqrt());
             }
         }
 
-        if i >= period - 1 && valid_count == period {
-            let mean = sum / period as f64;
-            let variance = (sum_sq / period as f64) - (mean * mean);
-            means[i] = Some(mean);
-            stddevs[i] = Some(variance.max(0.0).sqrt());
+        let mut suffix = PriceMoments::default();
+        for (slot, &value) in previous_suffixes.iter_mut().zip(block).rev() {
+            suffix.add(value);
+            *slot = suffix;
         }
     }
 
     (means, stddevs)
+}
+
+#[derive(Clone, Copy, Default)]
+struct PriceMoments {
+    count: usize,
+    origin: f64,
+    mean_offset: f64,
+    m2: f64,
+}
+
+impl PriceMoments {
+    fn add(&mut self, value: Option<f64>) {
+        let Some(value) = value else { return };
+        if self.count == 0 {
+            self.origin = value;
+            self.count = 1;
+            return;
+        }
+
+        let offset = value - self.origin;
+        let delta = offset - self.mean_offset;
+        self.count += 1;
+        self.mean_offset += delta / self.count as f64;
+        self.m2 += delta * (offset - self.mean_offset);
+    }
+
+    fn combine(self, other: Self) -> Self {
+        if self.count == 0 {
+            return other;
+        }
+        if other.count == 0 {
+            return self;
+        }
+
+        let count = self.count + other.count;
+        let right_fraction = other.count as f64 / count as f64;
+        let delta = (other.origin - self.origin) + (other.mean_offset - self.mean_offset);
+        Self {
+            count,
+            origin: self.origin,
+            mean_offset: self.mean_offset + delta * right_fraction,
+            m2: self.m2 + other.m2 + delta * delta * self.count as f64 * right_fraction,
+        }
+    }
 }
 
 fn push_max_index(deque: &mut VecDeque<usize>, data: &[Option<f64>], idx: usize) {
