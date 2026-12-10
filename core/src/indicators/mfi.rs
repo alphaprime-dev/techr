@@ -19,15 +19,14 @@ pub fn mfi(
     let mut previous_price = typical_price_at(0);
     let mut window: Vec<Option<(f64, f64)>> = vec![None; period];
     let mut slot_index = 0;
-    let mut positive_sum = 0.0;
-    let mut negative_sum = 0.0;
+    let mut positive_sum = FlowTotal::default();
+    let mut negative_sum = FlowTotal::default();
     let mut valid_count = 0;
     for i in 1..len {
         let slot = &mut window[slot_index];
-        // Remove the outgoing flow first to match TA-Lib's floating-point rounding.
         if let Some((positive, negative)) = slot.take() {
-            positive_sum -= positive;
-            negative_sum -= negative;
+            positive_sum.remove(positive);
+            negative_sum.remove(negative);
             valid_count -= 1;
         }
         let current_price = typical_price_at(i);
@@ -40,8 +39,8 @@ pub fn mfi(
             } else {
                 (0.0, 0.0)
             };
-            positive_sum += flow.0;
-            negative_sum += flow.1;
+            positive_sum.add(flow.0);
+            negative_sum.add(flow.1);
             *slot = Some(flow);
             valid_count += 1;
         }
@@ -51,15 +50,54 @@ pub fn mfi(
             slot_index = 0;
         }
         if valid_count == period {
-            let total = positive_sum + negative_sum;
-            result[i] = Some(if total < 1.0 {
-                0.0
-            } else {
-                100.0 * (positive_sum / total)
-            });
+            let total = positive_sum.total() + negative_sum.total();
+            if total > 0.0 {
+                result[i] = Some(100.0 * (positive_sum.total() / total));
+            }
         }
     }
     result
+}
+
+#[derive(Default)]
+struct FlowTotal {
+    sum: f64,
+    correction: f64,
+    count: usize,
+}
+
+impl FlowTotal {
+    fn add(&mut self, value: f64) {
+        if value != 0.0 {
+            self.count += 1;
+            self.accumulate(value);
+        }
+    }
+
+    fn remove(&mut self, value: f64) {
+        if value != 0.0 {
+            self.count -= 1;
+            if self.count == 0 {
+                *self = Self::default();
+            } else {
+                self.accumulate(-value);
+            }
+        }
+    }
+
+    fn total(&self) -> f64 {
+        self.sum + self.correction
+    }
+
+    fn accumulate(&mut self, value: f64) {
+        let next = self.sum + value;
+        self.correction += if self.sum.abs() >= value.abs() {
+            (self.sum - next) + value
+        } else {
+            (value - next) + self.sum
+        };
+        self.sum = next;
+    }
 }
 
 #[cfg(test)]
@@ -93,25 +131,24 @@ mod tests {
 
     #[test]
     fn test_mfi_money_flow_boundaries() {
-        // Expected values are from TA-Lib 0.6.4 with period 2.
         let cases = [
             (
                 "ties between price changes",
                 &[2.0, 4.0, 4.0, 2.0, 2.0, 2.0][..],
                 &[0.0, 1.0, 10.0, 1.0, 10.0, 10.0][..],
-                &[None, None, Some(100.0), Some(0.0), Some(0.0), Some(0.0)][..],
+                &[None, None, Some(100.0), Some(0.0), Some(0.0), None][..],
             ),
             (
                 "zero volume followed by small positive flow",
                 &[2.0, 4.0, 2.0, 4.0],
                 &[0.0, 0.0, 0.0, 0.125],
-                &[None, None, Some(0.0), Some(0.0)],
+                &[None, None, None, Some(100.0)],
             ),
             (
                 "total flow below, at, and above one",
                 &[1.0, 2.0, 1.0, 2.0, 1.0],
                 &[0.0, 0.125, 0.25, 0.375, 0.5],
-                &[None, None, Some(0.0), Some(75.0), Some(60.0)],
+                &[None, None, Some(50.0), Some(75.0), Some(60.0)],
             ),
             (
                 "small flow after a large flow leaves the window",

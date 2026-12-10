@@ -51,7 +51,7 @@ pub fn ppo_signal(
 pub fn ppo_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) -> Vec<Option<f64>> {
     let mut ppo_line = vec![None; data.len()];
 
-    if data.len() < slow_period || fast_period >= slow_period {
+    if data.len() < slow_period || fast_period > slow_period || fast_period == 0 {
         return ppo_line;
     }
 

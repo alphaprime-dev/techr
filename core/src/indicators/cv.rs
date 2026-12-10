@@ -22,8 +22,9 @@ pub fn cv(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Opt
         if let (Some(current_ema), Some(previous_ema)) =
             (ema_high_low_diffs[i], ema_high_low_diffs[i - period])
         {
-            let cv_point = ((current_ema - previous_ema) / previous_ema) * 100.0;
-            cv[i] = Some(cv_point);
+            if previous_ema != 0.0 {
+                cv[i] = Some(((current_ema - previous_ema) / previous_ema) * 100.0);
+            }
         }
     }
 
@@ -35,6 +36,12 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn test_cv_zero_ranges_leave_the_ratio_missing() {
+        let prices = [Some(1.0); 6];
+        assert_eq!(cv(&prices, &prices, 2), vec![None; 6]);
+    }
 
     #[test]
     fn test_cv() {

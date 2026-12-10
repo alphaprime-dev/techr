@@ -8,7 +8,9 @@ pub fn roc(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
     for i in period..len {
         if let (Some(current), Some(previous)) = (closes[i], closes[i - period]) {
-            result[i] = Some(((current - previous) / previous) * 100.0);
+            if previous != 0.0 {
+                result[i] = Some(((current - previous) / previous) * 100.0);
+            }
         }
     }
 
@@ -20,6 +22,12 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn test_roc_zero_denominator_is_missing_and_recovers() {
+        let prices = [Some(0.0), Some(1.0), Some(2.0)];
+        assert_eq!(roc(&prices, 1), vec![None, None, Some(100.0)]);
+    }
 
     #[test]
     fn test_roc() {

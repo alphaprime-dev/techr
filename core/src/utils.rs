@@ -159,11 +159,19 @@ pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f6
 
     let mut sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..len {
         if let Some(value) = data[i] {
             sum += value;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
 
         if i >= period {
@@ -174,7 +182,12 @@ pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f6
         }
 
         if i >= period - 1 && valid_count == period {
-            means[i] = Some(sum / period as f64);
+            if same_count >= period {
+                sum = data[i].unwrap() * period as f64;
+                means[i] = data[i];
+            } else {
+                means[i] = Some(sum / period as f64);
+            }
         }
     }
 
@@ -191,11 +204,19 @@ pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64
 
     let mut sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..len {
         if let Some(value) = data[i] {
             sum += value;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
 
         if i >= period {
@@ -206,6 +227,9 @@ pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64
         }
 
         if i >= period - 1 && valid_count == period {
+            if same_count >= period {
+                sum = data[i].unwrap() * period as f64;
+            }
             sums[i] = Some(sum);
         }
     }
@@ -225,17 +249,29 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
     let mut sum = 0.0;
     let mut weighted_sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..period {
         if let Some(value) = data[i] {
             sum += value;
             weighted_sum += value * (i + 1) as f64;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
     }
 
     if valid_count == period {
-        result[period - 1] = Some(weighted_sum / weight_sum);
+        result[period - 1] = if same_count >= period {
+            data[period - 1]
+        } else {
+            Some(weighted_sum / weight_sum)
+        };
     }
 
     for end in period..len {
@@ -247,13 +283,26 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
 
         if data[end].is_some() {
             valid_count += 1;
+            same_count = if data[end] == data[end - 1] {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
         if data[end - period].is_some() {
             valid_count -= 1;
         }
 
         if valid_count == period {
-            result[end] = Some(weighted_sum / weight_sum);
+            if same_count >= period {
+                sum = entering * period as f64;
+                weighted_sum = entering * weight_sum;
+                result[end] = Some(entering);
+            } else {
+                result[end] = Some(weighted_sum / weight_sum);
+            }
         }
     }
 
@@ -485,6 +534,18 @@ pub fn wilders_smoothing_aligned(data: &[Option<f64>], period: usize) -> Vec<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_rolling_averages_and_sum_recover_exact_constant_windows() {
+        let data = [0.1, 0.2, 0.3, 0.3, 0.3].map(Some);
+
+        assert_eq!(&rolling_mean_strict(&data, 2)[3..], &[Some(0.3); 2]);
+        assert_eq!(
+            &rolling_weighted_mean_strict(&data, 2)[3..],
+            &[Some(0.3); 2]
+        );
+        assert_eq!(&rolling_sum_strict(&data, 2)[3..], &[Some(0.6); 2]);
+    }
 
     #[test]
     fn test_round() {

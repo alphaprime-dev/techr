@@ -24,7 +24,7 @@ pub fn pvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
     let len = closes.len();
     let mut pvi_line = vec![None; len];
 
-    if len < 2 || len != volumes.len() {
+    if len == 0 || len != volumes.len() {
         return pvi_line;
     }
 
@@ -47,7 +47,10 @@ pub fn pvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
 
         let mut next_pvi = current_pvi;
         if volume > prev_volume {
-            next_pvi += (close - prev_close) * 100.0 / prev_close;
+            if prev_close == 0.0 {
+                continue;
+            }
+            next_pvi += (close - prev_close) / prev_close * current_pvi;
         }
         pvi_point = Some(next_pvi);
         pvi_line[i] = Some(next_pvi);
@@ -121,7 +124,7 @@ mod tests {
 
         assert_eq!(
             result,
-            vec![Some(1000.0), Some(1020.0), None, None, Some(1040.0)]
+            vec![Some(1000.0), Some(1200.0), None, None, Some(1440.0)]
         );
     }
 
@@ -150,18 +153,25 @@ mod tests {
             line,
             vec![
                 Some(1000.0),
-                Some(1020.0),
+                Some(1200.0),
                 None,
                 None,
-                Some(1040.0),
-                Some(1090.0),
+                Some(1440.0),
+                Some(2160.0),
             ]
         );
         assert_eq!(signal, ema(&line, 2));
         assert_eq!(
             round_vec(signal, 8),
             round_vec(
-                vec![None, Some(1010.0), None, None, Some(1030.0), Some(1070.0),],
+                vec![
+                    None,
+                    Some(1100.0),
+                    None,
+                    None,
+                    Some(1326.6666666666667),
+                    Some(1882.2222222222222),
+                ],
                 8,
             )
         );

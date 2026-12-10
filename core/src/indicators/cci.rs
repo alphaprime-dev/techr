@@ -72,25 +72,25 @@ pub fn cci_line(
             let tail = previous_suffixes.get(offset + 1).map_or(0.0, |suffix| {
                 suffix + (previous_origin - origin) * (period - offset - 1) as f64
             });
-            let sma_tp = origin + (tail + prefix) / period as f64;
+            let mean_offset = (tail + prefix) / period as f64;
             let window = &typical_prices[i + 1 - period..=i];
             let mut deviations = [0.0; 4];
             let mut chunks = window.chunks_exact(4);
             for chunk in &mut chunks {
                 for (sum, value) in deviations.iter_mut().zip(chunk) {
-                    *sum += (value - sma_tp).abs();
+                    *sum += (value - origin - mean_offset).abs();
                 }
             }
             let mean_deviation = (deviations.iter().sum::<f64>()
                 + chunks
                     .remainder()
                     .iter()
-                    .map(|value| (value - sma_tp).abs())
+                    .map(|value| (value - origin - mean_offset).abs())
                     .sum::<f64>())
                 / period as f64;
 
             if mean_deviation != 0.0 {
-                result[i] = Some((price - sma_tp) / (0.015 * mean_deviation));
+                result[i] = Some((price - origin - mean_offset) / (0.015 * mean_deviation));
             }
         }
 
@@ -121,6 +121,18 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn test_cci_extreme_three_price_window_stays_on_the_hundred_line() {
+        for origin in [100.0, 100_000_000.0] {
+            // Given
+            let prices = [origin, origin, origin + 0.02].map(Some);
+            // When
+            let line = cci_line(&prices, &prices, &prices, 3);
+            // Then
+            assert!((line[2].unwrap() - 100.0).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn test_cci() {

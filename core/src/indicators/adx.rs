@@ -13,7 +13,7 @@ pub fn adx(
     let mut seeded = 0usize;
     let mut adx_point = None;
 
-    if adx_period == 0 {
+    if adx_period == 0 || dmi_period <= 1 {
         return adx;
     }
 
