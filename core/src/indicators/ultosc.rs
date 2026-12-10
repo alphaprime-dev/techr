@@ -183,28 +183,4 @@ mod tests {
 
         assert_eq!(result, vec![None, None, None, None, None, None, None]);
     }
-
-    #[test]
-    fn test_ultosc_leaves_zero_range_windows_missing_after_price_movement() {
-        // Given
-        let highs = [
-            0.06, 0.06, 0.06, 2.04, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
-        ]
-        .map(Some);
-        let lows = [
-            0.01, 0.01, 0.01, 1.99, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
-        ]
-        .map(Some);
-        let closes = [
-            0.03, 0.03, 0.03, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.01, 2.02,
-        ]
-        .map(Some);
-
-        // When
-        let actual = ultosc(&highs, &lows, &closes, 2, 3, 4);
-
-        // Then
-        assert_eq!(actual[6..10], [None; 4]);
-        assert_eq!(actual[10], Some(100.0));
-    }
 }

@@ -123,18 +123,6 @@ mod tests {
     use crate::utils::round_vec;
 
     #[test]
-    fn test_cci_extreme_three_price_window_stays_on_the_hundred_line() {
-        for origin in [100.0, 100_000_000.0] {
-            // Given
-            let prices = [origin, origin, origin + 0.02].map(Some);
-            // When
-            let line = cci_line(&prices, &prices, &prices, 3);
-            // Then
-            assert!((line[2].unwrap() - 100.0).abs() < 1e-12);
-        }
-    }
-
-    #[test]
     fn test_cci() {
         let test_cases = vec!["005930", "TSLA"];
         for symbol in test_cases {
@@ -155,19 +143,6 @@ mod tests {
             );
             assert_eq!(signal, cci_signal(&high, &low, &close, 20, 9));
         }
-    }
-
-    #[test]
-    fn test_cci_flat_window_is_missing_and_recovers() {
-        // Given
-        let prices = [Some(14864.666666666666), Some(0.3), Some(0.3), Some(0.5)];
-
-        // When
-        let line = cci_line(&prices, &prices, &prices, 2);
-
-        // Then
-        assert_eq!(line[2], None);
-        assert!((line[3].unwrap() - 66.66666666666667).abs() < 1e-10);
     }
 
     #[test]

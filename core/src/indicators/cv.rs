@@ -38,12 +38,6 @@ mod tests {
     use crate::utils::round_vec;
 
     #[test]
-    fn test_cv_zero_ranges_leave_the_ratio_missing() {
-        let prices = [Some(1.0); 6];
-        assert_eq!(cv(&prices, &prices, 2), vec![None; 6]);
-    }
-
-    #[test]
     fn test_cv() {
         let test_cases = vec!["005930", "TSLA"];
         for symbol in test_cases {

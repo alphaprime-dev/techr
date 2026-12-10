@@ -59,8 +59,16 @@ pub fn co(
 
         ad_point += calc_clv(high, low, close) * volume;
         let ad = ad_point;
-        let next_short = short_ema.map_or(ad, |prev| ad * short_k + prev * (1.0 - short_k));
-        let next_long = long_ema.map_or(ad, |prev| ad * long_k + prev * (1.0 - long_k));
+        let next_short = if period_short == 1 {
+            ad
+        } else {
+            short_ema.map_or(ad, |prev| prev + short_k * (ad - prev))
+        };
+        let next_long = if period_long == 1 {
+            ad
+        } else {
+            long_ema.map_or(ad, |prev| prev + long_k * (ad - prev))
+        };
         short_ema = Some(next_short);
         long_ema = Some(next_long);
 

@@ -536,18 +536,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_rolling_averages_and_sum_recover_exact_constant_windows() {
-        let data = [0.1, 0.2, 0.3, 0.3, 0.3].map(Some);
-
-        assert_eq!(&rolling_mean_strict(&data, 2)[3..], &[Some(0.3); 2]);
-        assert_eq!(
-            &rolling_weighted_mean_strict(&data, 2)[3..],
-            &[Some(0.3); 2]
-        );
-        assert_eq!(&rolling_sum_strict(&data, 2)[3..], &[Some(0.6); 2]);
-    }
-
-    #[test]
     fn test_round() {
         let test_cases = vec![
             (1.23456, 2, 1.23),

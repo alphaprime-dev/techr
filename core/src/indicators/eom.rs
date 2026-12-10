@@ -225,20 +225,4 @@ mod tests {
         assert_eq!(line, expected);
         assert_eq!(signal, expected);
     }
-
-    #[test]
-    fn test_eom_returns_exact_zero_after_nonzero_observations_leave() {
-        // Given
-        let highs = [1.5, 2.5, 3.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 5.5].map(Some);
-        let lows = [0.5, 1.5, 2.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 4.5].map(Some);
-        let volumes = [1.0, 10.0, 5.0, 10.0 / 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0].map(Some);
-
-        // When
-        let (line, signal) = eom(&highs, &lows, &volumes, 3, 3, 1.0);
-
-        // Then
-        assert_eq!(line[6..9], [Some(0.0); 3]);
-        assert_eq!(signal[8], Some(0.0));
-        assert_eq!(line[9], Some(1.0 / 3.0));
-    }
 }

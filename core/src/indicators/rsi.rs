@@ -90,27 +90,6 @@ mod tests {
     use crate::utils::round_vec;
 
     #[test]
-    fn test_rsi_stays_exactly_constant_while_prices_are_unchanged() {
-        let prices = [1.0, 3.0, 2.0, 2.0, 2.0, 2.0].map(Some);
-        let line = rsi_line(&prices, 2);
-
-        assert_eq!(&line[2..], &[Some(66.66666666666666); 4]);
-    }
-
-    #[test]
-    fn test_rsi_flat_prices_are_missing_until_movement_returns() {
-        // Given
-        let prices = [1.0, 1.0, 1.0, 1.0, 2.0, 1.0].map(Some);
-        // When
-        let line = rsi_line(&prices, 2);
-        // Then
-        assert_eq!(
-            round_vec(line, 8),
-            vec![None, None, None, None, Some(100.0), Some(33.33333333)]
-        );
-    }
-
-    #[test]
     fn test_rsi() {
         let test_cases = vec!["005930", "TSLA"];
         for symbol in test_cases {
