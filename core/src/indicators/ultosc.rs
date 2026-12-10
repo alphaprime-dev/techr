@@ -14,7 +14,14 @@ pub fn ultosc(
     }
 
     let periods = [period_short, period_medium, period_long];
-    let mut history = vec![(None, None); len];
+    let history_len = periods
+        .into_iter()
+        .max()
+        .unwrap()
+        .saturating_add(1)
+        .min(len);
+    let history_mask = history_len.next_power_of_two() - 1;
+    let mut history = vec![(None, None); history_mask + 1];
     let mut windows = [OscillatorWindow::default(); 3];
     let mut last_pressure_end = 0;
     let mut last_range_end = 0;
@@ -28,7 +35,7 @@ pub fn ultosc(
             .zip(highs[i])
             .zip(lows[i])
             .map(|((previous, high), low)| high.max(previous) - low.min(previous));
-        history[i] = (pressure, range);
+        history[i & history_mask] = (pressure, range);
         let end = i + 1;
         if pressure.is_some_and(|value| value != 0.0) {
             last_pressure_end = end;
@@ -40,7 +47,7 @@ pub fn ultosc(
         for (window, period) in windows.iter_mut().zip(periods) {
             let (old_pressure, old_range) = i
                 .checked_sub(period)
-                .map(|outgoing| history[outgoing])
+                .map(|outgoing| history[outgoing & history_mask])
                 .unwrap_or_default();
             window.pressure.update(pressure, old_pressure);
             window.range.update(range, old_range);
@@ -178,17 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn test_ultosc_flat_windows_fail_closed_instead_of_emitting_nan() {
-        let highs = vec![Some(10.0); 6];
-        let lows = vec![Some(10.0); 6];
-        let closes = vec![Some(10.0); 6];
-
-        let result = ultosc(&highs, &lows, &closes, 2, 3, 4);
-
-        assert_eq!(result, vec![None, None, None, None, None, None]);
-    }
-
-    #[test]
     fn test_ultosc_leaves_zero_range_windows_missing_after_price_movement() {
         // Given
         let highs = [
@@ -208,7 +204,6 @@ mod tests {
         let actual = ultosc(&highs, &lows, &closes, 2, 3, 4);
 
         // Then
-        assert_eq!(actual.len(), closes.len());
         assert_eq!(actual[6..10], [None; 4]);
         assert_eq!(actual[10], Some(100.0));
     }

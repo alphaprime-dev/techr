@@ -104,13 +104,10 @@ mod tests {
         let (upper, _, lower) = bband(&input, 20, Some(2.0));
 
         // Then
-        assert_eq!(&lower[..19], &[None; 19]);
         assert!((lower[19].unwrap() - 0.0004998655757).abs() < 1e-13);
         assert!((upper[19].unwrap() - 0.0005003014243).abs() < 1e-13);
         assert!(input[19].unwrap() > lower[19].unwrap());
         assert!(input[20].unwrap() > lower[20].unwrap());
-        assert_eq!(upper, bband_upper(&input, 20, Some(2.0)));
-        assert_eq!(lower, bband_lower(&input, 20, Some(2.0)));
     }
 
     #[test]

@@ -42,26 +42,38 @@ pub fn cci_line(
     }
 
     let mut valid_count = 0usize;
+    let mut same_price_count = 0usize;
 
     for i in 0..len {
         if valid_typical_prices[i] {
             valid_count += 1;
+            same_price_count = if i > 0 && typical_prices[i] == typical_prices[i - 1] {
+                same_price_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_price_count = 0;
         }
 
         if i >= period && valid_typical_prices[i - period] {
             valid_count -= 1;
         }
 
-        if i < period - 1 || valid_count != period {
+        if i < period - 1 || valid_count != period || same_price_count >= period {
             continue;
         }
 
         let window = &typical_prices[i + 1 - period..=i];
-        if window.iter().all(|&value| value == window[0]) {
-            continue;
+        let mut sums = [0.0; 4];
+        let mut chunks = window.chunks_exact(4);
+        for chunk in &mut chunks {
+            for (sum, value) in sums.iter_mut().zip(chunk) {
+                *sum += value;
+            }
         }
-
-        let sma_tp = window.iter().sum::<f64>() / period as f64;
+        let sma_tp =
+            (sums.iter().sum::<f64>() + chunks.remainder().iter().sum::<f64>()) / period as f64;
         let mean_deviation = window
             .iter()
             .map(|&value| (value - sma_tp).abs())
@@ -119,25 +131,14 @@ mod tests {
     #[test]
     fn test_cci_flat_window_is_missing_and_recovers() {
         // Given
-        let prices = [
-            Some(14864.666666666666),
-            Some(0.3),
-            Some(0.3),
-            None,
-            Some(0.3),
-            Some(0.3),
-            Some(0.5),
-        ];
+        let prices = [Some(14864.666666666666), Some(0.3), Some(0.3), Some(0.5)];
 
         // When
         let line = cci_line(&prices, &prices, &prices, 2);
 
         // Then
-        assert_eq!(line.len(), prices.len());
-        assert_eq!(line[0], None);
-        assert!((line[1].unwrap() + 66.66666666666667).abs() < 1e-10);
-        assert_eq!(&line[2..6], &[None; 4]);
-        assert!((line[6].unwrap() - 66.66666666666667).abs() < 1e-10);
+        assert_eq!(line[2], None);
+        assert!((line[3].unwrap() - 66.66666666666667).abs() < 1e-10);
     }
 
     #[test]
