@@ -1,8 +1,8 @@
 /// Computes an exponential moving average over an aligned nullable series.
 ///
 /// The returned vector keeps the same length as the input and emits `None`
-/// until the first contiguous run of `period` valid observations has been
-/// observed. Once seeded, gaps emit `None` without resetting the EMA state.
+/// until `period` valid observations have been observed. Gaps emit `None`
+/// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut result = vec![None; data.len()];
 
@@ -17,10 +17,6 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
     for (idx, item) in data.iter().enumerate() {
         let Some(value) = *item else {
-            if ema.is_none() {
-                seeded_count = 0;
-                seed_sum = 0.0;
-            }
             continue;
         };
 
@@ -94,20 +90,23 @@ mod tests {
     }
 
     #[test]
-    fn test_ema_requires_contiguous_values_before_seed() {
+    fn test_ema_preserves_seed_and_state_across_gaps() {
+        // Given
         let aligned = vec![
             Some(1.0),
             Some(2.0),
             None,
             Some(3.0),
+            None,
             Some(4.0),
             Some(5.0),
-            Some(6.0),
         ];
-        let expected = vec![None, None, None, None, None, Some(4.0), Some(5.0)];
+        let expected = vec![None, None, None, Some(2.0), None, Some(3.0), Some(4.0)];
 
+        // When
         let result = ema(&aligned, 3);
 
+        // Then
         assert_eq!(result, expected);
     }
 }
