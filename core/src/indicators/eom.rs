@@ -107,12 +107,7 @@ fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
         return Some(0.0);
     }
 
-    let box_ratio = (volume / scale) / range;
-    if box_ratio == 0.0 {
-        return Some(0.0);
-    }
-
-    let raw = distance / box_ratio;
+    let raw = (distance * range * scale) / volume;
     raw.is_finite().then_some(raw)
 }
 

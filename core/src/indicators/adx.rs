@@ -19,13 +19,16 @@ pub fn adx(
 
     for i in 0..plus_di.len() {
         let Some(dx) = (match (plus_di[i], minus_di[i]) {
-            (Some(plus), Some(minus)) if plus != 0.0 || minus != 0.0 => {
+            (Some(plus), Some(minus)) if plus + minus != 0.0 => {
                 Some((plus - minus).abs() / (plus + minus) * 100.0)
             }
-            (Some(_), Some(_)) => Some(0.0),
             _ => None,
         }) else {
-            if adx_point.is_none() {
+            if adx_point.is_none()
+                && (highs.get(i).is_some_and(Option::is_none)
+                    || lows.get(i).is_some_and(Option::is_none)
+                    || closes.get(i).is_some_and(Option::is_none))
+            {
                 dx_sum = 0.0;
                 seeded = 0;
             }

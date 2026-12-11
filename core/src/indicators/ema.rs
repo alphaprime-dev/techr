@@ -16,35 +16,24 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let alpha = 2.0 / (period as f64 + 1.0);
     let mut seeded_count = 0usize;
     let mut seed_sum = 0.0;
-    let mut seed_value = 0.0;
-    let mut seed_constant = true;
     let mut ema = None;
 
     for (idx, item) in data.iter().enumerate() {
-        let Some(value) = *item else {
+        let Some(value) = item.filter(|value| value.is_finite()) else {
             continue;
         };
 
         if let Some(current_ema) = ema {
-            let next_ema = current_ema + alpha * (value - current_ema);
+            let next_ema = value * alpha + current_ema * (1.0 - alpha);
             ema = Some(next_ema);
             result[idx] = Some(next_ema);
             continue;
         }
 
         seed_sum += value;
-        if seeded_count == 0 {
-            seed_value = value;
-        } else {
-            seed_constant &= value == seed_value;
-        }
         seeded_count += 1;
         if seeded_count == period {
-            let initial_ema = if seed_constant {
-                seed_value
-            } else {
-                seed_sum / period as f64
-            };
+            let initial_ema = seed_sum / period as f64;
             ema = Some(initial_ema);
             result[idx] = Some(initial_ema);
         }

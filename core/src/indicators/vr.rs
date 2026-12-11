@@ -1,122 +1,57 @@
 /// Volume Ratio (VR)
 pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
-    if len != volumes.len() || period == 0 || len <= period {
-        return vec![None; len];
-    }
-
-    // Each bucket stays below the largest consecutive integer representable by f64.
-    let limit = (1_u64 << f64::MANTISSA_DIGITS) as f64 / period as f64;
-    if volumes
-        .iter()
-        .flatten()
-        .all(|&volume| volume >= 0.0 && volume < limit && volume.fract() == 0.0)
-    {
-        volume_ratio::<false>(closes, volumes, period)
-    } else {
-        volume_ratio::<true>(closes, volumes, period)
-    }
-}
-
-fn volume_ratio<const COMPENSATE: bool>(
-    closes: &[Option<f64>],
-    volumes: &[Option<f64>],
-    period: usize,
-) -> Vec<Option<f64>> {
-    let len = closes.len();
     let mut result = vec![None; len];
-    let mut window: Vec<Option<[f64; 3]>> = vec![None; period];
-    let mut up = VolumeSum::default();
-    let mut down = VolumeSum::default();
-    let mut flat = VolumeSum::default();
-    let mut valid_count = 0;
+    if len != volumes.len() || period == 0 || len <= period {
+        return result;
+    }
+    let classify = |i: usize| {
+        let close = closes[i]?;
+        let previous = closes[i - 1]?;
+        let volume = volumes[i]?;
+        let category = if close > previous {
+            0
+        } else if close < previous {
+            1
+        } else {
+            2
+        };
+        Some((category, volume))
+    };
+    let mut sums = [0.0; 3];
+    let mut last_nonzero = [0; 3];
+    let mut run = 0;
 
     for i in 1..len {
-        let slot = &mut window[(i - 1) % period];
-        if let Some([outgoing_up, outgoing_down, outgoing_flat]) = slot.take() {
-            up.remove::<COMPENSATE>(outgoing_up);
-            down.remove::<COMPENSATE>(outgoing_down);
-            flat.remove::<COMPENSATE>(outgoing_flat);
-            valid_count -= 1;
-        }
-
-        let (Some(close), Some(prev_close), Some(volume)) = (closes[i], closes[i - 1], volumes[i])
-        else {
+        let Some((category, volume)) = classify(i) else {
+            sums = [0.0; 3];
+            last_nonzero = [0; 3];
+            run = 0;
             continue;
         };
-        let [up_volume, down_volume, flat_volume] = if close > prev_close {
-            [volume, 0.0, 0.0]
-        } else if close < prev_close {
-            [0.0, volume, 0.0]
-        } else {
-            [0.0, 0.0, volume]
-        };
-        *slot = Some([up_volume, down_volume, flat_volume]);
-        up.add::<COMPENSATE>(up_volume);
-        down.add::<COMPENSATE>(down_volume);
-        flat.add::<COMPENSATE>(flat_volume);
-        valid_count += 1;
+        sums[category] += volume;
+        if volume != 0.0 {
+            last_nonzero[category] = i;
+        }
+        run += 1;
 
-        if valid_count == period {
-            let half_flat = flat.total::<COMPENSATE>() * 0.5;
-            let denominator = down.total::<COMPENSATE>() + half_flat;
-            if denominator != 0.0 {
-                result[i] = Some((up.total::<COMPENSATE>() + half_flat) / denominator * 100.0);
+        if run >= period {
+            for category in [1, 2] {
+                if last_nonzero[category] <= i - period {
+                    sums[category] = 0.0;
+                }
             }
+            let half_flat = sums[2] * 0.5;
+            let denominator = sums[1] + half_flat;
+            if denominator != 0.0 {
+                result[i] = Some(((sums[0] + half_flat) / denominator) * 100.0);
+            }
+            let (outgoing_category, outgoing_volume) = classify(i + 1 - period).unwrap();
+            sums[outgoing_category] -= outgoing_volume;
         }
     }
 
     result
-}
-
-#[derive(Default)]
-struct VolumeSum {
-    sum: f64,
-    correction: f64,
-    nonzero_count: usize,
-}
-
-impl VolumeSum {
-    fn add<const COMPENSATE: bool>(&mut self, volume: f64) {
-        if !COMPENSATE {
-            self.sum += volume;
-        } else if volume != 0.0 {
-            self.nonzero_count += 1;
-            self.accumulate(volume);
-        }
-    }
-
-    fn remove<const COMPENSATE: bool>(&mut self, volume: f64) {
-        if !COMPENSATE {
-            self.sum -= volume;
-        } else if volume != 0.0 {
-            self.nonzero_count -= 1;
-            if self.nonzero_count == 0 {
-                *self = Self::default();
-            } else {
-                self.accumulate(-volume);
-            }
-        }
-    }
-
-    fn total<const COMPENSATE: bool>(&self) -> f64 {
-        if COMPENSATE {
-            self.sum + self.correction
-        } else {
-            self.sum
-        }
-    }
-
-    fn accumulate(&mut self, volume: f64) {
-        // Keep small contributions when a much larger volume enters or leaves the window.
-        let next = self.sum + volume;
-        self.correction += if self.sum.abs() >= volume.abs() {
-            (self.sum - next) + volume
-        } else {
-            (volume - next) + self.sum
-        };
-        self.sum = next;
-    }
 }
 
 #[cfg(test)]
@@ -191,13 +126,10 @@ mod tests {
     }
 
     #[test]
-    fn test_vr_keeps_the_remaining_down_volume_when_a_large_bar_leaves() {
+    fn test_vr_matches_frontend_when_the_rolling_denominator_rounds_to_zero() {
         let closes = [4.0, 3.0, 2.0, 3.0].map(Some);
         let volumes = [0.0, 2.0_f64.powi(54), 1.0, 2.0].map(Some);
 
-        assert_eq!(
-            vr(&closes, &volumes, 2),
-            [None, None, Some(0.0), Some(200.0)]
-        );
+        assert_eq!(vr(&closes, &volumes, 2), [None, None, Some(0.0), None]);
     }
 }

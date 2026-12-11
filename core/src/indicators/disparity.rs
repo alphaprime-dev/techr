@@ -1,4 +1,4 @@
-use crate::indicators::sma::sma;
+use crate::utils::window_mean;
 
 pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = data.len();
@@ -8,14 +8,12 @@ pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         return result;
     }
 
-    let sma = sma(data, period);
-
     for i in period - 1..len {
         let Some(value) = data[i] else {
             continue;
         };
 
-        if let Some(sma_value) = sma[i] {
+        if let Some(sma_value) = window_mean(&data[i + 1 - period..=i]) {
             if sma_value != 0.0 {
                 result[i] = Some((value / sma_value) * 100.0);
             }

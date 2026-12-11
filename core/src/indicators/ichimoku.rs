@@ -9,7 +9,9 @@ fn leading_span_a_from_lines(
         .iter()
         .zip(base_line.iter())
         .map(|(conversion, base)| match (conversion, base) {
-            (Some(conversion), Some(base)) => Some((conversion + base) / 2.0),
+            (Some(conversion), Some(base)) => {
+                Some((conversion + base) / 2.0).filter(|value| *value != 0.0)
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -22,7 +24,19 @@ pub fn ichimoku_conversion_line(
     lows: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    rolling_midpoint(highs, lows, period)
+    ichimoku_conversion_line_for_base(highs, lows, period, None)
+}
+
+pub fn ichimoku_conversion_line_for_base(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    period: usize,
+    base_line_period: Option<usize>,
+) -> Vec<Option<f64>> {
+    if base_line_period.is_some_and(|base| base <= 1 || highs.len() < base) {
+        return vec![None; highs.len()];
+    }
+    visible_line(rolling_midpoint(highs, lows, period))
 }
 
 pub fn ichimoku_base_line(
@@ -30,14 +44,24 @@ pub fn ichimoku_base_line(
     lows: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    rolling_midpoint(highs, lows, period)
+    if period <= 1 {
+        return vec![None; highs.len()];
+    }
+    visible_line(rolling_midpoint(highs, lows, period))
+}
+
+fn visible_line(mut values: Vec<Option<f64>>) -> Vec<Option<f64>> {
+    for value in &mut values {
+        *value = value.filter(|value| *value != 0.0);
+    }
+    values
 }
 
 pub fn ichimoku_lagging_span(closes: &[Option<f64>], base_line_period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut lagging_span = vec![None; len];
 
-    if base_line_period == 0 || len < base_line_period {
+    if base_line_period <= 1 || len < base_line_period {
         return lagging_span;
     }
 
@@ -54,8 +78,8 @@ pub fn ichimoku_leading_span_a(
     conversion_line_period: usize,
     base_line_period: usize,
 ) -> Vec<Option<f64>> {
-    let conversion_line = ichimoku_conversion_line(highs, lows, conversion_line_period);
-    let base_line = ichimoku_base_line(highs, lows, base_line_period);
+    let conversion_line = rolling_midpoint(highs, lows, conversion_line_period);
+    let base_line = rolling_midpoint(highs, lows, base_line_period);
     leading_span_a_from_lines(&conversion_line, &base_line, base_line_period)
 }
 
@@ -65,7 +89,13 @@ pub fn ichimoku_leading_span_b(
     period: usize,
     base_line_period: usize,
 ) -> Vec<Option<f64>> {
-    forward_shift(rolling_midpoint(highs, lows, period), base_line_period)
+    if base_line_period == 0 || highs.len() < base_line_period {
+        return vec![None; highs.len()];
+    }
+    forward_shift(
+        visible_line(rolling_midpoint(highs, lows, period)),
+        base_line_period,
+    )
 }
 
 pub fn ichimoku(
@@ -83,7 +113,7 @@ pub fn ichimoku(
     Vec<Option<f64>>, // Leading span B
 ) {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() {
+    if len != lows.len() || len != closes.len() || len < base_line_period {
         return (
             vec![None; len],
             vec![None; len],
@@ -93,10 +123,16 @@ pub fn ichimoku(
         );
     }
 
-    let conversion_line = ichimoku_conversion_line(highs, lows, conversion_line_period);
+    let conversion_line = ichimoku_conversion_line_for_base(
+        highs,
+        lows,
+        conversion_line_period,
+        Some(base_line_period),
+    );
     let base_line = ichimoku_base_line(highs, lows, base_line_period);
     let lagging_span = ichimoku_lagging_span(closes, base_line_period);
-    let leading_span_a = leading_span_a_from_lines(&conversion_line, &base_line, base_line_period);
+    let leading_span_a =
+        ichimoku_leading_span_a(highs, lows, conversion_line_period, base_line_period);
     let leading_span_b =
         ichimoku_leading_span_b(highs, lows, leading_span_b_period, base_line_period);
 

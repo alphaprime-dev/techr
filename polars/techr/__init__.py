@@ -277,9 +277,15 @@ def ichimoku_base_line(high: IntoExpr, low: IntoExpr, *, period: int) -> pl.Expr
     return _register("ichimoku_base_line", [high, low], {"period": period})
 
 
-def ichimoku_conversion_line(high: IntoExpr, low: IntoExpr, *, period: int) -> pl.Expr:
-    """Return the Ichimoku conversion line for a single rolling period."""
-    return _register("ichimoku_conversion_line", [high, low], {"period": period})
+def ichimoku_conversion_line(
+    high: IntoExpr, low: IntoExpr, *, period: int, base_line_period: int | None = None
+) -> pl.Expr:
+    """Return the conversion line, with chart visibility when the base period is supplied."""
+    return _register(
+        "ichimoku_conversion_line",
+        [high, low],
+        {"period": period, "base_line_period": base_line_period},
+    )
 
 
 def ichimoku_leading_span_a(

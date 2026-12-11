@@ -26,79 +26,40 @@ pub fn cci_line(
         return result;
     }
 
-    let mut typical_prices = Vec::with_capacity(len);
-    let mut valid_typical_prices = Vec::with_capacity(len);
-    for i in 0..len {
-        match (highs[i], lows[i], closes[i]) {
-            (Some(high), Some(low), Some(close)) => {
-                typical_prices.push((high + low + close) / 3.0);
-                valid_typical_prices.push(true);
-            }
-            _ => {
-                typical_prices.push(0.0);
-                valid_typical_prices.push(false);
-            }
+    let prices: Vec<_> = highs
+        .iter()
+        .zip(lows)
+        .zip(closes)
+        .map(|((&high, &low), &close)| Some((high? + low? + close?) / 3.0))
+        .collect();
+    for (window, point) in prices.windows(period).zip(&mut result[period - 1..]) {
+        let Some(current) = window[period - 1] else {
+            continue;
+        };
+        let mut sum = 0.0;
+        let mut flat = true;
+        let mut valid = true;
+        for &price in window {
+            let Some(price) = price else {
+                valid = false;
+                break;
+            };
+            flat &= price == current;
+            sum += price;
         }
-    }
-
-    // Expired prices must not contribute rounding errors to the window mean.
-    let mut previous_suffixes = vec![0.0; period];
-    let mut previous_origin = 0.0;
-    let mut valid_start = 0usize;
-    let mut same_price_count = 0usize;
-
-    for (block_index, block) in typical_prices.chunks(period).enumerate() {
-        let block_start = block_index * period;
-        let origin = block[0];
-        let mut prefix = 0.0;
-        for (offset, &price) in block.iter().enumerate() {
-            let i = block_start + offset;
-            prefix += price - origin;
-            if valid_typical_prices[i] {
-                same_price_count = if i > 0 && price == typical_prices[i - 1] {
-                    same_price_count + 1
-                } else {
-                    1
-                };
-            } else {
-                valid_start = i + 1;
-                same_price_count = 0;
-            }
-
-            if i + 1 - valid_start < period || same_price_count >= period {
-                continue;
-            }
-
-            let tail = previous_suffixes.get(offset + 1).map_or(0.0, |suffix| {
-                suffix + (previous_origin - origin) * (period - offset - 1) as f64
-            });
-            let mean_offset = (tail + prefix) / period as f64;
-            let window = &typical_prices[i + 1 - period..=i];
-            let mut deviations = [0.0; 4];
-            let mut chunks = window.chunks_exact(4);
-            for chunk in &mut chunks {
-                for (sum, value) in deviations.iter_mut().zip(chunk) {
-                    *sum += (value - origin - mean_offset).abs();
-                }
-            }
-            let mean_deviation = (deviations.iter().sum::<f64>()
-                + chunks
-                    .remainder()
-                    .iter()
-                    .map(|value| (value - origin - mean_offset).abs())
-                    .sum::<f64>())
-                / period as f64;
-
-            if mean_deviation != 0.0 {
-                result[i] = Some((price - origin - mean_offset) / (0.015 * mean_deviation));
-            }
+        if flat || !valid {
+            continue;
         }
 
-        previous_origin = block[block.len() - 1];
-        let mut suffix = 0.0;
-        for (slot, &price) in previous_suffixes.iter_mut().zip(block).rev() {
-            suffix += price - previous_origin;
-            *slot = suffix;
+        let mean = sum / period as f64;
+        let deviation: f64 = window
+            .iter()
+            .flatten()
+            .map(|price| (price - mean).abs())
+            .sum();
+        let divisor = 0.015 * (deviation / period as f64);
+        if divisor != 0.0 {
+            *point = Some((current - mean) / divisor);
         }
     }
 

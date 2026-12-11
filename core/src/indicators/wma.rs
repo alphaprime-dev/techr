@@ -1,7 +1,17 @@
-use crate::utils::rolling_weighted_mean_strict;
-
 pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    rolling_weighted_mean_strict(data, period)
+    let mut result = vec![None; data.len()];
+    let period = period.min(data.len());
+    if period == 0 {
+        return result;
+    }
+    let denominator = ((period as f64 + 1.0) / 2.0) * period as f64;
+    for (window, point) in data.windows(period).zip(&mut result[period - 1..]) {
+        let weighted = window.iter().enumerate().try_fold(0.0, |sum, (i, price)| {
+            Some(sum + (*price)? * (i + 1) as f64)
+        });
+        *point = weighted.map(|sum| sum / denominator);
+    }
+    result
 }
 
 #[cfg(test)]

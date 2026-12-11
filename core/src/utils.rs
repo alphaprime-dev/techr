@@ -148,6 +148,15 @@ pub fn rolling_midpoint(
         .collect()
 }
 
+/// Recomputes each window in input order for indicators using a standalone window mean.
+pub(crate) fn window_mean(window: &[Option<f64>]) -> Option<f64> {
+    let mut sum = 0.0;
+    for value in window {
+        sum += (*value)?;
+    }
+    Some(sum / window.len() as f64)
+}
+
 /// Computes a rolling mean that only emits a value when the full window contains valid values.
 pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = data.len();
@@ -451,7 +460,7 @@ pub fn calc_clv(high: f64, low: f64, close: f64) -> f64 {
     if high == low {
         0.0
     } else {
-        ((close - low) - (high - close)) / (high - low)
+        (2.0 * close - low - high) / (high - low)
     }
 }
 

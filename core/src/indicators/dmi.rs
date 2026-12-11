@@ -48,10 +48,7 @@ pub fn dmi(
         if let (Some(plus_sum), Some(minus_sum), Some(tr_total)) =
             (plus_dm_sum[i], minus_dm_sum[i], tr_sum[i])
         {
-            if tr_total == 0.0 {
-                plus_di[i] = Some(0.0);
-                minus_di[i] = Some(0.0);
-            } else {
+            if tr_total != 0.0 {
                 plus_di[i] = Some((plus_sum / tr_total) * 100.0);
                 minus_di[i] = Some((minus_sum / tr_total) * 100.0);
             }

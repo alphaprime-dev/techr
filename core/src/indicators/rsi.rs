@@ -23,7 +23,6 @@ pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut avg_up = None;
     let mut avg_down = None;
     let mut seeded_changes = 0usize;
-    let mut previous_rsi = None;
 
     for i in 1..data.len() {
         let (Some(current), Some(prev)) = (data[i], data[i - 1]) else {
@@ -45,8 +44,8 @@ pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
             avg_up = Some(next_avg_up);
             avg_down = Some(next_avg_down);
 
-            let rsi_point = if change == 0.0 && previous_rsi.is_some() {
-                previous_rsi
+            let rsi_point = if next_avg_up == 0.0 && next_avg_down == 0.0 {
+                None
             } else if next_avg_down == 0.0 {
                 Some(100.0)
             } else if next_avg_up == 0.0 {
@@ -56,7 +55,6 @@ pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
             };
 
             rsi[i] = rsi_point;
-            previous_rsi = rsi_point;
             continue;
         }
 

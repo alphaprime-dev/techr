@@ -1,6 +1,8 @@
 use crate::indicators::rsi::rsi_line;
 use crate::utils::{rolling_max_min, rolling_mean_strict};
 
+const FLAT_RANGE_RELATIVE_TOLERANCE: f64 = 1e-14;
+
 pub fn stochrsi(
     closes: &[Option<f64>],
     period_rsi: usize,
@@ -24,10 +26,11 @@ pub fn stochrsi(
             continue;
         };
 
-        percent_k[i] = if rsi_max == rsi_min {
+        let range = rsi_max - rsi_min;
+        percent_k[i] = if range <= FLAT_RANGE_RELATIVE_TOLERANCE * (rsi_max.abs() + rsi_min.abs()) {
             None
         } else {
-            Some(((rsi - rsi_min) / (rsi_max - rsi_min)) * 100.0)
+            Some(((rsi - rsi_min) / range) * 100.0)
         };
     }
 

@@ -24,7 +24,7 @@ pub fn pvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
     let len = closes.len();
     let mut pvi_line = vec![None; len];
 
-    if len == 0 || len != volumes.len() {
+    if len < 2 || len != volumes.len() {
         return pvi_line;
     }
 

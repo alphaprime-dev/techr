@@ -1,4 +1,4 @@
-use crate::indicators::sma::sma;
+use crate::utils::window_mean;
 
 pub fn env(
     data: &[Option<f64>],
@@ -8,14 +8,16 @@ pub fn env(
     let len = data.len();
     let mut env_upper = vec![None; len];
     let mut env_lower = vec![None; len];
-    let sma_values = sma(data, period);
+    let mut sma_values = vec![None; len];
 
     if len < period || period == 0 {
         return (env_upper, sma_values, env_lower);
     }
 
-    for i in 0..len {
-        if let Some(sma_value) = sma_values[i] {
+    for (i, window) in data.windows(period).enumerate() {
+        let i = i + period - 1;
+        if let Some(sma_value) = window_mean(window) {
+            sma_values[i] = Some(sma_value);
             env_upper[i] = Some(sma_value * (1.0 + shift_percentage / 100.0));
             env_lower[i] = Some(sma_value * (1.0 - shift_percentage / 100.0));
         }

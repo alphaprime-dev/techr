@@ -17,20 +17,14 @@ pub fn mfi(
     }
     let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
     let mut previous_price = typical_price_at(0);
-    let mut window: Vec<Option<(f64, f64)>> = vec![None; period];
-    let mut slot_index = 0;
-    let mut positive_sum = FlowTotal::default();
-    let mut negative_sum = FlowTotal::default();
-    let mut valid_count = 0;
+    let mut window = vec![(0.0, 0.0); period];
+    let mut start = 0;
+    let mut valid_run = 0;
     for i in 1..len {
-        let slot = &mut window[slot_index];
-        if let Some((positive, negative)) = slot.take() {
-            positive_sum.remove(positive);
-            negative_sum.remove(negative);
-            valid_count -= 1;
-        }
         let current_price = typical_price_at(i);
-        if let (Some(prev), Some(price), Some(volume)) = (previous_price, current_price, volumes[i])
+        let preceding_price = std::mem::replace(&mut previous_price, current_price);
+        if let (Some(prev), Some(price), Some(volume)) =
+            (preceding_price, current_price, volumes[i])
         {
             let flow = if price < prev {
                 (0.0, price * volume)
@@ -39,65 +33,26 @@ pub fn mfi(
             } else {
                 (0.0, 0.0)
             };
-            positive_sum.add(flow.0);
-            negative_sum.add(flow.1);
-            *slot = Some(flow);
-            valid_count += 1;
+            window[start] = flow;
+            valid_run += 1;
+        } else {
+            valid_run = 0;
         }
-        previous_price = current_price;
-        slot_index += 1;
-        if slot_index == period {
-            slot_index = 0;
-        }
-        if valid_count == period {
-            let total = positive_sum.total() + negative_sum.total();
+        start = (start + 1) % period;
+        if valid_run >= period {
+            let mut positive = 0.0;
+            let mut negative = 0.0;
+            for &(up, down) in window[start..].iter().chain(&window[..start]) {
+                positive += up;
+                negative += down;
+            }
+            let total = positive + negative;
             if total > 0.0 {
-                result[i] = Some(100.0 * (positive_sum.total() / total));
+                result[i] = Some((positive / total) * 100.0);
             }
         }
     }
     result
-}
-
-#[derive(Default)]
-struct FlowTotal {
-    sum: f64,
-    correction: f64,
-    count: usize,
-}
-
-impl FlowTotal {
-    fn add(&mut self, value: f64) {
-        if value != 0.0 {
-            self.count += 1;
-            self.accumulate(value);
-        }
-    }
-
-    fn remove(&mut self, value: f64) {
-        if value != 0.0 {
-            self.count -= 1;
-            if self.count == 0 {
-                *self = Self::default();
-            } else {
-                self.accumulate(-value);
-            }
-        }
-    }
-
-    fn total(&self) -> f64 {
-        self.sum + self.correction
-    }
-
-    fn accumulate(&mut self, value: f64) {
-        let next = self.sum + value;
-        self.correction += if self.sum.abs() >= value.abs() {
-            (self.sum - next) + value
-        } else {
-            (value - next) + self.sum
-        };
-        self.sum = next;
-    }
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ pub fn co(
     if period_long == period_short {
         for i in 0..len {
             if highs[i].is_some()
+                && highs[i] != lows[i]
                 && lows[i].is_some()
                 && closes[i].is_some()
                 && volumes[i].is_some()
@@ -57,17 +58,24 @@ pub fn co(
             continue;
         };
 
+        if high == low {
+            if !output_seeded {
+                seeded_rows += 1;
+                output_seeded = seeded_rows >= period_long;
+            }
+            continue;
+        }
         ad_point += calc_clv(high, low, close) * volume;
         let ad = ad_point;
         let next_short = if period_short == 1 {
             ad
         } else {
-            short_ema.map_or(ad, |prev| prev + short_k * (ad - prev))
+            short_ema.map_or(ad, |prev| ad * short_k + prev * (1.0 - short_k))
         };
         let next_long = if period_long == 1 {
             ad
         } else {
-            long_ema.map_or(ad, |prev| prev + long_k * (ad - prev))
+            long_ema.map_or(ad, |prev| ad * long_k + prev * (1.0 - long_k))
         };
         short_ema = Some(next_short);
         long_ema = Some(next_long);

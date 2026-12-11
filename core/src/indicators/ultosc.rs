@@ -45,19 +45,19 @@ pub fn ultosc(
         }
 
         for (window, period) in windows.iter_mut().zip(periods) {
-            let (old_pressure, old_range) = i
-                .checked_sub(period)
-                .map(|outgoing| history[outgoing & history_mask])
-                .unwrap_or_default();
-            window.pressure.update(pressure, old_pressure);
-            window.range.update(range, old_range);
-
-            let start = end.saturating_sub(period);
-            if last_pressure_end <= start {
-                window.pressure.sum = 0.0;
+            if i <= period_long.saturating_sub(period) {
+                continue;
             }
-            if last_range_end <= start {
-                window.range.sum = 0.0;
+            window.pressure.update(pressure, None);
+            window.range.update(range, None);
+            if i >= period_long {
+                let start = end.saturating_sub(period);
+                if last_pressure_end <= start {
+                    window.pressure.sum = 0.0;
+                }
+                if last_range_end <= start {
+                    window.range.sum = 0.0;
+                }
             }
         }
 
@@ -70,6 +70,16 @@ pub fn ultosc(
             let point = ((long + 2.0 * medium + 4.0 * short) * 100.0) / 7.0;
             if point.is_finite() {
                 ultosc[i] = Some(point);
+            }
+        }
+        if i >= period_long {
+            for (window, period) in windows.iter_mut().zip(periods) {
+                if period == 0 || period > end {
+                    continue;
+                }
+                let (pressure, range) = history[(end - period) & history_mask];
+                window.pressure.update(None, pressure);
+                window.range.update(None, range);
             }
         }
     }
