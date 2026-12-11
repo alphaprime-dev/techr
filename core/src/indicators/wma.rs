@@ -1,3 +1,5 @@
+use crate::utils::for_each_valid_window_sum;
+
 pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut result = vec![None; data.len()];
     let period = period.min(data.len());
@@ -5,12 +7,13 @@ pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         return result;
     }
     let denominator = ((period as f64 + 1.0) / 2.0) * period as f64;
-    for (window, point) in data.windows(period).zip(&mut result[period - 1..]) {
-        let weighted = window.iter().enumerate().try_fold(0.0, |sum, (i, price)| {
-            Some(sum + (*price)? * (i + 1) as f64)
-        });
-        *point = weighted.map(|sum| sum / denominator);
-    }
+    let weights: Vec<_> = (1..=period).map(|weight| weight as f64).collect();
+    for_each_valid_window_sum(
+        data,
+        period,
+        |i, value| value * weights[i],
+        |i, _, weighted| result[i] = Some(weighted / denominator),
+    );
     result
 }
 

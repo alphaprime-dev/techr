@@ -1,24 +1,20 @@
-use crate::utils::window_mean;
+use crate::utils::for_each_valid_window_sum;
 
 pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = data.len();
     let mut result = vec![None; len];
 
-    if len < period || period == 0 {
-        return result;
-    }
-
-    for i in period - 1..len {
-        let Some(value) = data[i] else {
-            continue;
-        };
-
-        if let Some(sma_value) = window_mean(&data[i + 1 - period..=i]) {
-            if sma_value != 0.0 {
-                result[i] = Some((value / sma_value) * 100.0);
+    for_each_valid_window_sum(
+        data,
+        period,
+        |_, value| value,
+        |i, close, sum| {
+            let mean = sum / period as f64;
+            if mean != 0.0 {
+                result[i] = Some((close / mean) * 100.0);
             }
-        }
-    }
+        },
+    );
 
     result
 }

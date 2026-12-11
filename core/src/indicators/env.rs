@@ -1,4 +1,4 @@
-use crate::utils::window_mean;
+use crate::utils::for_each_valid_window_sum;
 
 pub fn env(
     data: &[Option<f64>],
@@ -10,20 +10,41 @@ pub fn env(
     let mut env_lower = vec![None; len];
     let mut sma_values = vec![None; len];
 
-    if len < period || period == 0 {
-        return (env_upper, sma_values, env_lower);
-    }
-
-    for (i, window) in data.windows(period).enumerate() {
-        let i = i + period - 1;
-        if let Some(sma_value) = window_mean(window) {
-            sma_values[i] = Some(sma_value);
-            env_upper[i] = Some(sma_value * (1.0 + shift_percentage / 100.0));
-            env_lower[i] = Some(sma_value * (1.0 - shift_percentage / 100.0));
-        }
-    }
+    let shift = shift_percentage / 100.0;
+    for_each_mean(data, period, |i, mean| {
+        sma_values[i] = Some(mean);
+        env_upper[i] = Some(mean * (1.0 + shift));
+        env_lower[i] = Some(mean * (1.0 - shift));
+    });
 
     (env_upper, sma_values, env_lower)
+}
+
+pub fn env_upper(data: &[Option<f64>], period: usize, shift_percentage: f64) -> Vec<Option<f64>> {
+    env_band(data, period, 1.0 + shift_percentage / 100.0)
+}
+
+pub fn env_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    env_band(data, period, 1.0)
+}
+
+pub fn env_lower(data: &[Option<f64>], period: usize, shift_percentage: f64) -> Vec<Option<f64>> {
+    env_band(data, period, 1.0 - shift_percentage / 100.0)
+}
+
+fn env_band(data: &[Option<f64>], period: usize, factor: f64) -> Vec<Option<f64>> {
+    let mut result = vec![None; data.len()];
+    for_each_mean(data, period, |i, mean| result[i] = Some(mean * factor));
+    result
+}
+
+fn for_each_mean(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, f64)) {
+    for_each_valid_window_sum(
+        data,
+        period,
+        |_, value| value,
+        |i, _, sum| visit(i, sum / period as f64),
+    );
 }
 
 #[cfg(test)]

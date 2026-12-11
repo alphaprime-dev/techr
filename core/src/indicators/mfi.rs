@@ -38,7 +38,10 @@ pub fn mfi(
         } else {
             valid_run = 0;
         }
-        start = (start + 1) % period;
+        start += 1;
+        if start == period {
+            start = 0;
+        }
         if valid_run >= period {
             let mut positive = 0.0;
             let mut negative = 0.0;

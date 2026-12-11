@@ -148,13 +148,71 @@ pub fn rolling_midpoint(
         .collect()
 }
 
-/// Recomputes each window in input order for indicators using a standalone window mean.
-pub(crate) fn window_mean(window: &[Option<f64>]) -> Option<f64> {
-    let mut sum = 0.0;
-    for value in window {
-        sum += (*value)?;
+pub(crate) fn for_each_valid_window(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_valid_run(data, period, |offset, values| {
+        for (i, window) in values.windows(period).enumerate() {
+            visit(offset + i + period - 1, window);
+        }
+    });
+}
+
+pub(crate) fn for_each_valid_window_sum(
+    data: &[Option<f64>],
+    period: usize,
+    term: impl Fn(usize, f64) -> f64,
+    mut visit: impl FnMut(usize, f64, f64),
+) {
+    const LANES: usize = 4;
+    for_each_valid_run(data, period, |offset, values| {
+        let window_count = values.len() - period + 1;
+        let batched = window_count / LANES * LANES;
+        // Accumulate independent windows together without reordering any window's additions.
+        for start in (0..batched).step_by(LANES) {
+            let end = start + period - 1;
+            let mut sums = [0.0; LANES];
+            for (i, row) in values[start..end + LANES].windows(LANES).enumerate() {
+                for (sum, &value) in sums.iter_mut().zip(row.first_chunk::<LANES>().unwrap()) {
+                    *sum += term(i, value);
+                }
+            }
+            for (lane, sum) in sums.into_iter().enumerate() {
+                let i = end + lane;
+                visit(offset + i, values[i], sum);
+            }
+        }
+        for (start, window) in values[batched..].windows(period).enumerate() {
+            let sum = window
+                .iter()
+                .enumerate()
+                .fold(0.0, |sum, (i, &value)| sum + term(i, value));
+            visit(
+                offset + batched + start + period - 1,
+                window[period - 1],
+                sum,
+            );
+        }
+    });
+}
+
+fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, &[f64])) {
+    if period == 0 || period > data.len() {
+        return;
     }
-    Some(sum / window.len() as f64)
+
+    let mut offset = 0;
+    let mut values = Vec::new();
+    for run in data.split(Option::is_none) {
+        if run.len() >= period {
+            values.clear();
+            values.extend(run.iter().map(|value| value.unwrap()));
+            visit(offset, &values);
+        }
+        offset += run.len() + 1;
+    }
 }
 
 /// Computes a rolling mean that only emits a value when the full window contains valid values.

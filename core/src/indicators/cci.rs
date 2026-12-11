@@ -1,3 +1,5 @@
+use crate::utils::for_each_valid_window;
+
 use crate::indicators::ema::ema;
 
 pub fn cci(
@@ -32,36 +34,18 @@ pub fn cci_line(
         .zip(closes)
         .map(|((&high, &low), &close)| Some((high? + low? + close?) / 3.0))
         .collect();
-    for (window, point) in prices.windows(period).zip(&mut result[period - 1..]) {
-        let Some(current) = window[period - 1] else {
-            continue;
-        };
-        let mut sum = 0.0;
-        let mut flat = true;
-        let mut valid = true;
-        for &price in window {
-            let Some(price) = price else {
-                valid = false;
-                break;
-            };
-            flat &= price == current;
-            sum += price;
+    for_each_valid_window(&prices, period, |i, window| {
+        let current = window[period - 1];
+        if window.iter().all(|&price| price == current) {
+            return;
         }
-        if flat || !valid {
-            continue;
-        }
-
-        let mean = sum / period as f64;
-        let deviation: f64 = window
-            .iter()
-            .flatten()
-            .map(|price| (price - mean).abs())
-            .sum();
+        let mean = window.iter().sum::<f64>() / period as f64;
+        let deviation: f64 = window.iter().map(|price| (price - mean).abs()).sum();
         let divisor = 0.015 * (deviation / period as f64);
         if divisor != 0.0 {
-            *point = Some((current - mean) / divisor);
+            result[i] = Some((current - mean) / divisor);
         }
-    }
+    });
 
     result
 }

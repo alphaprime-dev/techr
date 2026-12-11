@@ -1,3 +1,5 @@
+use crate::utils::for_each_valid_window;
+
 pub fn bband(
     data: &[Option<f64>],
     period: usize,
@@ -22,40 +24,35 @@ fn for_each_band<const VARIANCE: bool>(
     period: usize,
     mut write: impl FnMut(usize, f64, f64),
 ) {
-    if period == 0 || period > data.len() {
-        return;
-    }
-    let mut valid_run = 0;
     let mut identical_run = 0;
     let mut previous = None;
-    for (i, &value) in data.iter().enumerate() {
-        let Some(current) = value else {
-            previous = None;
-            valid_run = 0;
-            identical_run = 0;
-            continue;
+    for_each_valid_window(data, period, |i, window| {
+        let current = window[period - 1];
+        identical_run = match previous {
+            Some((previous_index, previous_price)) if i == previous_index + 1 => {
+                if current == previous_price {
+                    identical_run + 1
+                } else {
+                    1
+                }
+            }
+            _ => window
+                .iter()
+                .rev()
+                .take_while(|&&value| value == current)
+                .count()
+                .max(1),
         };
-        valid_run += 1;
-        identical_run = if previous == value {
-            identical_run + 1
-        } else {
-            1
-        };
-        previous = value;
-        if valid_run < period {
-            continue;
-        }
+        previous = Some((i, current));
         if identical_run >= period {
             write(i, current, 0.0);
-            continue;
+            return;
         }
 
-        let window = &data[i + 1 - period..=i];
-        let mean = window.iter().flatten().sum::<f64>() / period as f64;
+        let mean = window.iter().sum::<f64>() / period as f64;
         let stddev = if VARIANCE {
             let variance: f64 = window
                 .iter()
-                .flatten()
                 .map(|price| {
                     let offset = price - mean;
                     offset * offset
@@ -66,7 +63,7 @@ fn for_each_band<const VARIANCE: bool>(
             0.0
         };
         write(i, mean, stddev);
-    }
+    });
 }
 
 pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {

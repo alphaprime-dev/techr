@@ -614,22 +614,30 @@ fn efi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn env_upper(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (upper, _, _) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(upper))
+    Ok(option_vec_to_series(core::env_upper(
+        &input,
+        kwargs.period as usize,
+        kwargs.shift_percentage,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn env_middle(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (_, middle, _) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(middle))
+    Ok(option_vec_to_series(core::env_middle(
+        &input,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn env_lower(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (_, _, lower) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(lower))
+    Ok(option_vec_to_series(core::env_lower(
+        &input,
+        kwargs.period as usize,
+        kwargs.shift_percentage,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
