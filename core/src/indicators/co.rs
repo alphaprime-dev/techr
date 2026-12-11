@@ -25,7 +25,7 @@ pub fn co(
     }
 
     if period_long == period_short {
-        for i in 0..len {
+        for i in (period_long - 1).max(1)..len {
             if highs[i].is_some()
                 && highs[i] != lows[i]
                 && lows[i].is_some()
@@ -198,9 +198,6 @@ mod tests {
 
         let result = co(&highs, &lows, &closes, &volumes, 3, 3);
 
-        assert_eq!(
-            result,
-            vec![Some(0.0), Some(0.0), None, Some(0.0), Some(0.0)]
-        );
+        assert_eq!(result, vec![None, None, None, Some(0.0), Some(0.0)]);
     }
 }

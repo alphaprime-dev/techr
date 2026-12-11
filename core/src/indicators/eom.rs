@@ -67,6 +67,8 @@ fn eom_sma(
     let mut sum = 0.0;
     let mut valid_start = 0;
     let mut last_nonzero_end = 0;
+    let mut previous = None;
+    let mut same_count = 0;
     let mut slot_index = 0;
     let mut end = 0usize;
 
@@ -84,13 +86,26 @@ fn eom_sma(
         *slot = value.unwrap_or(0.0);
         if let Some(value) = value {
             sum += value;
+            same_count = if Some(value) == previous {
+                same_count + 1
+            } else {
+                1
+            };
             if value != 0.0 {
                 last_nonzero_end = end;
             }
         } else {
             valid_start = end;
+            same_count = 0;
         }
 
+        previous = value;
+        if same_count >= period {
+            let value = value.unwrap();
+            sum = value * period as f64;
+            *result = Some(value);
+            continue;
+        }
         if last_nonzero_end <= end.saturating_sub(period) {
             sum = 0.0;
         }
