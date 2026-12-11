@@ -1,9 +1,23 @@
-use crate::utils::for_each_valid_window_sum;
+use crate::utils::{
+    can_sum_integer_prices_exactly, for_each_valid_window_sum, rolling_mean_strict,
+};
 
 pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = data.len();
-    let mut result = vec![None; len];
+    if period == 0 || period > data.len() {
+        return vec![None; data.len()];
+    }
 
+    if can_sum_integer_prices_exactly(data, period as f64 + 1.0) {
+        let mut result = rolling_mean_strict(data, period);
+        for (point, &close) in result.iter_mut().zip(data) {
+            *point = close
+                .zip(*point)
+                .and_then(|(close, mean)| (mean != 0.0).then(|| (close / mean) * 100.0));
+        }
+        return result;
+    }
+
+    let mut result = vec![None; data.len()];
     for_each_valid_window_sum(
         data,
         period,

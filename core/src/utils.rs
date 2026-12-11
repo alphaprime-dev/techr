@@ -148,6 +148,13 @@ pub fn rolling_midpoint(
         .collect()
 }
 
+pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f64) -> bool {
+    let max_price = (1_u64 << 52) as f64 / max_terms;
+    data.iter()
+        .flatten()
+        .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
+}
+
 pub(crate) fn for_each_valid_window(
     data: &[Option<f64>],
     period: usize,
