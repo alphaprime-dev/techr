@@ -148,22 +148,150 @@ pub fn rolling_midpoint(
         .collect()
 }
 
+pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f64) -> bool {
+    let max_price = (1_u64 << 52) as f64 / max_terms;
+    data.iter()
+        .flatten()
+        .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
+}
+
+pub(crate) fn for_each_valid_window(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_valid_run(data, period, |offset, values| {
+        for (i, window) in values.windows(period).enumerate() {
+            visit(offset + i + period - 1, window);
+        }
+    });
+}
+
+pub(crate) fn for_each_valid_window_sum(
+    data: &[Option<f64>],
+    period: usize,
+    term: impl Fn(usize, f64) -> f64,
+    mut visit: impl FnMut(usize, f64, f64),
+) {
+    const LANES: usize = 4;
+    for_each_valid_run(data, period, |offset, values| {
+        let window_count = values.len() - period + 1;
+        let batched = window_count / LANES * LANES;
+        // Accumulate independent windows together without reordering any window's additions.
+        for start in (0..batched).step_by(LANES) {
+            let end = start + period - 1;
+            let mut sums = [0.0; LANES];
+            for (i, row) in values[start..end + LANES].windows(LANES).enumerate() {
+                for (sum, &value) in sums.iter_mut().zip(row.first_chunk::<LANES>().unwrap()) {
+                    *sum += term(i, value);
+                }
+            }
+            for (lane, sum) in sums.into_iter().enumerate() {
+                let i = end + lane;
+                visit(offset + i, values[i], sum);
+            }
+        }
+        for (start, window) in values[batched..].windows(period).enumerate() {
+            let sum = window
+                .iter()
+                .enumerate()
+                .fold(0.0, |sum, (i, &value)| sum + term(i, value));
+            visit(
+                offset + batched + start + period - 1,
+                window[period - 1],
+                sum,
+            );
+        }
+    });
+}
+
+pub(crate) const WINDOW_BATCH_SIZE: usize = 4;
+
+pub(crate) fn for_each_valid_window_batch(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_valid_run(data, period, |offset, values| {
+        let window_count = values.len() - period + 1;
+        let batched = window_count / WINDOW_BATCH_SIZE * WINDOW_BATCH_SIZE;
+        for start in (0..batched).step_by(WINDOW_BATCH_SIZE) {
+            let end = start + period - 1;
+            visit(offset + end, &values[start..end + WINDOW_BATCH_SIZE]);
+        }
+        for (start, window) in values[batched..].windows(period).enumerate() {
+            visit(offset + batched + start + period - 1, window);
+        }
+    });
+}
+
+pub(crate) fn sum_window_batch(
+    values: &[f64],
+    initial: f64,
+    term: impl Fn(usize, f64) -> f64,
+) -> [f64; WINDOW_BATCH_SIZE] {
+    let mut totals = [initial; WINDOW_BATCH_SIZE];
+    for row in values.windows(WINDOW_BATCH_SIZE) {
+        for (lane, (total, &value)) in totals
+            .iter_mut()
+            .zip(row.first_chunk::<WINDOW_BATCH_SIZE>().unwrap())
+            .enumerate()
+        {
+            *total += term(lane, value);
+        }
+    }
+    totals
+}
+
+fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, &[f64])) {
+    if period == 0 || period > data.len() {
+        return;
+    }
+
+    let mut offset = 0;
+    let mut values = Vec::new();
+    for run in data.split(Option::is_none) {
+        if run.len() >= period {
+            values.clear();
+            values.extend(run.iter().map(|value| value.unwrap()));
+            visit(offset, &values);
+        }
+        offset += run.len() + 1;
+    }
+}
+
 /// Computes a rolling mean that only emits a value when the full window contains valid values.
 pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = data.len();
-    let mut means = vec![None; len];
+    let mut means = vec![None; data.len()];
+    for_each_rolling_mean_strict(data, period, |i, mean| means[i] = Some(mean));
+    means
+}
 
+pub(crate) fn for_each_rolling_mean_strict(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, f64),
+) {
+    let len = data.len();
     if len < period || period == 0 {
-        return means;
+        return;
     }
 
     let mut sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..len {
         if let Some(value) = data[i] {
             sum += value;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
 
         if i >= period {
@@ -174,11 +302,15 @@ pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f6
         }
 
         if i >= period - 1 && valid_count == period {
-            means[i] = Some(sum / period as f64);
+            if same_count >= period {
+                let value = data[i].unwrap();
+                sum = value * period as f64;
+                visit(i, value);
+            } else {
+                visit(i, sum / period as f64);
+            }
         }
     }
-
-    means
 }
 
 pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -191,11 +323,19 @@ pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64
 
     let mut sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..len {
         if let Some(value) = data[i] {
             sum += value;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
 
         if i >= period {
@@ -206,6 +346,9 @@ pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64
         }
 
         if i >= period - 1 && valid_count == period {
+            if same_count >= period {
+                sum = data[i].unwrap() * period as f64;
+            }
             sums[i] = Some(sum);
         }
     }
@@ -225,17 +368,29 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
     let mut sum = 0.0;
     let mut weighted_sum = 0.0;
     let mut valid_count = 0usize;
+    let mut same_count = 0usize;
 
     for i in 0..period {
         if let Some(value) = data[i] {
             sum += value;
             weighted_sum += value * (i + 1) as f64;
             valid_count += 1;
+            same_count = if i > 0 && data[i - 1] == Some(value) {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
     }
 
     if valid_count == period {
-        result[period - 1] = Some(weighted_sum / weight_sum);
+        result[period - 1] = if same_count >= period {
+            data[period - 1]
+        } else {
+            Some(weighted_sum / weight_sum)
+        };
     }
 
     for end in period..len {
@@ -247,60 +402,30 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
 
         if data[end].is_some() {
             valid_count += 1;
+            same_count = if data[end] == data[end - 1] {
+                same_count + 1
+            } else {
+                1
+            };
+        } else {
+            same_count = 0;
         }
         if data[end - period].is_some() {
             valid_count -= 1;
         }
 
         if valid_count == period {
-            result[end] = Some(weighted_sum / weight_sum);
+            if same_count >= period {
+                sum = entering * period as f64;
+                weighted_sum = entering * weight_sum;
+                result[end] = Some(entering);
+            } else {
+                result[end] = Some(weighted_sum / weight_sum);
+            }
         }
     }
 
     result
-}
-
-/// Computes rolling mean and standard deviation for fully valid windows only.
-pub fn rolling_mean_stddev_strict(
-    data: &[Option<f64>],
-    period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let len = data.len();
-    let mut means = vec![None; len];
-    let mut stddevs = vec![None; len];
-
-    if len < period || period == 0 {
-        return (means, stddevs);
-    }
-
-    let mut sum = 0.0;
-    let mut sum_sq = 0.0;
-    let mut valid_count = 0usize;
-
-    for i in 0..len {
-        if let Some(value) = data[i] {
-            sum += value;
-            sum_sq += value * value;
-            valid_count += 1;
-        }
-
-        if i >= period {
-            if let Some(value) = data[i - period] {
-                sum -= value;
-                sum_sq -= value * value;
-                valid_count -= 1;
-            }
-        }
-
-        if i >= period - 1 && valid_count == period {
-            let mean = sum / period as f64;
-            let variance = (sum_sq / period as f64) - (mean * mean);
-            means[i] = Some(mean);
-            stddevs[i] = Some(variance.max(0.0).sqrt());
-        }
-    }
-
-    (means, stddevs)
 }
 
 fn push_max_index(deque: &mut VecDeque<usize>, data: &[Option<f64>], idx: usize) {
@@ -338,22 +463,21 @@ fn evict_expired(deque: &mut VecDeque<usize>, earliest_idx: usize) {
 }
 
 pub fn forward_shift<T>(values: Vec<Option<T>>, period: usize) -> Vec<Option<T>> {
-    let mut shifted: Vec<Option<T>> = (0..values.len() + period - 1).map(|_| None).collect();
+    let Some(offset) = period.checked_sub(1) else {
+        return values.into_iter().map(|_| None).collect();
+    };
 
-    for (idx, value) in values.into_iter().enumerate() {
-        if let Some(value) = value {
-            shifted[idx + period - 1] = Some(value);
-        }
-    }
-
-    shifted
+    std::iter::repeat_with(|| None)
+        .take(offset)
+        .chain(values)
+        .collect()
 }
 
 pub fn calc_clv(high: f64, low: f64, close: f64) -> f64 {
     if high == low {
         0.0
     } else {
-        ((close - low) - (high - close)) / (high - low)
+        (2.0 * close - low - high) / (high - low)
     }
 }
 
@@ -605,13 +729,9 @@ mod tests {
     }
 
     #[test]
-    fn test_rolling_mean_stddev_strict() {
-        let data = vec![Some(1.0), Some(2.0), None, Some(4.0), Some(5.0)];
-
-        let (means, stddevs) = rolling_mean_stddev_strict(&data, 2);
-
-        assert_eq!(means, vec![None, Some(1.5), None, None, Some(4.5)]);
-        assert_eq!(stddevs, vec![None, Some(0.5), None, None, Some(0.5)]);
+    fn test_forward_shift_zero_period_returns_aligned_missing_values() {
+        assert_eq!(forward_shift(vec![Some(1.0), None], 0), vec![None, None]);
+        assert_eq!(forward_shift::<f64>(vec![], 0), vec![]);
     }
 
     #[test]

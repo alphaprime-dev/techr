@@ -26,7 +26,7 @@ pub fn trix_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
             match (current, triple_ema[idx - 1]) {
                 (Some(current), Some(previous)) if previous != 0.0 => {
-                    Some((current - previous) * 100.0 / previous)
+                    Some(((current - previous) / previous) * 100.0)
                 }
                 _ => None,
             }
@@ -115,7 +115,7 @@ mod tests {
 
                 match (current, triple[idx - 1]) {
                     (Some(current), Some(previous)) if previous != 0.0 => {
-                        Some((current - previous) * 100.0 / previous)
+                        Some(((current - previous) / previous) * 100.0)
                     }
                     _ => None,
                 }

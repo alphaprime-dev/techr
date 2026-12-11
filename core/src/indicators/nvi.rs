@@ -47,6 +47,9 @@ pub fn nvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
 
         let mut next_nvi = current_nvi;
         if volume < prev_volume {
+            if prev_close == 0.0 {
+                continue;
+            }
             next_nvi += (close - prev_close) * 100.0 / prev_close;
         }
         nvi_point = Some(next_nvi);
@@ -62,7 +65,6 @@ mod tests {
     use crate::testutils;
     use crate::utils::round_vec;
 
-    /// Verifies the standard NVI outputs against fixture data.
     #[test]
     fn test_nvi() {
         // Given

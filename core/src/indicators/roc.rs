@@ -8,7 +8,9 @@ pub fn roc(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
     for i in period..len {
         if let (Some(current), Some(previous)) = (closes[i], closes[i - period]) {
-            result[i] = Some(((current - previous) / previous) * 100.0);
+            if previous != 0.0 {
+                result[i] = Some(((current - previous) / previous) * 100.0);
+            }
         }
     }
 

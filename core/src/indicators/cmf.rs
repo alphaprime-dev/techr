@@ -1,3 +1,5 @@
+use crate::utils::calc_clv;
+
 pub fn cmf(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -44,11 +46,10 @@ pub fn cmf(
             valid_start = i + 1;
             continue;
         };
-        let range = high - low;
-        let flow = if range > 0.0 {
-            ((close - low) - (high - close)) / range * volume
+        let (flow, volume) = if high == low {
+            (0.0, 0.0)
         } else {
-            0.0
+            (calc_clv(high, low, close) * volume, volume)
         };
         *slot = (flow, volume);
         sum_money_flow += flow;
@@ -62,11 +63,9 @@ pub fn cmf(
                 sum_money_flow = 0.0;
                 sum_volume = 0.0;
             }
-            *result = Some(if sum_volume > 0.0 {
-                sum_money_flow / sum_volume
-            } else {
-                0.0
-            });
+            if sum_volume != 0.0 {
+                *result = Some(sum_money_flow / sum_volume);
+            }
         }
     }
 
@@ -135,7 +134,7 @@ mod tests {
 
         assert_eq!(
             cmf(&highs, &lows, &closes, &volumes, 1),
-            [Some(1.0), Some(0.0), Some(-1.0)]
+            [Some(1.0), None, Some(-1.0)]
         );
     }
 
@@ -149,13 +148,13 @@ mod tests {
             let volumes = [100.0, 100.0, missing_volume, 0.0, 0.0, 100.0].map(Some);
             assert_eq!(
                 cmf(&highs, &lows, &closes, &volumes, 2),
-                [None, Some(1.0), None, None, Some(0.0), Some(1.0)]
+                [None, Some(1.0), None, None, None, Some(1.0)]
             );
         }
     }
 
     #[test]
-    fn test_cmf_returns_zero_for_the_first_and_later_zero_volume_windows() {
+    fn test_cmf_returns_none_for_zero_volume_windows() {
         let highs = [Some(2.0); 7];
         let lows = [Some(0.0); 7];
         let closes = [0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 0.0].map(Some);
@@ -165,18 +164,18 @@ mod tests {
             cmf(&highs, &lows, &closes, &volumes, 2),
             [
                 None,
-                Some(0.0),
+                None,
                 Some(1.0),
                 Some(1.0),
                 Some(1.0),
-                Some(0.0),
+                None,
                 Some(-1.0)
             ]
         );
     }
 
     #[test]
-    fn test_cmf_counts_volume_but_no_money_flow_for_nonpositive_ranges() {
+    fn test_cmf_excludes_volume_from_flat_bars() {
         let highs = [2.0, 1.0, 1.0].map(Some);
         let lows = [0.0, 1.0, 3.0].map(Some);
         let closes = [2.0, 2.0, 3.0].map(Some);
@@ -184,7 +183,7 @@ mod tests {
 
         assert_eq!(
             cmf(&highs, &lows, &closes, &volumes, 2),
-            [None, Some(0.5), Some(0.0)]
+            [None, Some(1.0), Some(-1.0)]
         );
     }
 }

@@ -6,7 +6,7 @@ use techr_core::{
     bband_lower as techr_bband_lower, bband_middle as techr_bband_middle,
     bband_upper as techr_bband_upper, disparity as techr_disparity, ema as techr_ema,
     ichimoku_base_line as techr_ichimoku_base_line,
-    ichimoku_conversion_line as techr_ichimoku_conversion_line,
+    ichimoku_conversion_line_for_base as techr_ichimoku_conversion_line,
     ichimoku_lagging_span as techr_ichimoku_lagging_span,
     ichimoku_leading_span_a as techr_ichimoku_leading_span_a,
     ichimoku_leading_span_b as techr_ichimoku_leading_span_b,
@@ -57,6 +57,12 @@ struct StochKwargs {
     fastk_period: u32,
     slowk_period: u32,
     slowd_period: u32,
+}
+
+#[derive(Deserialize)]
+struct IchimokuConversionKwargs {
+    period: u32,
+    base_line_period: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -350,13 +356,17 @@ fn ichimoku_base_line(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<S
 }
 
 #[polars_expr(output_type=Float64)]
-fn ichimoku_conversion_line(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+fn ichimoku_conversion_line(
+    inputs: &[Series],
+    kwargs: IchimokuConversionKwargs,
+) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
     Ok(option_vec_to_series(techr_ichimoku_conversion_line(
         &highs,
         &lows,
         kwargs.period as usize,
+        kwargs.base_line_period.map(|value| value as usize),
     )))
 }
 
@@ -604,22 +614,30 @@ fn efi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn env_upper(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (upper, _, _) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(upper))
+    Ok(option_vec_to_series(core::env_upper(
+        &input,
+        kwargs.period as usize,
+        kwargs.shift_percentage,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn env_middle(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (_, middle, _) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(middle))
+    Ok(option_vec_to_series(core::env_middle(
+        &input,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn env_lower(inputs: &[Series], kwargs: EnvKwargs) -> PolarsResult<Series> {
     let input = series_to_f64_vec(&inputs[0])?;
-    let (_, _, lower) = core::env(&input, kwargs.period as usize, kwargs.shift_percentage);
-    Ok(option_vec_to_series(lower))
+    Ok(option_vec_to_series(core::env_lower(
+        &input,
+        kwargs.period as usize,
+        kwargs.shift_percentage,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]

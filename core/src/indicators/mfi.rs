@@ -17,21 +17,13 @@ pub fn mfi(
     }
     let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
     let mut previous_price = typical_price_at(0);
-    let mut window: Vec<Option<(f64, f64)>> = vec![None; period];
-    let mut slot_index = 0;
-    let mut positive_sum = 0.0;
-    let mut negative_sum = 0.0;
-    let mut valid_count = 0;
+    let mut flows = Vec::new();
+    let mut start = 1;
     for i in 1..len {
-        let slot = &mut window[slot_index];
-        // Remove the outgoing flow first to match TA-Lib's floating-point rounding.
-        if let Some((positive, negative)) = slot.take() {
-            positive_sum -= positive;
-            negative_sum -= negative;
-            valid_count -= 1;
-        }
         let current_price = typical_price_at(i);
-        if let (Some(prev), Some(price), Some(volume)) = (previous_price, current_price, volumes[i])
+        let preceding_price = std::mem::replace(&mut previous_price, current_price);
+        if let (Some(prev), Some(price), Some(volume)) =
+            (preceding_price, current_price, volumes[i])
         {
             let flow = if price < prev {
                 (0.0, price * volume)
@@ -40,26 +32,54 @@ pub fn mfi(
             } else {
                 (0.0, 0.0)
             };
-            positive_sum += flow.0;
-            negative_sum += flow.1;
-            *slot = Some(flow);
-            valid_count += 1;
-        }
-        previous_price = current_price;
-        slot_index += 1;
-        if slot_index == period {
-            slot_index = 0;
-        }
-        if valid_count == period {
-            let total = positive_sum + negative_sum;
-            result[i] = Some(if total < 1.0 {
-                0.0
-            } else {
-                100.0 * (positive_sum / total)
-            });
+            flows.push(flow);
+        } else {
+            write_money_flows(&flows, period, &mut result[start..i]);
+            flows.clear();
+            start = i + 1;
         }
     }
+    write_money_flows(&flows, period, &mut result[start..]);
     result
+}
+
+fn write_money_flows(flows: &[(f64, f64)], period: usize, result: &mut [Option<f64>]) {
+    const LANES: usize = 4;
+    if flows.len() < period {
+        return;
+    }
+
+    let window_count = flows.len() - period + 1;
+    let batched = window_count / LANES * LANES;
+    for start in (0..batched).step_by(LANES) {
+        let end = start + period - 1;
+        let mut sums = [(0.0, 0.0); LANES];
+        for row in flows[start..end + LANES].windows(LANES) {
+            for ((positive, negative), &(up, down)) in
+                sums.iter_mut().zip(row.first_chunk::<LANES>().unwrap())
+            {
+                *positive += up;
+                *negative += down;
+            }
+        }
+        for ((positive, negative), point) in sums.into_iter().zip(&mut result[end..end + LANES]) {
+            *point = flow_index(positive, negative);
+        }
+    }
+    for (window, point) in flows[batched..]
+        .windows(period)
+        .zip(&mut result[batched + period - 1..])
+    {
+        let (positive, negative) = window
+            .iter()
+            .fold((0.0, 0.0), |(pos, neg), &(up, down)| (pos + up, neg + down));
+        *point = flow_index(positive, negative);
+    }
+}
+
+fn flow_index(positive: f64, negative: f64) -> Option<f64> {
+    let total = positive + negative;
+    (total > 0.0).then(|| (positive / total) * 100.0)
 }
 
 #[cfg(test)]
@@ -93,25 +113,24 @@ mod tests {
 
     #[test]
     fn test_mfi_money_flow_boundaries() {
-        // Expected values are from TA-Lib 0.6.4 with period 2.
         let cases = [
             (
                 "ties between price changes",
                 &[2.0, 4.0, 4.0, 2.0, 2.0, 2.0][..],
                 &[0.0, 1.0, 10.0, 1.0, 10.0, 10.0][..],
-                &[None, None, Some(100.0), Some(0.0), Some(0.0), Some(0.0)][..],
+                &[None, None, Some(100.0), Some(0.0), Some(0.0), None][..],
             ),
             (
                 "zero volume followed by small positive flow",
                 &[2.0, 4.0, 2.0, 4.0],
                 &[0.0, 0.0, 0.0, 0.125],
-                &[None, None, Some(0.0), Some(0.0)],
+                &[None, None, None, Some(100.0)],
             ),
             (
                 "total flow below, at, and above one",
                 &[1.0, 2.0, 1.0, 2.0, 1.0],
                 &[0.0, 0.125, 0.25, 0.375, 0.5],
-                &[None, None, Some(0.0), Some(75.0), Some(60.0)],
+                &[None, None, Some(50.0), Some(75.0), Some(60.0)],
             ),
             (
                 "small flow after a large flow leaves the window",

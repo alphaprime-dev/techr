@@ -47,6 +47,9 @@ pub fn pvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
 
         let mut next_pvi = current_pvi;
         if volume > prev_volume {
+            if prev_close == 0.0 {
+                continue;
+            }
             next_pvi += (close - prev_close) * 100.0 / prev_close;
         }
         pvi_point = Some(next_pvi);
@@ -62,7 +65,6 @@ mod tests {
     use crate::testutils;
     use crate::utils::round_vec;
 
-    /// Verifies the standard PVI outputs against fixture data.
     #[test]
     fn test_pvi() {
         // Given

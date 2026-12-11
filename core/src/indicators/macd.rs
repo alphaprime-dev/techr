@@ -7,7 +7,7 @@ pub fn macd(
     signal_period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
     let macd_line = macd_line(data, fast_period, slow_period);
-    let signal_line = ema(&macd_line, signal_period);
+    let signal_line = macd_signal_from_line(&macd_line, fast_period, slow_period, signal_period);
     let histogram = macd_line
         .iter()
         .zip(signal_line.iter())
@@ -27,7 +27,7 @@ pub fn macd_histogram(
     signal_period: usize,
 ) -> Vec<Option<f64>> {
     let macd_line = macd_line(data, fast_period, slow_period);
-    let signal_line = ema(&macd_line, signal_period);
+    let signal_line = macd_signal_from_line(&macd_line, fast_period, slow_period, signal_period);
 
     macd_line
         .iter()
@@ -46,14 +46,30 @@ pub fn macd_signal(
     signal_period: usize,
 ) -> Vec<Option<f64>> {
     let macd_line = macd_line(data, fast_period, slow_period);
-    ema(&macd_line, signal_period)
+    macd_signal_from_line(&macd_line, fast_period, slow_period, signal_period)
+}
+
+fn macd_signal_from_line(
+    line: &[Option<f64>],
+    fast_period: usize,
+    slow_period: usize,
+    signal_period: usize,
+) -> Vec<Option<f64>> {
+    if fast_period == slow_period {
+        return vec![None; line.len()];
+    }
+    ema(line, signal_period)
 }
 
 pub fn macd_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) -> Vec<Option<f64>> {
     let mut macd_line = vec![None; data.len()];
 
-    if data.len() < slow_period || fast_period >= slow_period {
+    if data.len() < slow_period || fast_period > slow_period || fast_period == 0 {
         return macd_line;
+    }
+
+    if fast_period == slow_period {
+        return data.iter().map(|value| value.map(|_| 0.0)).collect();
     }
 
     let fast_ema = ema(data, fast_period);

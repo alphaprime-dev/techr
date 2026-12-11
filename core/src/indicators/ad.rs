@@ -22,6 +22,9 @@ pub fn ad(
             continue;
         };
 
+        if high == low {
+            continue;
+        }
         ad_point += calc_clv(high, low, close) * volume;
         ad[i] = Some(ad_point);
     }

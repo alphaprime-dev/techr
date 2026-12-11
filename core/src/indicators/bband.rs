@@ -1,52 +1,99 @@
-use crate::indicators::sma::sma;
-use crate::utils::{rolling_mean_stddev_strict, round_scalar};
+use crate::utils::{can_sum_integer_prices_exactly, for_each_valid_window, rolling_mean_strict};
 
 pub fn bband(
     data: &[Option<f64>],
     period: usize,
     sigma: Option<f64>,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
-    let center = sma(data, period);
-    let (upper_band, lower_band) = bband_bands(data, period, sigma);
-    (upper_band, center, lower_band)
+    let sigma = sigma.unwrap_or(2.0);
+    let mut upper = vec![None; data.len()];
+    let mut center = vec![None; data.len()];
+    let mut lower = vec![None; data.len()];
+    for_each_band::<true>(data, period, |i, mean, stddev| {
+        let width = sigma * stddev;
+        upper[i] = Some(mean + width);
+        center[i] = Some(mean);
+        lower[i] = Some(mean - width);
+    });
+
+    (upper, center, lower)
+}
+
+fn for_each_band<const VARIANCE: bool>(
+    data: &[Option<f64>],
+    period: usize,
+    mut write: impl FnMut(usize, f64, f64),
+) {
+    let mut identical_run = 0;
+    let mut previous = None;
+    for_each_valid_window(data, period, |i, window| {
+        let current = window[period - 1];
+        identical_run = match previous {
+            Some((previous_index, previous_price)) if i == previous_index + 1 => {
+                if current == previous_price {
+                    identical_run + 1
+                } else {
+                    1
+                }
+            }
+            _ => window
+                .iter()
+                .rev()
+                .take_while(|&&value| value == current)
+                .count()
+                .max(1),
+        };
+        previous = Some((i, current));
+        if identical_run >= period {
+            write(i, current, 0.0);
+            return;
+        }
+
+        let mean = window.iter().sum::<f64>() / period as f64;
+        let stddev = if VARIANCE {
+            let variance: f64 = window
+                .iter()
+                .map(|price| {
+                    let offset = price - mean;
+                    offset * offset
+                })
+                .sum();
+            (variance / period as f64).sqrt()
+        } else {
+            0.0
+        };
+        write(i, mean, stddev);
+    });
 }
 
 pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    sma(data, period)
+    if period > 0
+        && period <= data.len()
+        && can_sum_integer_prices_exactly(data, period as f64 + 1.0)
+    {
+        return rolling_mean_strict(data, period);
+    }
+    let mut center = vec![None; data.len()];
+    for_each_band::<false>(data, period, |i, mean, _| center[i] = Some(mean));
+    center
 }
 
 pub fn bband_upper(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> Vec<Option<f64>> {
-    let (upper_band, _) = bband_bands(data, period, sigma);
-    upper_band
+    let sigma = sigma.unwrap_or(2.0);
+    let mut upper = vec![None; data.len()];
+    for_each_band::<true>(data, period, |i, mean, stddev| {
+        upper[i] = Some(mean + sigma * stddev)
+    });
+    upper
 }
 
 pub fn bband_lower(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> Vec<Option<f64>> {
-    let (_, lower_band) = bband_bands(data, period, sigma);
-    lower_band
-}
-
-fn bband_bands(
-    data: &[Option<f64>],
-    period: usize,
-    sigma: Option<f64>,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     let sigma = sigma.unwrap_or(2.0);
-    let (means, stddevs) = rolling_mean_stddev_strict(data, period);
-
-    means
-        .into_iter()
-        .zip(stddevs)
-        .map(|(mean, stddev)| match (mean, stddev) {
-            (Some(mean), Some(stddev)) => {
-                let deviation = sigma * stddev;
-                (
-                    Some(round_scalar(mean + deviation, 8)),
-                    Some(round_scalar(mean - deviation, 8)),
-                )
-            }
-            _ => (None, None),
-        })
-        .unzip()
+    let mut lower = vec![None; data.len()];
+    for_each_band::<true>(data, period, |i, mean, stddev| {
+        lower[i] = Some(mean - sigma * stddev)
+    });
+    lower
 }
 
 #[cfg(test)]

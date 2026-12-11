@@ -1,9 +1,15 @@
 /// Computes an exponential moving average over an aligned nullable series.
 ///
 /// The returned vector keeps the same length as the input and emits `None`
-/// until the first contiguous run of `period` valid observations has been
-/// observed. Once seeded, gaps emit `None` without resetting the EMA state.
+/// until `period` valid observations have been observed. Gaps emit `None`
+/// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    if period == 1 {
+        return data
+            .iter()
+            .map(|item| item.filter(|value| value.is_finite()))
+            .collect();
+    }
     let mut result = vec![None; data.len()];
 
     if data.len() < period || period == 0 {
@@ -16,16 +22,12 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut ema = None;
 
     for (idx, item) in data.iter().enumerate() {
-        let Some(value) = *item else {
-            if ema.is_none() {
-                seeded_count = 0;
-                seed_sum = 0.0;
-            }
+        let Some(value) = item.filter(|value| value.is_finite()) else {
             continue;
         };
 
         if let Some(current_ema) = ema {
-            let next_ema = alpha * value + (1.0 - alpha) * current_ema;
+            let next_ema = value * alpha + current_ema * (1.0 - alpha);
             ema = Some(next_ema);
             result[idx] = Some(next_ema);
             continue;
@@ -74,6 +76,19 @@ mod tests {
     }
 
     #[test]
+    fn test_ema_period_one_preserves_finite_values_and_gaps() {
+        let input = [
+            Some(f64::NAN),
+            Some(42.0),
+            Some(f64::INFINITY),
+            None,
+            Some(f64::NEG_INFINITY),
+        ];
+
+        assert_eq!(ema(&input, 1), vec![None, Some(42.0), None, None, None]);
+    }
+
+    #[test]
     fn test_ema_with_prefix_gap() {
         let aligned = vec![None, None, Some(1.0), Some(2.0), Some(3.0), Some(4.0)];
         let expected = vec![None, None, None, Some(1.5), Some(2.5), Some(3.5)];
@@ -89,24 +104,6 @@ mod tests {
         let expected = vec![None, None, None, Some(1.5), None, Some(2.5), Some(3.5)];
 
         let result = ema(&aligned, 2);
-
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn test_ema_requires_contiguous_values_before_seed() {
-        let aligned = vec![
-            Some(1.0),
-            Some(2.0),
-            None,
-            Some(3.0),
-            Some(4.0),
-            Some(5.0),
-            Some(6.0),
-        ];
-        let expected = vec![None, None, None, None, None, Some(4.0), Some(5.0)];
-
-        let result = ema(&aligned, 3);
 
         assert_eq!(result, expected);
     }

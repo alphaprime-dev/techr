@@ -9,7 +9,7 @@ pub fn willr(
     let len = closes.len();
     let mut result = vec![None; len];
 
-    if len != highs.len() || len != lows.len() || len < period || period == 0 {
+    if len != highs.len() || len != lows.len() || len < period || period <= 1 {
         return result;
     }
 

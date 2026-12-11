@@ -44,15 +44,17 @@ pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
             avg_up = Some(next_avg_up);
             avg_down = Some(next_avg_down);
 
-            let rsi_point = if next_avg_down == 0.0 {
-                100.0
+            let rsi_point = if next_avg_up == 0.0 && next_avg_down == 0.0 {
+                None
+            } else if next_avg_down == 0.0 {
+                Some(100.0)
             } else if next_avg_up == 0.0 {
-                0.0
+                Some(0.0)
             } else {
-                (next_avg_up / (next_avg_up + next_avg_down)) * 100.0
+                Some((next_avg_up / (next_avg_up + next_avg_down)) * 100.0)
             };
 
-            rsi[i] = Some(rsi_point);
+            rsi[i] = rsi_point;
             continue;
         }
 

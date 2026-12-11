@@ -7,7 +7,16 @@ pub fn atr(
     let mut atr = vec![None; highs.len()];
     let len = highs.len();
 
-    if len != lows.len() || len != closes.len() || len < period || period <= 1 {
+    if len != lows.len() || len != closes.len() || len < period || period == 0 {
+        return atr;
+    }
+
+    if period == 1 {
+        for i in 1..len {
+            if let (Some(high), Some(low), Some(prev_close)) = (highs[i], lows[i], closes[i - 1]) {
+                atr[i] = Some(calc_tr(high, low, prev_close));
+            }
+        }
         return atr;
     }
 

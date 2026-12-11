@@ -1,10 +1,28 @@
-use crate::utils::rolling_mean_strict;
 /// Computes a simple moving average over an aligned nullable series.
 ///
 /// The returned vector keeps the same length as the input and emits `None`
 /// until the first full `period` window has been observed.
 pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    rolling_mean_strict(data, period)
+    let mut result = vec![None; data.len()];
+    if period == 0 {
+        return result;
+    }
+    let mut sum = 0.0;
+    let mut run = 0;
+    for (i, value) in data.iter().enumerate() {
+        let Some(value) = value else {
+            sum = 0.0;
+            run = 0;
+            continue;
+        };
+        run += 1;
+        sum += value;
+        if run >= period {
+            result[i] = Some(sum / period as f64);
+            sum -= data[i + 1 - period].unwrap();
+        }
+    }
+    result
 }
 
 #[cfg(test)]

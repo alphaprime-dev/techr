@@ -1,3 +1,5 @@
+use crate::utils::{for_each_valid_window_batch, sum_window_batch, WINDOW_BATCH_SIZE};
+
 use crate::indicators::ema::ema;
 
 pub fn cci(
@@ -26,53 +28,56 @@ pub fn cci_line(
         return result;
     }
 
-    let mut typical_prices = Vec::with_capacity(len);
-    let mut valid_typical_prices = Vec::with_capacity(len);
-    for i in 0..len {
-        match (highs[i], lows[i], closes[i]) {
-            (Some(high), Some(low), Some(close)) => {
-                typical_prices.push((high + low + close) / 3.0);
-                valid_typical_prices.push(true);
+    let prices: Vec<_> = highs
+        .iter()
+        .zip(lows)
+        .zip(closes)
+        .map(|((&high, &low), &close)| Some((high? + low? + close?) / 3.0))
+        .collect();
+    for_each_valid_window_batch(&prices, period, |i, values| {
+        if values.len() == period {
+            let current = values[period - 1];
+            if values.iter().all(|&price| price == current) {
+                return;
             }
-            _ => {
-                typical_prices.push(0.0);
-                valid_typical_prices.push(false);
+            let mean = values.iter().sum::<f64>() / period as f64;
+            let deviation = values.iter().map(|price| (price - mean).abs()).sum();
+            result[i] = cci_point(current, mean, deviation, period);
+            return;
+        }
+
+        if values[0] == values[values.len() - 1] && values.iter().all(|&price| price == values[0]) {
+            return;
+        }
+
+        let flat: [bool; WINDOW_BATCH_SIZE] = std::array::from_fn(|lane| {
+            let window = &values[lane..lane + period];
+            let current = window[period - 1];
+            window[0] == current && window.iter().all(|&price| price == current)
+        });
+        if flat.iter().all(|&same| same) {
+            return;
+        }
+        let means = sum_window_batch(values, -0.0, |_, price| price).map(|sum| sum / period as f64);
+        let deviations = sum_window_batch(values, -0.0, |lane, price| (price - means[lane]).abs());
+        for lane in 0..WINDOW_BATCH_SIZE {
+            if !flat[lane] {
+                result[i + lane] = cci_point(
+                    values[lane + period - 1],
+                    means[lane],
+                    deviations[lane],
+                    period,
+                );
             }
         }
-    }
-
-    let mut sum = 0.0;
-    let mut valid_count = 0usize;
-
-    for i in 0..len {
-        if valid_typical_prices[i] {
-            sum += typical_prices[i];
-            valid_count += 1;
-        }
-
-        if i >= period && valid_typical_prices[i - period] {
-            sum -= typical_prices[i - period];
-            valid_count -= 1;
-        }
-
-        if i < period - 1 || valid_count != period {
-            continue;
-        }
-
-        let sma_tp = sum / period as f64;
-        let window = &typical_prices[i + 1 - period..=i];
-        let mean_deviation = window
-            .iter()
-            .map(|&value| (value - sma_tp).abs())
-            .sum::<f64>()
-            / period as f64;
-
-        if mean_deviation != 0.0 {
-            result[i] = Some((typical_prices[i] - sma_tp) / (0.015 * mean_deviation));
-        }
-    }
+    });
 
     result
+}
+
+fn cci_point(current: f64, mean: f64, deviation: f64, period: usize) -> Option<f64> {
+    let divisor = 0.015 * (deviation / period as f64);
+    (divisor != 0.0).then(|| (current - mean) / divisor)
 }
 
 pub fn cci_signal(

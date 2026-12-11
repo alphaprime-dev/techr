@@ -1,7 +1,27 @@
-use crate::utils::rolling_weighted_mean_strict;
+use crate::utils::{
+    can_sum_integer_prices_exactly, for_each_valid_window_sum, rolling_weighted_mean_strict,
+};
 
 pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    rolling_weighted_mean_strict(data, period)
+    let period = period.min(data.len());
+    if period == 0 {
+        return vec![None; data.len()];
+    }
+    let denominator = ((period as f64 + 1.0) / 2.0) * period as f64;
+    if period.checked_mul(period + 1).is_some() && can_sum_integer_prices_exactly(data, denominator)
+    {
+        return rolling_weighted_mean_strict(data, period);
+    }
+
+    let mut result = vec![None; data.len()];
+    let weights: Vec<_> = (1..=period).map(|weight| weight as f64).collect();
+    for_each_valid_window_sum(
+        data,
+        period,
+        |i, value| value * weights[i],
+        |i, _, weighted| result[i] = Some(weighted / denominator),
+    );
+    result
 }
 
 #[cfg(test)]
