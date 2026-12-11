@@ -1,4 +1,4 @@
-use crate::utils::{for_each_valid_window, rolling_max_min};
+use crate::utils::{for_each_valid_window, for_each_valid_window_sum, rolling_max_min};
 
 pub fn stochf_percent_k(
     highs: &[Option<f64>],
@@ -50,14 +50,48 @@ pub fn stochf_percent_d(
     }
 
     let mut percent_d = vec![None; len];
-    for_each_valid_window(percent_k, fastd_period, |i, window| {
-        let current = window[fastd_period - 1];
-        percent_d[i] = Some(if window.iter().all(|&value| value == current) {
-            current
-        } else {
-            window.iter().fold(0.0, |sum, value| sum + value) / fastd_period as f64
+    if fastd_period < 8 {
+        for_each_valid_window(percent_k, fastd_period, |i, window| {
+            let current = window[fastd_period - 1];
+            percent_d[i] = Some(if window.iter().all(|&value| value == current) {
+                current
+            } else {
+                window.iter().fold(0.0, |sum, value| sum + value) / fastd_period as f64
+            });
         });
-    });
+        return percent_d;
+    }
+
+    let mut previous = None;
+    let mut identical_run = 0;
+    for_each_valid_window_sum(
+        percent_k,
+        fastd_period,
+        |_, value| value,
+        |i, current, sum| {
+            identical_run = match previous {
+                Some((previous_index, previous_value)) if i == previous_index + 1 => {
+                    if current == previous_value {
+                        identical_run + 1
+                    } else {
+                        1
+                    }
+                }
+                _ => percent_k[i + 1 - fastd_period..=i]
+                    .iter()
+                    .rev()
+                    .take_while(|&&value| value == Some(current))
+                    .count()
+                    .max(1),
+            };
+            previous = Some((i, current));
+            percent_d[i] = Some(if identical_run >= fastd_period {
+                current
+            } else {
+                sum / fastd_period as f64
+            });
+        },
+    );
     percent_d
 }
 

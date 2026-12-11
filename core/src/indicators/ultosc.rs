@@ -9,7 +9,7 @@ pub fn ultosc(
     let len = highs.len();
     let mut ultosc = vec![None; len];
 
-    if len != closes.len() || len != lows.len() || len < period_long + 1 {
+    if len != closes.len() || len != lows.len() || len <= period_long {
         return ultosc;
     }
 
@@ -48,8 +48,8 @@ pub fn ultosc(
             if i <= period_long.saturating_sub(period) {
                 continue;
             }
-            window.pressure.update(pressure, None);
-            window.range.update(range, None);
+            window.pressure.add(pressure);
+            window.range.add(range);
             if i >= period_long {
                 let start = end.saturating_sub(period);
                 if last_pressure_end <= start {
@@ -78,8 +78,8 @@ pub fn ultosc(
                     continue;
                 }
                 let (pressure, range) = history[(end - period) & history_mask];
-                window.pressure.update(None, pressure);
-                window.range.update(None, range);
+                window.pressure.remove(pressure);
+                window.range.remove(range);
             }
         }
     }
@@ -110,11 +110,14 @@ struct RangeSum {
 }
 
 impl RangeSum {
-    fn update(&mut self, current: Option<f64>, outgoing: Option<f64>) {
+    fn add(&mut self, current: Option<f64>) {
         if let Some(value) = current {
             self.sum += value;
             self.count += 1;
         }
+    }
+
+    fn remove(&mut self, outgoing: Option<f64>) {
         if let Some(value) = outgoing {
             self.sum -= value;
             self.count -= 1;

@@ -1,4 +1,6 @@
-use crate::utils::for_each_valid_window_sum;
+use crate::utils::{
+    can_sum_integer_prices_exactly, for_each_rolling_mean_strict, for_each_valid_window_sum,
+};
 
 pub fn env(
     data: &[Option<f64>],
@@ -39,6 +41,14 @@ fn env_band(data: &[Option<f64>], period: usize, factor: f64) -> Vec<Option<f64>
 }
 
 fn for_each_mean(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, f64)) {
+    if period == 0 || period > data.len() {
+        return;
+    }
+    if can_sum_integer_prices_exactly(data, period as f64 + 1.0) {
+        for_each_rolling_mean_strict(data, period, visit);
+        return;
+    }
+
     for_each_valid_window_sum(
         data,
         period,

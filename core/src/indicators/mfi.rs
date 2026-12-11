@@ -17,9 +17,8 @@ pub fn mfi(
     }
     let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
     let mut previous_price = typical_price_at(0);
-    let mut window = vec![(0.0, 0.0); 2 * period];
-    let mut start = 0;
-    let mut valid_run = 0;
+    let mut flows = Vec::new();
+    let mut start = 1;
     for i in 1..len {
         let current_price = typical_price_at(i);
         let preceding_price = std::mem::replace(&mut previous_price, current_price);
@@ -33,30 +32,54 @@ pub fn mfi(
             } else {
                 (0.0, 0.0)
             };
-            window[start] = flow;
-            window[start + period] = flow;
-            valid_run += 1;
+            flows.push(flow);
         } else {
-            valid_run = 0;
-        }
-        start += 1;
-        if start == period {
-            start = 0;
-        }
-        if valid_run >= period {
-            let mut positive = 0.0;
-            let mut negative = 0.0;
-            for &(up, down) in &window[start..start + period] {
-                positive += up;
-                negative += down;
-            }
-            let total = positive + negative;
-            if total > 0.0 {
-                result[i] = Some((positive / total) * 100.0);
-            }
+            write_money_flows(&flows, period, &mut result[start..i]);
+            flows.clear();
+            start = i + 1;
         }
     }
+    write_money_flows(&flows, period, &mut result[start..]);
     result
+}
+
+fn write_money_flows(flows: &[(f64, f64)], period: usize, result: &mut [Option<f64>]) {
+    const LANES: usize = 4;
+    if flows.len() < period {
+        return;
+    }
+
+    let window_count = flows.len() - period + 1;
+    let batched = window_count / LANES * LANES;
+    for start in (0..batched).step_by(LANES) {
+        let end = start + period - 1;
+        let mut sums = [(0.0, 0.0); LANES];
+        for row in flows[start..end + LANES].windows(LANES) {
+            for ((positive, negative), &(up, down)) in
+                sums.iter_mut().zip(row.first_chunk::<LANES>().unwrap())
+            {
+                *positive += up;
+                *negative += down;
+            }
+        }
+        for ((positive, negative), point) in sums.into_iter().zip(&mut result[end..end + LANES]) {
+            *point = flow_index(positive, negative);
+        }
+    }
+    for (window, point) in flows[batched..]
+        .windows(period)
+        .zip(&mut result[batched + period - 1..])
+    {
+        let (positive, negative) = window
+            .iter()
+            .fold((0.0, 0.0), |(pos, neg), &(up, down)| (pos + up, neg + down));
+        *point = flow_index(positive, negative);
+    }
+}
+
+fn flow_index(positive: f64, negative: f64) -> Option<f64> {
+    let total = positive + negative;
+    (total > 0.0).then(|| (positive / total) * 100.0)
 }
 
 #[cfg(test)]

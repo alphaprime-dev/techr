@@ -1,4 +1,4 @@
-use crate::utils::for_each_valid_window;
+use crate::utils::{for_each_valid_window_batch, sum_window_batch, WINDOW_BATCH_SIZE};
 
 use crate::indicators::ema::ema;
 
@@ -34,20 +34,50 @@ pub fn cci_line(
         .zip(closes)
         .map(|((&high, &low), &close)| Some((high? + low? + close?) / 3.0))
         .collect();
-    for_each_valid_window(&prices, period, |i, window| {
-        let current = window[period - 1];
-        if window.iter().all(|&price| price == current) {
+    for_each_valid_window_batch(&prices, period, |i, values| {
+        if values.len() == period {
+            let current = values[period - 1];
+            if values.iter().all(|&price| price == current) {
+                return;
+            }
+            let mean = values.iter().sum::<f64>() / period as f64;
+            let deviation = values.iter().map(|price| (price - mean).abs()).sum();
+            result[i] = cci_point(current, mean, deviation, period);
             return;
         }
-        let mean = window.iter().sum::<f64>() / period as f64;
-        let deviation: f64 = window.iter().map(|price| (price - mean).abs()).sum();
-        let divisor = 0.015 * (deviation / period as f64);
-        if divisor != 0.0 {
-            result[i] = Some((current - mean) / divisor);
+
+        if values[0] == values[values.len() - 1] && values.iter().all(|&price| price == values[0]) {
+            return;
+        }
+
+        let flat: [bool; WINDOW_BATCH_SIZE] = std::array::from_fn(|lane| {
+            let window = &values[lane..lane + period];
+            let current = window[period - 1];
+            window[0] == current && window.iter().all(|&price| price == current)
+        });
+        if flat.iter().all(|&same| same) {
+            return;
+        }
+        let means = sum_window_batch(values, -0.0, |_, price| price).map(|sum| sum / period as f64);
+        let deviations = sum_window_batch(values, -0.0, |lane, price| (price - means[lane]).abs());
+        for lane in 0..WINDOW_BATCH_SIZE {
+            if !flat[lane] {
+                result[i + lane] = cci_point(
+                    values[lane + period - 1],
+                    means[lane],
+                    deviations[lane],
+                    period,
+                );
+            }
         }
     });
 
     result
+}
+
+fn cci_point(current: f64, mean: f64, deviation: f64, period: usize) -> Option<f64> {
+    let divisor = 0.015 * (deviation / period as f64);
+    (divisor != 0.0).then(|| (current - mean) / divisor)
 }
 
 pub fn cci_signal(

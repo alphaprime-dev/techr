@@ -1,4 +1,4 @@
-use crate::utils::for_each_valid_window;
+use crate::utils::{can_sum_integer_prices_exactly, for_each_valid_window, rolling_mean_strict};
 
 pub fn bband(
     data: &[Option<f64>],
@@ -67,6 +67,12 @@ fn for_each_band<const VARIANCE: bool>(
 }
 
 pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    if period > 0
+        && period <= data.len()
+        && can_sum_integer_prices_exactly(data, period as f64 + 1.0)
+    {
+        return rolling_mean_strict(data, period);
+    }
     let mut center = vec![None; data.len()];
     for_each_band::<false>(data, period, |i, mean, _| center[i] = Some(mean));
     center

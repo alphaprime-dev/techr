@@ -205,6 +205,44 @@ pub(crate) fn for_each_valid_window_sum(
     });
 }
 
+pub(crate) const WINDOW_BATCH_SIZE: usize = 4;
+
+pub(crate) fn for_each_valid_window_batch(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_valid_run(data, period, |offset, values| {
+        let window_count = values.len() - period + 1;
+        let batched = window_count / WINDOW_BATCH_SIZE * WINDOW_BATCH_SIZE;
+        for start in (0..batched).step_by(WINDOW_BATCH_SIZE) {
+            let end = start + period - 1;
+            visit(offset + end, &values[start..end + WINDOW_BATCH_SIZE]);
+        }
+        for (start, window) in values[batched..].windows(period).enumerate() {
+            visit(offset + batched + start + period - 1, window);
+        }
+    });
+}
+
+pub(crate) fn sum_window_batch(
+    values: &[f64],
+    initial: f64,
+    term: impl Fn(usize, f64) -> f64,
+) -> [f64; WINDOW_BATCH_SIZE] {
+    let mut totals = [initial; WINDOW_BATCH_SIZE];
+    for row in values.windows(WINDOW_BATCH_SIZE) {
+        for (lane, (total, &value)) in totals
+            .iter_mut()
+            .zip(row.first_chunk::<WINDOW_BATCH_SIZE>().unwrap())
+            .enumerate()
+        {
+            *total += term(lane, value);
+        }
+    }
+    totals
+}
+
 fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, &[f64])) {
     if period == 0 || period > data.len() {
         return;
@@ -224,11 +262,19 @@ fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut
 
 /// Computes a rolling mean that only emits a value when the full window contains valid values.
 pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = data.len();
-    let mut means = vec![None; len];
+    let mut means = vec![None; data.len()];
+    for_each_rolling_mean_strict(data, period, |i, mean| means[i] = Some(mean));
+    means
+}
 
+pub(crate) fn for_each_rolling_mean_strict(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, f64),
+) {
+    let len = data.len();
     if len < period || period == 0 {
-        return means;
+        return;
     }
 
     let mut sum = 0.0;
@@ -257,15 +303,14 @@ pub fn rolling_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f6
 
         if i >= period - 1 && valid_count == period {
             if same_count >= period {
-                sum = data[i].unwrap() * period as f64;
-                means[i] = data[i];
+                let value = data[i].unwrap();
+                sum = value * period as f64;
+                visit(i, value);
             } else {
-                means[i] = Some(sum / period as f64);
+                visit(i, sum / period as f64);
             }
         }
     }
-
-    means
 }
 
 pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -383,98 +428,6 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
     result
 }
 
-/// Computes rolling mean and standard deviation for fully valid windows only.
-pub fn rolling_mean_stddev_strict(
-    data: &[Option<f64>],
-    period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let len = data.len();
-    let mut means = vec![None; len];
-    let mut stddevs = vec![None; len];
-
-    if len < period || period == 0 {
-        return (means, stddevs);
-    }
-
-    // Each window spans at most two period-sized blocks. Combine its suffix
-    // and prefix without subtracting large, nearly equal second moments.
-    let inverse_counts: Vec<_> = (0..=period)
-        .map(|count| 1.0 / count.max(1) as f64)
-        .collect();
-    let inverse_period = inverse_counts[period];
-    let mut previous_suffixes = vec![PriceMoments::default(); period];
-    let mut next_suffixes = vec![PriceMoments::default(); period];
-    for (block_index, block) in data.chunks(period).enumerate() {
-        let block_start = block_index * period;
-        let mut prefix = PriceMoments::default();
-        let mut suffix = PriceMoments::default();
-        for (offset, &value) in block.iter().enumerate() {
-            prefix.add(value, &inverse_counts);
-            let reverse = block.len() - 1 - offset;
-            suffix.add(block[reverse], &inverse_counts);
-            next_suffixes[reverse] = suffix;
-            let tail = previous_suffixes
-                .get(offset + 1)
-                .copied()
-                .unwrap_or_default();
-            if tail.count + prefix.count == period {
-                let window = tail.combine(prefix, inverse_period);
-                let i = block_start + offset;
-                means[i] = Some(window.origin + window.mean_offset);
-                stddevs[i] = Some((window.m2 / period as f64).max(0.0).sqrt());
-            }
-        }
-
-        std::mem::swap(&mut previous_suffixes, &mut next_suffixes);
-    }
-
-    (means, stddevs)
-}
-
-#[derive(Clone, Copy, Default)]
-struct PriceMoments {
-    count: usize,
-    origin: f64,
-    mean_offset: f64,
-    m2: f64,
-}
-
-impl PriceMoments {
-    fn add(&mut self, value: Option<f64>, inverse_counts: &[f64]) {
-        let Some(value) = value else { return };
-        if self.count == 0 {
-            self.origin = value;
-            self.count = 1;
-            return;
-        }
-
-        let offset = value - self.origin;
-        let delta = offset - self.mean_offset;
-        self.count += 1;
-        self.mean_offset += delta * inverse_counts[self.count];
-        self.m2 += delta * (offset - self.mean_offset);
-    }
-
-    fn combine(self, other: Self, inverse_count: f64) -> Self {
-        if self.count == 0 {
-            return other;
-        }
-        if other.count == 0 {
-            return self;
-        }
-
-        let count = self.count + other.count;
-        let right_fraction = other.count as f64 * inverse_count;
-        let delta = (other.origin - self.origin) + (other.mean_offset - self.mean_offset);
-        Self {
-            count,
-            origin: self.origin,
-            mean_offset: self.mean_offset + delta * right_fraction,
-            m2: self.m2 + other.m2 + delta * delta * self.count as f64 * right_fraction,
-        }
-    }
-}
-
 fn push_max_index(deque: &mut VecDeque<usize>, data: &[Option<f64>], idx: usize) {
     let current = data[idx].expect("push_max_index requires a present value");
     while let Some(&back) = deque.back() {
@@ -510,15 +463,14 @@ fn evict_expired(deque: &mut VecDeque<usize>, earliest_idx: usize) {
 }
 
 pub fn forward_shift<T>(values: Vec<Option<T>>, period: usize) -> Vec<Option<T>> {
-    let mut shifted: Vec<Option<T>> = (0..values.len() + period - 1).map(|_| None).collect();
+    let Some(offset) = period.checked_sub(1) else {
+        return values.into_iter().map(|_| None).collect();
+    };
 
-    for (idx, value) in values.into_iter().enumerate() {
-        if let Some(value) = value {
-            shifted[idx + period - 1] = Some(value);
-        }
-    }
-
-    shifted
+    std::iter::repeat_with(|| None)
+        .take(offset)
+        .chain(values)
+        .collect()
 }
 
 pub fn calc_clv(high: f64, low: f64, close: f64) -> f64 {
@@ -777,13 +729,9 @@ mod tests {
     }
 
     #[test]
-    fn test_rolling_mean_stddev_strict() {
-        let data = vec![Some(1.0), Some(2.0), None, Some(4.0), Some(5.0)];
-
-        let (means, stddevs) = rolling_mean_stddev_strict(&data, 2);
-
-        assert_eq!(means, vec![None, Some(1.5), None, None, Some(4.5)]);
-        assert_eq!(stddevs, vec![None, Some(0.5), None, None, Some(0.5)]);
+    fn test_forward_shift_zero_period_returns_aligned_missing_values() {
+        assert_eq!(forward_shift(vec![Some(1.0), None], 0), vec![None, None]);
+        assert_eq!(forward_shift::<f64>(vec![], 0), vec![]);
     }
 
     #[test]

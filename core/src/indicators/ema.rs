@@ -5,7 +5,10 @@
 /// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period == 1 {
-        return data.to_vec();
+        return data
+            .iter()
+            .map(|item| item.filter(|value| value.is_finite()))
+            .collect();
     }
     let mut result = vec![None; data.len()];
 
@@ -70,6 +73,19 @@ mod tests {
                 symbol
             );
         }
+    }
+
+    #[test]
+    fn test_ema_period_one_preserves_finite_values_and_gaps() {
+        let input = [
+            Some(f64::NAN),
+            Some(42.0),
+            Some(f64::INFINITY),
+            None,
+            Some(f64::NEG_INFINITY),
+        ];
+
+        assert_eq!(ema(&input, 1), vec![None, Some(42.0), None, None, None]);
     }
 
     #[test]

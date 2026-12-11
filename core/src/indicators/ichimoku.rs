@@ -78,6 +78,10 @@ pub fn ichimoku_leading_span_a(
     conversion_line_period: usize,
     base_line_period: usize,
 ) -> Vec<Option<f64>> {
+    if base_line_period == 0 {
+        return vec![None; highs.len()];
+    }
+
     let conversion_line = rolling_midpoint(highs, lows, conversion_line_period);
     let base_line = rolling_midpoint(highs, lows, base_line_period);
     leading_span_a_from_lines(&conversion_line, &base_line, base_line_period)
@@ -113,7 +117,7 @@ pub fn ichimoku(
     Vec<Option<f64>>, // Leading span B
 ) {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() || len < base_line_period {
+    if len != lows.len() || len != closes.len() || base_line_period == 0 || len < base_line_period {
         return (
             vec![None; len],
             vec![None; len],
@@ -123,16 +127,15 @@ pub fn ichimoku(
         );
     }
 
-    let conversion_line = ichimoku_conversion_line_for_base(
-        highs,
-        lows,
-        conversion_line_period,
-        Some(base_line_period),
-    );
-    let base_line = ichimoku_base_line(highs, lows, base_line_period);
+    let conversion_line = rolling_midpoint(highs, lows, conversion_line_period);
+    let base_line = rolling_midpoint(highs, lows, base_line_period);
+    let leading_span_a = leading_span_a_from_lines(&conversion_line, &base_line, base_line_period);
+    let (conversion_line, base_line) = if base_line_period == 1 {
+        (vec![None; len], vec![None; len])
+    } else {
+        (visible_line(conversion_line), visible_line(base_line))
+    };
     let lagging_span = ichimoku_lagging_span(closes, base_line_period);
-    let leading_span_a =
-        ichimoku_leading_span_a(highs, lows, conversion_line_period, base_line_period);
     let leading_span_b =
         ichimoku_leading_span_b(highs, lows, leading_span_b_period, base_line_period);
 
@@ -213,6 +216,24 @@ mod tests {
                 symbol
             );
         }
+    }
+
+    #[test]
+    fn test_ichimoku_zero_base_period_keeps_all_lines_aligned() {
+        let prices = [Some(1.0), Some(2.0)];
+        let missing = vec![None; prices.len()];
+
+        assert_eq!(ichimoku_leading_span_a(&prices, &prices, 1, 0), missing);
+        assert_eq!(
+            ichimoku(&prices, &prices, &prices, 1, 0, 2),
+            (
+                missing.clone(),
+                missing.clone(),
+                missing.clone(),
+                missing.clone(),
+                missing
+            )
+        );
     }
 
     #[test]

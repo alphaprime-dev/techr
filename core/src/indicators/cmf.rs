@@ -1,3 +1,5 @@
+use crate::utils::calc_clv;
+
 pub fn cmf(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -47,7 +49,7 @@ pub fn cmf(
         let (flow, volume) = if high == low {
             (0.0, 0.0)
         } else {
-            (crate::utils::calc_clv(high, low, close) * volume, volume)
+            (calc_clv(high, low, close) * volume, volume)
         };
         *slot = (flow, volume);
         sum_money_flow += flow;
