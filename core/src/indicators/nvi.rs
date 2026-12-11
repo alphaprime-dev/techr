@@ -50,7 +50,7 @@ pub fn nvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f
             if prev_close == 0.0 {
                 continue;
             }
-            next_nvi += (close - prev_close) / prev_close * current_nvi;
+            next_nvi += (close - prev_close) * 100.0 / prev_close;
         }
         nvi_point = Some(next_nvi);
         nvi_line[i] = Some(next_nvi);
@@ -65,7 +65,6 @@ mod tests {
     use crate::testutils;
     use crate::utils::round_vec;
 
-    /// Verifies the standard NVI outputs against fixture data.
     #[test]
     fn test_nvi() {
         // Given
@@ -118,7 +117,7 @@ mod tests {
 
         assert_eq!(
             result,
-            vec![Some(1000.0), Some(1200.0), None, None, Some(1440.0)]
+            vec![Some(1000.0), Some(1020.0), None, None, Some(1040.0)]
         );
     }
 
@@ -147,25 +146,18 @@ mod tests {
             line,
             vec![
                 Some(1000.0),
-                Some(1200.0),
+                Some(1020.0),
                 None,
                 None,
-                Some(1440.0),
-                Some(2160.0),
+                Some(1040.0),
+                Some(1090.0),
             ]
         );
         assert_eq!(signal, ema(&line, 2));
         assert_eq!(
             round_vec(signal, 8),
             round_vec(
-                vec![
-                    None,
-                    Some(1100.0),
-                    None,
-                    None,
-                    Some(1326.6666666666667),
-                    Some(1882.2222222222222),
-                ],
+                vec![None, Some(1010.0), None, None, Some(1030.0), Some(1070.0),],
                 8,
             )
         );

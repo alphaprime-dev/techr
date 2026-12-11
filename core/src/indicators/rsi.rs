@@ -47,8 +47,6 @@ pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
             let rsi_point = if change == 0.0 && previous_rsi.is_some() {
                 previous_rsi
-            } else if next_avg_up == 0.0 && next_avg_down == 0.0 {
-                None
             } else if next_avg_down == 0.0 {
                 Some(100.0)
             } else if next_avg_up == 0.0 {

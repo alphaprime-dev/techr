@@ -7,53 +7,63 @@ pub fn psar(
     max_acceleration_factor: f64,
 ) -> Vec<Option<f64>> {
     let len = highs.len();
-    let mut result = vec![None; len];
+    let mut psar = vec![None; len];
+
     if len != lows.len() || len != closes.len() {
-        return result;
+        return psar;
     }
+
+    // Close presence gates the seed, while directional movement uses only highs and lows.
     let seed = (1..len).find_map(|i| {
         closes[i - 1]?;
         closes[i]?;
         Some((i, highs[i - 1]?, lows[i - 1]?, highs[i]?, lows[i]?))
     });
     let Some((start, first_high, first_low, second_high, second_low)) = seed else {
-        return result;
+        return psar;
     };
-    let mut is_long = (second_high - first_high).max(0.0) >= (first_low - second_low).max(0.0);
+
+    let up_move = (second_high - first_high).max(0.0);
+    let down_move = (first_low - second_low).max(0.0);
+    let mut is_long = up_move >= down_move;
     let mut extreme = if is_long { second_high } else { second_low };
     let mut sar = if is_long { first_low } else { first_high };
-    let mut af = initial_acceleration_factor.min(max_acceleration_factor);
-    let mut previous_high = second_high;
-    let mut previous_low = second_low;
-    for i in start..len {
+    let mut af = initial_acceleration_factor;
+    let mut previous = [(first_high, first_low), (second_high, second_low)];
+    let mut has_output = false;
+
+    for i in start + 1..len {
         let (Some(high), Some(low)) = (highs[i], lows[i]) else {
             continue;
         };
-        let reverses = if is_long { low <= sar } else { high >= sar };
-        if reverses {
+
+        sar += af * (extreme - sar);
+        if has_output {
+            let [(older_high, older_low), (prev_high, prev_low)] = previous;
             sar = if is_long {
-                extreme.max(previous_high).max(high)
+                sar.min(older_low.min(prev_low))
             } else {
-                extreme.min(previous_low).min(low)
+                sar.max(older_high.max(prev_high))
             };
+        }
+
+        let reverses = if is_long { low < sar } else { high > sar };
+        if reverses {
             is_long = !is_long;
+            sar = extreme;
             extreme = if is_long { high } else { low };
-            af = initial_acceleration_factor.min(max_acceleration_factor);
+            af = initial_acceleration_factor;
         } else if (is_long && high > extreme) || (!is_long && low < extreme) {
             extreme = if is_long { high } else { low };
             af = (af + increment).min(max_acceleration_factor);
         }
-        result[i] = Some(sar);
-        sar += af * (extreme - sar);
-        sar = if is_long {
-            sar.min(previous_low).min(low)
-        } else {
-            sar.max(previous_high).max(high)
-        };
-        previous_high = high;
-        previous_low = low;
+
+        psar[i] = Some(sar);
+        previous = [previous[1], (high, low)];
+        has_output = true;
     }
-    result
+
+    psar
 }
 
 #[cfg(test)]
@@ -94,33 +104,25 @@ mod tests {
     }
 
     #[test]
-    fn test_psar_starts_at_the_second_bar_and_reverses_on_touches() {
+    fn test_psar_starts_at_the_third_bar_and_reverses_on_strict_crosses() {
         let highs = [11.0, 12.0, 13.0, 14.0, 15.0].map(Some);
         let lows = [Some(9.0); 5];
         let closes = [Some(10.0); 5];
 
         let result = psar(&highs, &lows, &closes, 0.02, 0.02, 0.2);
 
-        assert_eq!(result, [None, Some(12.0), Some(9.0), Some(14.0), Some(9.0)]);
+        assert_eq!(result, [None, None, Some(12.0), Some(9.0), Some(9.0)]);
     }
 
     #[test]
     fn test_psar_seeds_from_directional_movement() {
         let closes = [Some(10.0); 3];
         for (highs, lows, expected) in [
-            (
-                [11.0, 12.0, 11.0],
-                [9.0, 7.0, 6.0],
-                [None, Some(7.0), Some(12.0)],
-            ),
-            (
-                [11.0, 12.0, 13.0],
-                [9.0, 8.0, 10.0],
-                [None, Some(12.0), Some(8.0)],
-            ),
+            ([11.0, 12.0, 11.0], [9.0, 7.0, 6.0], 7.0),
+            ([11.0, 12.0, 13.0], [9.0, 8.0, 10.0], 9.06),
         ] {
             let result = psar(&highs.map(Some), &lows.map(Some), &closes, 0.02, 0.02, 0.2);
-            assert_eq!(round_vec(result, 8), expected);
+            assert_eq!(round_vec(result, 8), [None, None, Some(expected)]);
         }
     }
 
@@ -138,7 +140,7 @@ mod tests {
 
         let result = psar(&highs, &lows, &closes, 0.07, 0.03, 0.1);
 
-        let expected = [None, Some(9.0)]
+        let expected = [None, None]
             .into_iter()
             .chain(
                 [
@@ -182,7 +184,7 @@ mod tests {
                 None,
                 None,
                 None,
-                Some(8.0),
+                None,
                 Some(8.06),
                 None,
                 Some(8.217600000000001),

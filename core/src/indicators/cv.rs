@@ -4,7 +4,7 @@ pub fn cv(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Opt
     let mut cv = vec![None; highs.len()];
     let len = highs.len();
 
-    if len != lows.len() || len < period * 2 || period <= 1 {
+    if len != lows.len() || len < period * 2 || period == 0 {
         return cv;
     }
 

@@ -7,7 +7,16 @@ pub fn atr(
     let mut atr = vec![None; highs.len()];
     let len = highs.len();
 
-    if len != lows.len() || len != closes.len() || len <= period || period == 0 {
+    if len != lows.len() || len != closes.len() || len < period || period == 0 {
+        return atr;
+    }
+
+    if period == 1 {
+        for i in 1..len {
+            if let (Some(high), Some(low), Some(prev_close)) = (highs[i], lows[i], closes[i - 1]) {
+                atr[i] = Some(calc_tr(high, low, prev_close));
+            }
+        }
         return atr;
     }
 
@@ -32,7 +41,7 @@ pub fn atr(
         } else {
             tr_sum += tr;
             seeded_ranges += 1;
-            if seeded_ranges == period {
+            if seeded_ranges == period - 1 {
                 let atr_point = tr_sum / seeded_ranges as f64;
                 prev_atr = Some(atr_point);
                 atr[i] = Some(atr_point);
@@ -93,7 +102,6 @@ mod tests {
             Some(10.0),
             Some(12.0),
             Some(13.0),
-            Some(14.0),
             None,
             Some(15.0),
             Some(16.0),
@@ -102,7 +110,6 @@ mod tests {
             Some(8.0),
             Some(10.0),
             Some(11.0),
-            Some(12.0),
             None,
             Some(13.0),
             Some(14.0),
@@ -111,7 +118,6 @@ mod tests {
             Some(9.0),
             Some(11.0),
             Some(12.0),
-            Some(13.0),
             None,
             Some(14.0),
             Some(15.0),
@@ -121,15 +127,7 @@ mod tests {
 
         assert_eq!(
             result,
-            vec![
-                None,
-                None,
-                None,
-                Some(7.0 / 3.0),
-                None,
-                None,
-                Some(20.0 / 9.0)
-            ]
+            vec![None, None, Some(2.5), None, None, Some(2.3333333333333335)]
         );
     }
 
@@ -142,7 +140,6 @@ mod tests {
             Some(14.0),
             Some(15.0),
             Some(16.0),
-            Some(17.0),
         ];
         let lows = vec![
             Some(8.0),
@@ -151,7 +148,6 @@ mod tests {
             Some(12.0),
             Some(13.0),
             Some(14.0),
-            Some(15.0),
         ];
         let closes = vec![
             Some(9.0),
@@ -160,11 +156,10 @@ mod tests {
             Some(13.0),
             Some(14.0),
             Some(15.0),
-            Some(16.0),
         ];
 
         let result = atr(&highs, &lows, &closes, 3);
 
-        assert_eq!(result, vec![None, None, None, None, None, None, Some(2.0)]);
+        assert_eq!(result, vec![None, None, None, None, None, Some(2.0)]);
     }
 }

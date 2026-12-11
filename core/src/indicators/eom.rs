@@ -7,7 +7,7 @@ pub fn eom(
     scale: f64,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     let eom_line = eom_line(highs, lows, volumes, period, scale);
-    let signal = eom_sma(eom_line.iter().copied(), signal_period);
+    let signal = eom_sma(eom_line.iter().copied(), volumes, signal_period);
 
     (eom_line, signal)
 }
@@ -49,13 +49,17 @@ pub fn eom_line(
             let previous = previous_midpoint.replace(midpoint)?;
             raw_eom(midpoint - previous, high - low, volume?, scale)
         });
-    eom_sma(raw_values, period)
+    eom_sma(raw_values, volumes, period)
 }
 
-fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) -> Vec<Option<f64>> {
+fn eom_sma(
+    values: impl ExactSizeIterator<Item = Option<f64>>,
+    volumes: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
     let len = values.len();
     let mut result = vec![None; len];
-    if period == 0 || len < period {
+    if period == 0 || len < period || len != volumes.len() {
         return result;
     }
 
@@ -64,8 +68,13 @@ fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) ->
     let mut valid_start = 0;
     let mut last_nonzero_end = 0;
     let mut slot_index = 0;
+    let mut end = 0usize;
 
     for (i, (value, result)) in values.zip(&mut result).enumerate() {
+        if volumes[i] == Some(0.0) {
+            continue;
+        }
+        end += 1;
         let slot = &mut window[slot_index];
         slot_index += 1;
         if slot_index == period {
@@ -76,13 +85,12 @@ fn eom_sma(values: impl ExactSizeIterator<Item = Option<f64>>, period: usize) ->
         if let Some(value) = value {
             sum += value;
             if value != 0.0 {
-                last_nonzero_end = i + 1;
+                last_nonzero_end = end;
             }
         } else {
-            valid_start = i + 1;
+            valid_start = end;
         }
 
-        let end = i + 1;
         if last_nonzero_end <= end.saturating_sub(period) {
             sum = 0.0;
         }
@@ -200,17 +208,14 @@ mod tests {
     }
 
     #[test]
-    fn test_eom_uses_flat_and_zero_volume_bars_in_aligned_windows() {
+    fn test_eom_skips_zero_volume_bars_in_rolling_windows() {
         let highs = [10.0, 12.0, 14.0, 16.0, 18.0, 22.0].map(Some);
         let lows = [8.0, 10.0, 14.0, 14.0, 16.0, 20.0].map(Some);
         let volumes = [100.0, 100.0, 100.0, 100.0, 0.0, 100.0].map(Some);
 
         let result = eom_line(&highs, &lows, &volumes, 2, 100.0);
 
-        assert_eq!(
-            result,
-            [None, None, Some(2.0), Some(1.0), Some(1.0), Some(4.0)]
-        );
+        assert_eq!(result, [None, None, Some(2.0), Some(1.0), None, Some(5.0)]);
     }
 
     #[test]
