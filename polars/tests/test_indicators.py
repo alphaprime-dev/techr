@@ -650,16 +650,16 @@ def test_multi_input_integer_columns_are_cast_to_float() -> None:
 
 
 @pytest.mark.parametrize("lazy", [False, True])
-def test_sma_skips_updates_on_missing_close(lazy: bool) -> None:
-    """A missing close leaves the full-history SMA accumulator unchanged."""
+def test_single_input_null_values_follow_core_gap_semantics(lazy: bool) -> None:
+    """Accept null values for single-input indicators."""
     # given
-    df = pl.DataFrame({"close": [10.0, 20.0, None, 40.0]})
+    df = pl.DataFrame({"close": [1.0, None, 3.0, 4.0]})
 
     # when
     result = select_expr(df, ta.sma(pl.col("close"), period=2), "sma", lazy)
 
     # then
-    assert_values_close(result.to_list(), [None, 15.0, None, 30.0])
+    assert_values_close(result.to_list(), [None, None, None, 3.5])
 
 
 @pytest.mark.parametrize("lazy", [False, True])

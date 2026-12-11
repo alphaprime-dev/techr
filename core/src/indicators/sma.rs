@@ -1,21 +1,25 @@
-/// Computes the chart SMA over a full price history.
+/// Computes a simple moving average over an aligned nullable series.
+///
+/// The returned vector keeps the same length as the input and emits `None`
+/// until the first full `period` window has been observed.
 pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut result = vec![None; data.len()];
-    if period == 0 || data.len() < period {
+    if period == 0 {
         return result;
     }
-
-    let first = period - 1;
-    let mut sum = data[..first]
-        .iter()
-        .map(|value| value.unwrap_or(0.0))
-        .sum::<f64>();
-    for i in first..data.len() {
-        // The chart skips both updates when the current close is missing.
-        if let Some(close) = data[i] {
-            sum += close;
+    let mut sum = 0.0;
+    let mut run = 0;
+    for (i, value) in data.iter().enumerate() {
+        let Some(value) = value else {
+            sum = 0.0;
+            run = 0;
+            continue;
+        };
+        run += 1;
+        sum += value;
+        if run >= period {
             result[i] = Some(sum / period as f64);
-            sum -= data[i - first].unwrap_or(0.0);
+            sum -= data[i + 1 - period].unwrap();
         }
     }
     result
@@ -55,7 +59,7 @@ mod tests {
     #[test]
     fn test_sma_with_prefix_gap() {
         let aligned = vec![None, None, Some(1.0), Some(2.0), Some(3.0), Some(4.0)];
-        let expected = vec![None, None, Some(0.5), Some(1.5), Some(2.5), Some(3.5)];
+        let expected = vec![None, None, None, Some(1.5), Some(2.5), Some(3.5)];
 
         let result = sma(&aligned, 2);
 
@@ -63,9 +67,9 @@ mod tests {
     }
 
     #[test]
-    fn test_sma_skips_updates_on_missing_close() {
+    fn test_sma_with_interior_gap_invalidates_window() {
         let aligned = vec![Some(1.0), Some(2.0), None, Some(4.0), Some(5.0)];
-        let expected = vec![None, Some(1.5), None, Some(3.0), Some(5.5)];
+        let expected = vec![None, Some(1.5), None, None, Some(4.5)];
 
         let result = sma(&aligned, 2);
 
@@ -73,9 +77,9 @@ mod tests {
     }
 
     #[test]
-    fn test_sma_retains_sum_across_consecutive_gaps() {
+    fn test_sma_full_window_invalidation() {
         let aligned = vec![Some(1.0), None, None, Some(4.0)];
-        let expected = vec![None, None, None, Some(2.5)];
+        let expected = vec![None, None, None, None];
 
         let result = sma(&aligned, 2);
 
