@@ -17,7 +17,7 @@ pub fn mfi(
     }
     let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
     let mut previous_price = typical_price_at(0);
-    let mut window = vec![(0.0, 0.0); period];
+    let mut window = vec![(0.0, 0.0); 2 * period];
     let mut start = 0;
     let mut valid_run = 0;
     for i in 1..len {
@@ -34,6 +34,7 @@ pub fn mfi(
                 (0.0, 0.0)
             };
             window[start] = flow;
+            window[start + period] = flow;
             valid_run += 1;
         } else {
             valid_run = 0;
@@ -45,7 +46,7 @@ pub fn mfi(
         if valid_run >= period {
             let mut positive = 0.0;
             let mut negative = 0.0;
-            for &(up, down) in window[start..].iter().chain(&window[..start]) {
+            for &(up, down) in &window[start..start + period] {
                 positive += up;
                 negative += down;
             }

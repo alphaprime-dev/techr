@@ -1,4 +1,3 @@
-/// Volume Ratio (VR)
 pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut result = vec![None; len];
