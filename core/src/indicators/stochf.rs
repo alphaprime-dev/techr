@@ -1,4 +1,4 @@
-use crate::utils::{rolling_max_min, rolling_mean_strict};
+use crate::utils::{for_each_valid_window, rolling_max_min};
 
 pub fn stochf_percent_k(
     highs: &[Option<f64>],
@@ -46,10 +46,19 @@ pub fn stochf_percent_d(
     }
 
     if fastd_period == 1 {
-        percent_k.to_vec()
-    } else {
-        rolling_mean_strict(percent_k, fastd_period)
+        return percent_k.to_vec();
     }
+
+    let mut percent_d = vec![None; len];
+    for_each_valid_window(percent_k, fastd_period, |i, window| {
+        let current = window[fastd_period - 1];
+        percent_d[i] = Some(if window.iter().all(|&value| value == current) {
+            current
+        } else {
+            window.iter().fold(0.0, |sum, value| sum + value) / fastd_period as f64
+        });
+    });
+    percent_d
 }
 
 pub fn stochf(
