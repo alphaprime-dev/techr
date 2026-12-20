@@ -87,3 +87,15 @@ pub use ultosc::*;
 pub use vr::*;
 pub use willr::*;
 pub use wma::*;
+
+mod hma;
+pub use hma::*;
+
+mod dema;
+pub use dema::*;
+
+mod tema;
+pub use tema::*;
+
+mod vwma;
+pub use vwma::*;

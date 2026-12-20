@@ -1045,3 +1045,41 @@ fn willr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
         kwargs.period as usize,
     )))
 }
+
+#[polars_expr(output_type=Float64)]
+fn hma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let data = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::hma(
+        &data,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn dema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let data = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::dema(
+        &data,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn tema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let data = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::tema(
+        &data,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn vwma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let data = series_to_f64_vec(&inputs[0])?;
+    let volume = series_to_f64_vec(&inputs[1])?;
+    Ok(option_vec_to_series(core::vwma(
+        &data,
+        &volume,
+        kwargs.period as usize,
+    )))
+}

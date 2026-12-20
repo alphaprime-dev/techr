@@ -9,6 +9,10 @@ from .types import IntoExpr
 LIB = Path(__file__).resolve().parent
 
 __all__ = [
+    "vwma",
+    "tema",
+    "dema",
+    "hma",
     "ad",
     "adx",
     "adxr",
@@ -831,3 +835,19 @@ def vr(close: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:
 
 def willr(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
     return _register("willr", [high, low, close], {"period": period})
+
+
+def hma(data: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("hma", [data], {"period": period})
+
+
+def dema(data: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("dema", [data], {"period": period})
+
+
+def tema(data: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("tema", [data], {"period": period})
+
+
+def vwma(data: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("vwma", [data, volume], {"period": period})
