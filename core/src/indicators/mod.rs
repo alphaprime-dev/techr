@@ -6,9 +6,11 @@ mod aroonosc;
 mod atr;
 mod bband;
 mod cci;
+mod chop;
 mod cmf;
 mod co;
 mod cv;
+mod dema;
 mod disparity;
 mod dmi;
 mod efi;
@@ -17,11 +19,14 @@ mod env;
 mod eom;
 mod erbear;
 mod erbull;
+mod hma;
 mod ichimoku;
+mod kc;
 mod macd;
 mod massi;
 mod mfi;
 mod mom;
+mod natr;
 mod nvi;
 mod obv;
 mod pchan;
@@ -34,12 +39,17 @@ mod roc;
 mod rsi;
 mod sma;
 mod sonar;
+mod stddev;
 mod stochf;
 mod stochrsi;
 mod stochs;
+mod supertrend;
+mod tema;
 mod trix;
 mod ultosc;
 mod vr;
+mod vwap;
+mod vwma;
 mod willr;
 mod wma;
 
@@ -51,9 +61,11 @@ pub use aroonosc::*;
 pub use atr::*;
 pub use bband::*;
 pub use cci::*;
+pub use chop::*;
 pub use cmf::*;
 pub use co::*;
 pub use cv::*;
+pub use dema::*;
 pub use disparity::*;
 pub use dmi::*;
 pub use efi::*;
@@ -62,11 +74,14 @@ pub use env::*;
 pub use eom::*;
 pub use erbear::*;
 pub use erbull::*;
+pub use hma::*;
 pub use ichimoku::*;
+pub use kc::*;
 pub use macd::*;
 pub use massi::*;
 pub use mfi::*;
 pub use mom::*;
+pub use natr::*;
 pub use nvi::*;
 pub use obv::*;
 pub use pchan::*;
@@ -79,41 +94,16 @@ pub use roc::*;
 pub use rsi::*;
 pub use sma::*;
 pub use sonar::*;
+pub use stddev::*;
 pub use stochf::*;
 pub use stochrsi::*;
 pub use stochs::*;
+pub use supertrend::*;
+pub use tema::*;
 pub use trix::*;
 pub use ultosc::*;
 pub use vr::*;
+pub use vwap::*;
+pub use vwma::*;
 pub use willr::*;
 pub use wma::*;
-
-mod hma;
-pub use hma::*;
-
-mod dema;
-pub use dema::*;
-
-mod tema;
-pub use tema::*;
-
-mod vwma;
-pub use vwma::*;
-
-mod stddev;
-pub use stddev::*;
-
-mod natr;
-pub use natr::*;
-
-mod kc;
-pub use kc::*;
-
-mod chop;
-pub use chop::*;
-
-mod vwap;
-pub use vwap::*;
-
-mod supertrend;
-pub use supertrend::*;

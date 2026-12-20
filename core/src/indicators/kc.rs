@@ -1,6 +1,7 @@
 use super::{atr, ema};
 
-/// Keltner channels around the close EMA, using Techr ATR.
+/// Keltner channels around the typical-price EMA, using Techr ATR.
+/// The same period controls both averages; gaps follow EMA and ATR rules.
 pub fn kc(
     high: &[Option<f64>],
     low: &[Option<f64>],
@@ -15,7 +16,13 @@ pub fn kc(
             vec![None; high.len()],
         );
     }
-    let middle = ema(close, period);
+    let typical: Vec<_> = high
+        .iter()
+        .zip(low)
+        .zip(close)
+        .map(|((h, l), c)| Some((*h)? / 3.0 + (*l)? / 3.0 + (*c)? / 3.0))
+        .collect();
+    let middle = ema(&typical, period);
     let ranges = atr(high, low, close, period);
     let upper = middle
         .iter()

@@ -1,7 +1,7 @@
 use super::atr;
 
 /// Supertrend seeded bullish at the first available Techr ATR.
-/// Switches only when close strictly crosses the previous final band;
+/// Switches only when close strictly crosses the current final band;
 /// equality keeps the trend. Gaps preserve bands and the last valid close.
 pub fn supertrend(
     high: &[Option<f64>],
@@ -33,9 +33,9 @@ pub fn supertrend(
                 lower = l;
             }
             if bullish {
-                c >= l
+                c >= lower
             } else {
-                c > u
+                c > upper
             }
         } else {
             true
