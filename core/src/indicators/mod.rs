@@ -99,3 +99,15 @@ pub use tema::*;
 
 mod vwma;
 pub use vwma::*;
+
+mod stddev;
+pub use stddev::*;
+
+mod natr;
+pub use natr::*;
+
+mod kc;
+pub use kc::*;
+
+mod chop;
+pub use chop::*;

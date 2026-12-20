@@ -1083,3 +1083,80 @@ fn vwma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
         kwargs.period as usize,
     )))
 }
+
+#[polars_expr(output_type=Float64)]
+fn stddev(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let data = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::stddev(
+        &data,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn natr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::natr(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn chop(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::chop(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn kc_upper(inputs: &[Series], kwargs: BBandKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::kc_upper(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+        kwargs.sigma,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn kc_middle(inputs: &[Series], kwargs: BBandKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::kc_middle(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+        kwargs.sigma,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn kc_lower(inputs: &[Series], kwargs: BBandKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::kc_lower(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+        kwargs.sigma,
+    )))
+}

@@ -9,6 +9,12 @@ from .types import IntoExpr
 LIB = Path(__file__).resolve().parent
 
 __all__ = [
+    "kc_lower",
+    "kc_middle",
+    "kc_upper",
+    "chop",
+    "natr",
+    "stddev",
     "vwma",
     "tema",
     "dema",
@@ -851,3 +857,27 @@ def tema(data: IntoExpr, *, period: int) -> pl.Expr:
 
 def vwma(data: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:
     return _register("vwma", [data, volume], {"period": period})
+
+
+def stddev(data: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("stddev", [data], {"period": period})
+
+
+def natr(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("natr", [high, low, close], {"period": period})
+
+
+def chop(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("chop", [high, low, close], {"period": period})
+
+
+def kc_upper(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, sigma: float = 2.0) -> pl.Expr:
+    return _register("kc_upper", [high, low, close], {"period": period, "sigma": sigma})
+
+
+def kc_middle(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, sigma: float = 2.0) -> pl.Expr:
+    return _register("kc_middle", [high, low, close], {"period": period, "sigma": sigma})
+
+
+def kc_lower(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, sigma: float = 2.0) -> pl.Expr:
+    return _register("kc_lower", [high, low, close], {"period": period, "sigma": sigma})
