@@ -9,6 +9,8 @@ from .types import IntoExpr
 LIB = Path(__file__).resolve().parent
 
 __all__ = [
+    "vwap",
+    "supertrend",
     "kc_lower",
     "kc_middle",
     "kc_upper",
@@ -881,3 +883,11 @@ def kc_middle(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, si
 
 def kc_lower(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, sigma: float = 2.0) -> pl.Expr:
     return _register("kc_lower", [high, low, close], {"period": period, "sigma": sigma})
+
+
+def supertrend(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, sigma: float = 2.0) -> pl.Expr:
+    return _register("supertrend", [high, low, close], {"period": period, "sigma": sigma})
+
+
+def vwap(high: IntoExpr, low: IntoExpr, close: IntoExpr, volume: IntoExpr) -> pl.Expr:
+    return _register("vwap", [high, low, close, volume], {})

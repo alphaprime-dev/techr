@@ -90,3 +90,47 @@ fn volatility_uses_population_variance_and_techr_atr_seed() {
         vec![None, None, None, Some(1.)]
     );
 }
+
+#[test]
+fn vwap_anchors_to_input_and_preserves_totals_across_gaps() {
+    let price = [Some(2.), Some(4.), None, Some(8.), Some(10.)];
+    let volume = [Some(0.), Some(2.), Some(3.), Some(0.), Some(2.)];
+    assert_eq!(
+        vwap(&price, &price, &price, &volume),
+        vec![None, Some(4.), None, Some(4.), Some(7.)]
+    );
+    assert_eq!(
+        vwap(&price[4..], &price[4..], &price[4..], &volume[4..]),
+        vec![Some(10.)]
+    );
+}
+
+#[test]
+fn supertrend_keeps_equality_and_switches_on_strict_crossings() {
+    let price = [
+        Some(10.),
+        Some(10.),
+        Some(10.),
+        Some(9.),
+        Some(9.),
+        Some(10.),
+        None,
+        Some(12.),
+        Some(12.),
+    ];
+    assert_eq!(
+        supertrend(&price, &price, &price, 1, 0.),
+        vec![
+            None,
+            Some(10.),
+            Some(10.),
+            Some(9.),
+            Some(9.),
+            Some(10.),
+            None,
+            None,
+            Some(12.)
+        ]
+    );
+    assert_eq!(supertrend(&price, &price, &price, 0, 2.), vec![None; 9]);
+}

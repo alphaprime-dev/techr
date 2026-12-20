@@ -111,3 +111,9 @@ pub use kc::*;
 
 mod chop;
 pub use chop::*;
+
+mod vwap;
+pub use vwap::*;
+
+mod supertrend;
+pub use supertrend::*;

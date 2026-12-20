@@ -1160,3 +1160,28 @@ fn kc_lower(inputs: &[Series], kwargs: BBandKwargs) -> PolarsResult<Series> {
         kwargs.sigma,
     )))
 }
+
+#[polars_expr(output_type=Float64)]
+fn supertrend(inputs: &[Series], kwargs: BBandKwargs) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    Ok(option_vec_to_series(core::supertrend(
+        &high,
+        &low,
+        &close,
+        kwargs.period as usize,
+        kwargs.sigma,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn vwap(inputs: &[Series]) -> PolarsResult<Series> {
+    let high = series_to_f64_vec(&inputs[0])?;
+    let low = series_to_f64_vec(&inputs[1])?;
+    let close = series_to_f64_vec(&inputs[2])?;
+    let volume = series_to_f64_vec(&inputs[3])?;
+    Ok(option_vec_to_series(core::vwap(
+        &high, &low, &close, &volume,
+    )))
+}
