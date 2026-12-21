@@ -26,3 +26,37 @@ pub fn vwap(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn test_vwap() {
+        for symbol in ["005930", "TSLA"] {
+            let path = format!("../data/{symbol}.json");
+            let high = load_data_nullable(&path, "h");
+            let low = load_data_nullable(&path, "l");
+            let close = load_data_nullable(&path, "c");
+            let volume = load_data_nullable(&path, "v");
+            assert_indicator("vwap", symbol, &vwap(&high, &low, &close, &volume));
+        }
+    }
+
+    #[test]
+    fn test_vwap_anchors_to_input_and_preserves_totals_across_gaps() {
+        // TA-Lib carries 0 before the first trade. Techr leaves it unavailable.
+        let price = [Some(2.), Some(4.), None, Some(8.), Some(10.)];
+        let volume = [Some(0.), Some(2.), Some(3.), Some(0.), Some(2.)];
+        assert_eq!(vwap(&price, &price, &price, &[]), vec![None; 5]);
+        assert_eq!(
+            vwap(&price, &price, &price, &volume),
+            vec![None, Some(4.), None, Some(4.), Some(7.)]
+        );
+        assert_eq!(
+            vwap(&price[4..], &price[4..], &price[4..], &volume[4..]),
+            vec![Some(10.)]
+        );
+    }
+}

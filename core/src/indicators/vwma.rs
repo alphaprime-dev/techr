@@ -26,3 +26,30 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn test_vwma() {
+        for symbol in ["005930", "TSLA"] {
+            let path = format!("../data/{symbol}.json");
+            let close = load_data_nullable(&path, "c");
+            let volume = load_data_nullable(&path, "v");
+            assert_indicator("vwma", symbol, &vwma(&close, &volume, 20));
+        }
+    }
+
+    #[test]
+    fn test_vwma_requires_complete_windows_and_positive_total_volume() {
+        let data = [Some(1.), Some(f64::NAN), Some(3.), Some(5.)];
+        assert_eq!(
+            vwma(&data, &[Some(1.); 4], 2),
+            vec![None, None, None, Some(4.)]
+        );
+        assert_eq!(vwma(&data, &[Some(0.); 4], 2), vec![None; 4]);
+        assert_eq!(vwma(&data, &[], 2), vec![None; 4]);
+    }
+}

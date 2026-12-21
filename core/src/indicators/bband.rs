@@ -51,14 +51,7 @@ fn for_each_band<const VARIANCE: bool>(
 
         let mean = window.iter().sum::<f64>() / period as f64;
         let stddev = if VARIANCE {
-            let variance: f64 = window
-                .iter()
-                .map(|price| {
-                    let offset = price - mean;
-                    offset * offset
-                })
-                .sum();
-            (variance / period as f64).sqrt()
+            super::stddev::population_stddev(window, mean)
         } else {
             0.0
         };

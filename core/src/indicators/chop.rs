@@ -36,3 +36,46 @@ pub fn chop(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn test_chop() {
+        for symbol in ["005930", "TSLA"] {
+            let path = format!("../data/{symbol}.json");
+            let high = load_data_nullable(&path, "h");
+            let low = load_data_nullable(&path, "l");
+            let close = load_data_nullable(&path, "c");
+            assert_indicator("chop", symbol, &chop(&high, &low, &close, 20));
+        }
+    }
+
+    #[test]
+    fn test_chop_recovers_only_after_complete_true_range_windows() {
+        let price = [
+            Some(1.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(5.),
+            Some(6.),
+            Some(7.),
+        ];
+        assert_eq!(
+            chop(&price, &price, &price, 2),
+            vec![None, None, Some(100.), None, None, None, Some(100.)]
+        );
+    }
+
+    #[test]
+    fn test_chop_flat_range_is_unavailable() {
+        // TA-Lib returns 100 for a flat window.
+        let data = [Some(1.); 3];
+        for period in [1, 2] {
+            assert_eq!(chop(&data, &data, &data, period), vec![None; 3]);
+        }
+    }
+}

@@ -30,3 +30,18 @@ pub fn load_expected<T: serde::de::DeserializeOwned>(path: &str) -> Vec<T> {
     let res: Vec<T> = serde_json::from_str(&data).expect("Unable to parse test data");
     res
 }
+
+#[cfg(test)]
+pub fn assert_indicator(name: &str, symbol: &str, actual: &[Option<f64>]) {
+    let expected = load_expected::<Option<f64>>(&format!("../data/expected/{name}_{symbol}.json"));
+    assert_eq!(actual.len(), expected.len());
+    for (i, pair) in actual.iter().zip(expected).enumerate() {
+        match pair {
+            (None, None) => (),
+            (Some(a), Some(b)) => {
+                assert!((a - b).abs() <= 1e-7, "{name} {symbol} row {i}: {a} vs {b}")
+            }
+            _ => panic!("{name} {symbol} row {i}: {pair:?}"),
+        }
+    }
+}
