@@ -11,8 +11,8 @@ pub fn chop(
         return result;
     }
     let log_period = (period as f64).ln();
-    crate::utils::rolling_blocks(
-        &mut result[1..],
+    crate::utils::for_each_rolling_block(
+        high.len() - 1,
         period,
         |i| {
             let h = high[i + 1]?;
@@ -26,8 +26,9 @@ pub fn chop(
             ))
         },
         |(h, l, t), (high, low, tr)| (h.max(high), l.min(low), t + tr),
-        |(h, l, total)| {
-            (h > l && total > 0.0).then(|| 100.0 * ((total / (h - l)).ln() / log_period))
+        |i, (h, l, total)| {
+            result[i + 1] =
+                (h > l && total > 0.0).then(|| 100.0 * ((total / (h - l)).ln() / log_period));
         },
     );
     result

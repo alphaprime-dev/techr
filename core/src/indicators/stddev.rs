@@ -1,26 +1,43 @@
 /// Population standard deviation over complete windows.
 pub fn stddev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut result = vec![None; data.len()];
-    if period == 0 || period > data.len() {
-        return result;
-    }
-    // Combine centered sums of squares to retain small fluctuations at large prices.
-    crate::utils::rolling_blocks(
-        &mut result,
+    for_each_mean_stddev(data, period, |i, _, dev| result[i] = Some(dev));
+    result
+}
+
+pub(super) fn for_each_mean_stddev(
+    data: &[Option<f64>],
+    period: usize,
+    mut write: impl FnMut(usize, f64, f64),
+) {
+    // Centered sums preserve small spreads. Keep the price sum separately
+    // so rounding the running mean does not shift the Bollinger center line.
+    crate::utils::for_each_rolling_block(
+        data.len(),
         period,
-        |i| data[i].filter(|v| v.is_finite()).map(|v| (1.0, v, 0.0)),
-        |(n, mean_a, ss_a), (m, mean_b, ss_b)| {
+        |i| data[i].filter(|v| v.is_finite()).map(|v| (1.0, v, 0.0, v)),
+        |(n, mean_a, ss_a, sum_a), (m, mean_b, ss_b, sum_b)| {
             let delta = mean_b - mean_a;
             let weight = m / (n + m);
             (
                 n + m,
                 mean_a + delta * weight,
                 ss_a + ss_b + delta * delta * (n * weight),
+                sum_a + sum_b,
             )
         },
-        |(n, _, squares)| Some((squares / n).sqrt()),
+        |i, (n, mean, squares, sum)| {
+            write(
+                i,
+                if squares == 0.0 || !sum.is_finite() {
+                    mean
+                } else {
+                    sum / n
+                },
+                (squares / n).sqrt(),
+            )
+        },
     );
-    result
 }
 
 #[cfg(test)]

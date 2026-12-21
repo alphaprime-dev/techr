@@ -4,8 +4,8 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
     if period == 0 || period > data.len() || data.len() != volume.len() {
         return result;
     }
-    crate::utils::rolling_blocks(
-        &mut result,
+    crate::utils::for_each_rolling_block(
+        data.len(),
         period,
         |i| {
             let p = data[i]?;
@@ -13,7 +13,7 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
             (p.is_finite() && v.is_finite() && v >= 0.0).then_some((p * v, v))
         },
         |(a, b), (c, d)| (a + c, b + d),
-        |(weighted, total)| (total > 0.0).then(|| weighted / total),
+        |i, (weighted, total)| result[i] = (total > 0.0).then(|| weighted / total),
     );
     result
 }
