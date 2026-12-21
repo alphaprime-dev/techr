@@ -29,6 +29,8 @@ print(prices.tail(3))
 | 67700 | 67140.0 |
 | 67000 | 67220.0 |
 
+See the [Polars guide](polars/README.md) for more examples and indicator-specific notes.
+
 ## Rust
 
 From your Rust project, add the core crate from this repository.
