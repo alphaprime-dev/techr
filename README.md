@@ -2,6 +2,7 @@
 
 Techr is a library for technical analysis written in Rust.
 
-## Contributing
+## Development
 
-See the [contribution guidelines](CONTRIBUTING.md).
+When adding or modifying indicators, follow the
+[indicator guidelines](docs/indicator-guidelines.md).
