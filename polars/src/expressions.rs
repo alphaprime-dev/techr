@@ -517,16 +517,22 @@ fn adxr(inputs: &[Series], kwargs: AdxrKwargs) -> PolarsResult<Series> {
 fn aroon_up(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
-    let (up, _) = core::aroon(&highs, &lows, kwargs.period as usize);
-    Ok(option_vec_to_series(up))
+    Ok(option_vec_to_series(core::aroon_up(
+        &highs,
+        &lows,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn aroon_down(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
-    let (_, down) = core::aroon(&highs, &lows, kwargs.period as usize);
-    Ok(option_vec_to_series(down))
+    Ok(option_vec_to_series(core::aroon_down(
+        &highs,
+        &lows,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
@@ -721,8 +727,12 @@ fn dmi_plus(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
     let closes = series_to_f64_vec(&inputs[2])?;
-    let (plus, _) = core::dmi(&highs, &lows, &closes, kwargs.period as usize);
-    Ok(option_vec_to_series(plus))
+    Ok(option_vec_to_series(core::dmi_plus(
+        &highs,
+        &lows,
+        &closes,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
@@ -730,8 +740,12 @@ fn dmi_minus(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
     let closes = series_to_f64_vec(&inputs[2])?;
-    let (_, minus) = core::dmi(&highs, &lows, &closes, kwargs.period as usize);
-    Ok(option_vec_to_series(minus))
+    Ok(option_vec_to_series(core::dmi_minus(
+        &highs,
+        &lows,
+        &closes,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
@@ -925,24 +939,33 @@ fn obv_signal(inputs: &[Series], kwargs: SignalKwargs) -> PolarsResult<Series> {
 fn pchan_upper(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
-    let (upper, _, _) = core::pchan(&highs, &lows, kwargs.period as usize);
-    Ok(option_vec_to_series(upper))
+    Ok(option_vec_to_series(core::pchan_upper(
+        &highs,
+        &lows,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn pchan_middle(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
-    let (_, middle, _) = core::pchan(&highs, &lows, kwargs.period as usize);
-    Ok(option_vec_to_series(middle))
+    Ok(option_vec_to_series(core::pchan_middle(
+        &highs,
+        &lows,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn pchan_lower(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     let highs = series_to_f64_vec(&inputs[0])?;
     let lows = series_to_f64_vec(&inputs[1])?;
-    let (_, _, lower) = core::pchan(&highs, &lows, kwargs.period as usize);
-    Ok(option_vec_to_series(lower))
+    Ok(option_vec_to_series(core::pchan_lower(
+        &highs,
+        &lows,
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
@@ -1131,13 +1154,11 @@ fn sonar_signal(inputs: &[Series], kwargs: SonarSignalKwargs) -> PolarsResult<Se
 #[polars_expr(output_type=Float64)]
 fn stochrsi_percent_k(inputs: &[Series], kwargs: StochRsiKwargs) -> PolarsResult<Series> {
     let closes = series_to_f64_vec(&inputs[0])?;
-    let (percent_k, _) = core::stochrsi(
+    Ok(option_vec_to_series(core::stochrsi_percent_k(
         &closes,
         kwargs.period_rsi as usize,
         kwargs.period_k as usize,
-        kwargs.period_d as usize,
-    );
-    Ok(option_vec_to_series(percent_k))
+    )))
 }
 
 #[polars_expr(output_type=Float64)]

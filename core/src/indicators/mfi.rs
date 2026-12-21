@@ -44,7 +44,7 @@ pub fn mfi(
 }
 
 fn write_money_flows(flows: &[(f64, f64)], period: usize, result: &mut [Option<f64>]) {
-    const LANES: usize = 4;
+    const LANES: usize = 8;
     if flows.len() < period {
         return;
     }

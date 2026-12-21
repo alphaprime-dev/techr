@@ -9,11 +9,25 @@ pub fn stochrsi(
     period_k: usize,
     period_d: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+    let percent_k = stochrsi_percent_k(closes, period_rsi, period_k);
+    let percent_d = if period_d == 1 {
+        percent_k.clone()
+    } else {
+        rolling_mean_strict(&percent_k, period_d)
+    };
+    (percent_k, percent_d)
+}
+
+pub fn stochrsi_percent_k(
+    closes: &[Option<f64>],
+    period_rsi: usize,
+    period_k: usize,
+) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut percent_k = vec![None; len];
 
     if len < period_rsi + period_k || period_rsi <= 1 || period_k <= 1 {
-        return (percent_k, vec![None; len]);
+        return percent_k;
     }
 
     let rsi_values = rsi_line(closes, period_rsi);
@@ -34,13 +48,7 @@ pub fn stochrsi(
         };
     }
 
-    let percent_d = if period_d == 1 {
-        percent_k.clone()
-    } else {
-        rolling_mean_strict(&percent_k, period_d)
-    };
-
-    (percent_k, percent_d)
+    percent_k
 }
 
 #[cfg(test)]
