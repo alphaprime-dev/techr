@@ -665,7 +665,7 @@ def vwap(
     *,
     trading_value: IntoExpr | None = None,
 ) -> pl.Expr:
-    """Cumulative VWAP per group, using typical price when trading value is absent or nonpositive."""
+    """Compute cumulative VWAP using typical price when trading value is missing, non-finite or nonpositive."""
     args = [high, low, close, volume]
     if trading_value is not None:
         args.append(trading_value)

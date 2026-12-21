@@ -1,4 +1,4 @@
-/// Prefer positive trading value, falling back to typical price times volume.
+/// Prefer finite positive trading value, falling back to typical price times volume.
 /// Each input slice represents one session. Skipped rows preserve the totals.
 pub fn vwap(
     high: &[Option<f64>],
@@ -66,6 +66,17 @@ mod tests {
             vwap(&price[4..], &price[4..], &price[4..], &volume[4..], None),
             vec![Some(10.)]
         );
+    }
+
+    #[test]
+    fn test_vwap_falls_back_on_nonfinite_trading_value_and_skips_invalid_prices() {
+        let price = [4., f64::NAN, f64::INFINITY, 8.].map(Some);
+        let volume = [Some(1.); 4];
+        let values = [Some(f64::NAN), None, None, Some(f64::INFINITY)];
+
+        let result = vwap(&price, &price, &price, &volume, Some(&values));
+
+        assert_eq!(result, [Some(4.), None, None, Some(6.)]);
     }
 
     #[test]
