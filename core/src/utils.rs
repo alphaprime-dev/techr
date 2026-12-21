@@ -155,6 +155,40 @@ pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f6
         .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
 }
 
+// A window spans a suffix of one block and a prefix of the next.
+// Combining these avoids subtracting expired values from floating-point sums.
+pub(crate) fn rolling_blocks<T: Copy>(
+    result: &mut [Option<f64>],
+    period: usize,
+    value: impl Fn(usize) -> Option<T>,
+    combine: impl Fn(T, T) -> T,
+    finish: impl Fn(T) -> Option<f64>,
+) {
+    let mut suffixes = vec![None; period];
+    for start in (0..=result.len() - period).step_by(period) {
+        let end = start + period - 1;
+        let mut suffix = value(end);
+        suffixes[period - 1] = suffix;
+        for j in (0..period - 1).rev() {
+            suffix = value(start + j).zip(suffix).map(|(a, b)| combine(a, b));
+            suffixes[j] = suffix;
+        }
+        result[end] = suffix.and_then(&finish);
+        let mut prefix = None;
+        for j in 1..period.min(result.len() - end) {
+            let next = value(end + j);
+            prefix = if j == 1 {
+                next
+            } else {
+                prefix.zip(next).map(|(a, b)| combine(a, b))
+            };
+            result[end + j] = suffixes[j]
+                .zip(prefix)
+                .and_then(|(a, b)| finish(combine(a, b)));
+        }
+    }
+}
+
 pub(crate) fn for_each_valid_window(
     data: &[Option<f64>],
     period: usize,

@@ -51,12 +51,23 @@ fn for_each_band<const VARIANCE: bool>(
 
         let mean = window.iter().sum::<f64>() / period as f64;
         let stddev = if VARIANCE {
-            super::stddev::population_stddev(window, mean)
+            population_stddev(window, mean)
         } else {
             0.0
         };
         write(i, mean, stddev);
     });
+}
+
+fn population_stddev(window: &[f64], mean: f64) -> f64 {
+    let variance: f64 = window
+        .iter()
+        .map(|price| {
+            let offset = price - mean;
+            offset * offset
+        })
+        .sum();
+    (variance / window.len() as f64).sqrt()
 }
 
 pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {

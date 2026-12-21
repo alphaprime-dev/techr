@@ -10,30 +10,26 @@ pub fn chop(
     if high.len() != low.len() || high.len() != close.len() || period < 2 || period >= high.len() {
         return result;
     }
-    for i in period..high.len() {
-        let mut highest = f64::NEG_INFINITY;
-        let mut lowest = f64::INFINITY;
-        let mut total = 0.0;
-        let mut valid = true;
-        for j in i + 1 - period..=i {
-            match (high[j], low[j], close[j - 1], close[j]) {
-                (Some(h), Some(l), Some(p), Some(c))
-                    if h.is_finite() && l.is_finite() && p.is_finite() && c.is_finite() =>
-                {
-                    highest = highest.max(h);
-                    lowest = lowest.min(l);
-                    total += h.max(p) - l.min(p);
-                }
-                _ => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if valid && highest > lowest && total > 0.0 {
-            result[i] = Some(100.0 * (total / (highest - lowest)).ln() / (period as f64).ln());
-        }
-    }
+    let log_period = (period as f64).ln();
+    crate::utils::rolling_blocks(
+        &mut result[1..],
+        period,
+        |i| {
+            let h = high[i + 1]?;
+            let l = low[i + 1]?;
+            let p = close[i]?;
+            let c = close[i + 1]?;
+            (h.is_finite() && l.is_finite() && p.is_finite() && c.is_finite()).then_some((
+                h,
+                l,
+                h.max(p) - l.min(p),
+            ))
+        },
+        |(h, l, t), (high, low, tr)| (h.max(high), l.min(low), t + tr),
+        |(h, l, total)| {
+            (h > l && total > 0.0).then(|| 100.0 * ((total / (h - l)).ln() / log_period))
+        },
+    );
     result
 }
 

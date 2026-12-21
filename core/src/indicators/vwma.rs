@@ -4,26 +4,17 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
     if period == 0 || period > data.len() || data.len() != volume.len() {
         return result;
     }
-    for i in period - 1..data.len() {
-        let mut weighted = 0.0;
-        let mut total = 0.0;
-        let mut valid = true;
-        for j in i + 1 - period..=i {
-            match (data[j], volume[j]) {
-                (Some(p), Some(v)) if p.is_finite() && v.is_finite() && v >= 0.0 => {
-                    weighted += p * v;
-                    total += v;
-                }
-                _ => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if valid && total > 0.0 {
-            result[i] = Some(weighted / total);
-        }
-    }
+    crate::utils::rolling_blocks(
+        &mut result,
+        period,
+        |i| {
+            let p = data[i]?;
+            let v = volume[i]?;
+            (p.is_finite() && v.is_finite() && v >= 0.0).then_some((p * v, v))
+        },
+        |(a, b), (c, d)| (a + c, b + d),
+        |(weighted, total)| (total > 0.0).then(|| weighted / total),
+    );
     result
 }
 
@@ -51,5 +42,15 @@ mod tests {
         );
         assert_eq!(vwma(&data, &[Some(0.); 4], 2), vec![None; 4]);
         assert_eq!(vwma(&data, &[], 2), vec![None; 4]);
+    }
+
+    #[test]
+    fn test_vwma_expired_large_volume_leaves_no_residual_weight() {
+        let prices = [10., 20., 30., 40., 50.].map(Some);
+        let volumes = [1e20, 1., 0., 0., 2.].map(Some);
+        assert_eq!(
+            vwma(&prices, &volumes, 2),
+            vec![None, Some(10.), Some(20.), None, Some(50.)]
+        );
     }
 }
