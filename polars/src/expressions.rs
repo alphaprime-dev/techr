@@ -560,9 +560,10 @@ fn aroonosc(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn atr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let highs = series_to_f64_vec(&inputs[0])?;
-    let lows = series_to_f64_vec(&inputs[1])?;
-    let closes = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let highs = column(&inputs[0])?;
+    let lows = column(&inputs[1])?;
+    let closes = column(&inputs[2])?;
     Ok(option_vec_to_series(core::atr(
         &highs,
         &lows,

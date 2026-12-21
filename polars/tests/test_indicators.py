@@ -816,16 +816,17 @@ def test_atr_indicators_recover_after_non_finite_high(invalid: float) -> None:
     frame = pl.DataFrame({"h": [11.0, 11.0, invalid, 11.0, 11.0]})
     low, close = pl.lit(9.0), pl.lit(10.0)
     result = frame.select(
+        ta.atr("h", low, close, period=2).alias("atr"),
         ta.natr("h", low, close, period=2).alias("natr"),
         ta.kc_upper("h", low, close, period=2, multiplier=1.0).alias("upper"),
         ta.supertrend("h", low, close, period=2, multiplier=1.0).alias("trend"),
     )
     assert result.rows() == [
-        (None, None, None),
-        (20, 12, 8),
-        (None, None, None),
-        (20, 12, 8),
-        (20, 12, 8),
+        (None, None, None, None),
+        (2, 20, 12, 8),
+        (None, None, None, None),
+        (2, 20, 12, 8),
+        (2, 20, 12, 8),
     ]
 
 
