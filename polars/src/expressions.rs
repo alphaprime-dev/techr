@@ -183,6 +183,17 @@ fn series_to_f64_vec(series: &Series) -> PolarsResult<Vec<Option<f64>>> {
     Ok(casted.f64()?.to_vec())
 }
 
+fn broadcast_columns(inputs: &[Series]) -> impl Fn(&Series) -> PolarsResult<Vec<Option<f64>>> {
+    let len = inputs.iter().find(|s| s.len() != 1).map_or(1, |s| s.len());
+    move |series| {
+        let mut values = series_to_f64_vec(series)?;
+        if values.len() == 1 {
+            values.resize(len, values[0]);
+        }
+        Ok(values)
+    }
+}
+
 fn option_vec_to_series(values: Vec<Option<f64>>) -> Series {
     values.into_iter().collect()
 }
@@ -241,8 +252,9 @@ fn tema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn vwma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let input = series_to_f64_vec(&inputs[0])?;
-    let volume = series_to_f64_vec(&inputs[1])?;
+    let column = broadcast_columns(inputs);
+    let input = column(&inputs[0])?;
+    let volume = column(&inputs[1])?;
     Ok(option_vec_to_series(core::vwma(
         &input,
         &volume,
@@ -561,9 +573,10 @@ fn atr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn natr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::natr(
         &high,
         &low,
@@ -574,9 +587,10 @@ fn natr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn chop(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::chop(
         &high,
         &low,
@@ -587,9 +601,10 @@ fn chop(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn kc_upper(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::kc_upper(
         &high,
         &low,
@@ -601,9 +616,10 @@ fn kc_upper(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Seri
 
 #[polars_expr(output_type=Float64)]
 fn kc_middle(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::kc_middle(
         &high,
         &low,
@@ -614,9 +630,10 @@ fn kc_middle(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn kc_lower(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::kc_lower(
         &high,
         &low,
@@ -628,9 +645,10 @@ fn kc_lower(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Seri
 
 #[polars_expr(output_type=Float64)]
 fn supertrend(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
     Ok(option_vec_to_series(core::supertrend(
         &high,
         &low,
@@ -908,11 +926,12 @@ fn nvi_signal(inputs: &[Series], kwargs: SignalKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn vwap(inputs: &[Series]) -> PolarsResult<Series> {
-    let high = series_to_f64_vec(&inputs[0])?;
-    let low = series_to_f64_vec(&inputs[1])?;
-    let close = series_to_f64_vec(&inputs[2])?;
-    let volume = series_to_f64_vec(&inputs[3])?;
-    let trading_value = inputs.get(4).map(series_to_f64_vec).transpose()?;
+    let column = broadcast_columns(inputs);
+    let high = column(&inputs[0])?;
+    let low = column(&inputs[1])?;
+    let close = column(&inputs[2])?;
+    let volume = column(&inputs[3])?;
+    let trading_value = inputs.get(4).map(column).transpose()?;
     Ok(option_vec_to_series(core::vwap(
         &high,
         &low,

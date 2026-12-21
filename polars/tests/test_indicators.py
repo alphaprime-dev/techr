@@ -803,6 +803,33 @@ def test_multi_input_null_values_follow_core_gap_semantics(lazy: bool) -> None:
 
 
 @pytest.mark.parametrize("lazy", [False, True])
+def test_volume_averages_broadcast_literal_inputs(lazy: bool) -> None:
+    frame = pl.DataFrame({"p": [1, 2, 3], "v": [1, 1, 1]})
+    vwma = ta.vwma("p", pl.lit(1.0), period=2)
+    vwap = ta.vwap("p", "p", "p", "v", trading_value=pl.lit(0.0))
+    assert select_expr(frame, vwma, "vwma", lazy).to_list() == [None, 1.5, 2.5]
+    assert select_expr(frame, vwap, "vwap", lazy).to_list() == [1, 1.5, 2]
+
+
+@pytest.mark.parametrize("invalid", [float("inf"), float("nan")])
+def test_atr_indicators_recover_after_non_finite_high(invalid: float) -> None:
+    frame = pl.DataFrame({"h": [11.0, 11.0, invalid, 11.0, 11.0]})
+    low, close = pl.lit(9.0), pl.lit(10.0)
+    result = frame.select(
+        ta.natr("h", low, close, period=2).alias("natr"),
+        ta.kc_upper("h", low, close, period=2, multiplier=1.0).alias("upper"),
+        ta.supertrend("h", low, close, period=2, multiplier=1.0).alias("trend"),
+    )
+    assert result.rows() == [
+        (None, None, None),
+        (20, 12, 8),
+        (None, None, None),
+        (20, 12, 8),
+        (20, 12, 8),
+    ]
+
+
+@pytest.mark.parametrize("lazy", [False, True])
 def test_vwap_with_trading_value_resets_per_session_and_skips_zero_volume(
     lazy: bool,
 ) -> None:

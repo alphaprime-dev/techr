@@ -72,12 +72,22 @@ mod tests {
 
     #[test]
     fn test_supertrend_preserves_state_across_gaps() {
-        let price = [Some(10.), Some(10.), None, Some(12.), Some(12.)];
+        let close = [
+            Some(10.),
+            Some(10.),
+            Some(8.),
+            Some(7.),
+            None,
+            Some(7.),
+            Some(7.),
+        ];
+        let high = close.map(|c| c.map(|v| v + 1.));
+        let low = close.map(|c| c.map(|v| v - 1.));
         assert_eq!(
-            supertrend(&price, &price, &price, 1, 0.),
-            vec![None, Some(10.), None, None, Some(12.)]
+            supertrend(&high, &low, &close, 1, 1.),
+            vec![None, Some(8.), Some(8.), Some(9.), None, None, Some(9.)]
         );
-        assert_eq!(supertrend(&price, &price, &price, 0, 2.), vec![None; 5]);
+        assert_eq!(supertrend(&high, &low, &close, 0, 2.), vec![None; 7]);
     }
 
     #[test]
