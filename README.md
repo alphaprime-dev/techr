@@ -7,27 +7,27 @@ or add indicators to a Python Polars DataFrame with expressions.
 
 ## Python with Polars
 
-Install Techr and Polars in your Python project.
-
 ```sh
-uv add techr polars
+uv add techr
 ```
 
-Add a two-period simple moving average (SMA) alongside the closing price.
+Calculate a five-day simple moving average (SMA) from daily closing prices,
+ordered from oldest to newest.
 
 ```python
 import polars as pl
 import techr as ta
 
-prices = pl.DataFrame({"close": [10.0, 12.0, None, 14.0, 16.0]})
-result = prices.with_columns(ta.sma(pl.col("close"), period=2).alias("sma_2"))
-print(result["sma_2"].to_list())
-# [None, 11.0, None, None, 15.0]
+prices = pl.DataFrame({"close": [67500, 66600, 66700, 67300, 67400, 67700, 67000]})
+prices = prices.with_columns(ta.sma(pl.col("close"), period=5).alias("sma_5"))
+print(prices.tail(3))
 ```
 
-The SMA needs two consecutive closing prices. The missing price leaves a gap
-in both windows that include it. The average resumes at 15.0 once 14.0 and
-16.0 are available. Each result stays on its original row.
+| close | sma_5 |
+| ---: | ---: |
+| 67400 | 67100.0 |
+| 67700 | 67140.0 |
+| 67000 | 67220.0 |
 
 ## Rust
 
@@ -37,15 +37,16 @@ From your Rust project, add the core crate from this repository.
 cargo add techr-core --git https://github.com/alphaprime-dev/techr.git
 ```
 
-The same calculation uses `Option<f64>` for both input and output.
+Calculate the same five-day average in Rust. The first four values are `None`
+until the window contains five closing prices.
 
 ```rust
 use techr_core::sma;
 
 fn main() {
-    let closes = [Some(10.0), Some(12.0), None, Some(14.0), Some(16.0)];
-    let averages = sma(&closes, 2);
-    assert_eq!(averages, [None, Some(11.0), None, None, Some(15.0)]);
+    let closes = [67500.0, 66600.0, 66700.0, 67300.0, 67400.0, 67700.0, 67000.0];
+    let averages = sma(&closes.map(Some), 5);
+    println!("{averages:?}");
 }
 ```
 
