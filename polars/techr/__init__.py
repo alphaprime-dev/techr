@@ -657,8 +657,19 @@ def nvi_signal(close: IntoExpr, volume: IntoExpr, *, signal_period: int) -> pl.E
     return _register("nvi_signal", [close, volume], {"signal_period": signal_period})
 
 
-def vwap(high: IntoExpr, low: IntoExpr, close: IntoExpr, volume: IntoExpr) -> pl.Expr:
-    return _register("vwap", [high, low, close, volume], {})
+def vwap(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    volume: IntoExpr,
+    *,
+    trading_value: IntoExpr | None = None,
+) -> pl.Expr:
+    """Cumulative VWAP per group, using typical price when trading value is absent or nonpositive."""
+    args = [high, low, close, volume]
+    if trading_value is not None:
+        args.append(trading_value)
+    return _register("vwap", args, {})
 
 
 def obv_line(close: IntoExpr, volume: IntoExpr) -> pl.Expr:

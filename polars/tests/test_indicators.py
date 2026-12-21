@@ -802,6 +802,37 @@ def test_multi_input_null_values_follow_core_gap_semantics(lazy: bool) -> None:
     )
 
 
+@pytest.mark.parametrize("lazy", [False, True])
+def test_vwap_resets_at_local_midnight_and_skips_zero_volume(lazy: bool) -> None:
+    frame = pl.DataFrame(
+        {
+            "ts": [
+                1649861880000,
+                1649861940000,
+                1649862000000,
+                1649862060000,
+                1649862120000,
+            ],
+            "high": [14] * 5,
+            "low": [9] * 5,
+            "close": [10] * 5,
+            "volume": [2, 3, 1, 0, 2],
+            "value": [28, None, 15, 100, 0],
+        }
+    )
+    day = (
+        pl.from_epoch("ts", time_unit="ms")
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone("Asia/Seoul")
+        .dt.date()
+    )
+    expr = ta.vwap(
+        "high", "low", "close", "volume", trading_value=pl.col("value")
+    ).over(day)
+    result = select_expr(frame, expr, "vwap", lazy)
+    assert result.to_list() == [14.0, 61 / 5, 15.0, None, 37 / 3]
+
+
 def test_vwap_grouping_starts_an_independent_anchor() -> None:
     frame = pl.DataFrame(
         {"session": [1, 1, 2, 2], "p": [2.0, 4.0, 8.0, 10.0], "v": [1.0, 1.0, 1.0, 1.0]}

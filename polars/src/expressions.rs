@@ -912,8 +912,13 @@ fn vwap(inputs: &[Series]) -> PolarsResult<Series> {
     let low = series_to_f64_vec(&inputs[1])?;
     let close = series_to_f64_vec(&inputs[2])?;
     let volume = series_to_f64_vec(&inputs[3])?;
+    let trading_value = inputs.get(4).map(series_to_f64_vec).transpose()?;
     Ok(option_vec_to_series(core::vwap(
-        &high, &low, &close, &volume,
+        &high,
+        &low,
+        &close,
+        &volume,
+        trading_value.as_deref(),
     )))
 }
 
