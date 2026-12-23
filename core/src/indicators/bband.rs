@@ -1,4 +1,5 @@
-use crate::utils::{can_sum_integer_prices_exactly, for_each_valid_window, rolling_mean_strict};
+use super::stddev::for_each_mean_stddev;
+use crate::utils::{can_sum_integer_prices_exactly, for_each_rolling_block, rolling_mean_strict};
 
 pub fn bband(
     data: &[Option<f64>],
@@ -9,7 +10,7 @@ pub fn bband(
     let mut upper = vec![None; data.len()];
     let mut center = vec![None; data.len()];
     let mut lower = vec![None; data.len()];
-    for_each_band::<true>(data, period, |i, mean, stddev| {
+    for_each_mean_stddev(data, period, |i, mean, stddev| {
         let width = sigma * stddev;
         upper[i] = Some(mean + width);
         center[i] = Some(mean);
@@ -17,53 +18,6 @@ pub fn bband(
     });
 
     (upper, center, lower)
-}
-
-fn for_each_band<const VARIANCE: bool>(
-    data: &[Option<f64>],
-    period: usize,
-    mut write: impl FnMut(usize, f64, f64),
-) {
-    let mut identical_run = 0;
-    let mut previous = None;
-    for_each_valid_window(data, period, |i, window| {
-        let current = window[period - 1];
-        identical_run = match previous {
-            Some((previous_index, previous_price)) if i == previous_index + 1 => {
-                if current == previous_price {
-                    identical_run + 1
-                } else {
-                    1
-                }
-            }
-            _ => window
-                .iter()
-                .rev()
-                .take_while(|&&value| value == current)
-                .count()
-                .max(1),
-        };
-        previous = Some((i, current));
-        if identical_run >= period {
-            write(i, current, 0.0);
-            return;
-        }
-
-        let mean = window.iter().sum::<f64>() / period as f64;
-        let stddev = if VARIANCE {
-            let variance: f64 = window
-                .iter()
-                .map(|price| {
-                    let offset = price - mean;
-                    offset * offset
-                })
-                .sum();
-            (variance / period as f64).sqrt()
-        } else {
-            0.0
-        };
-        write(i, mean, stddev);
-    });
 }
 
 pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -74,14 +28,33 @@ pub fn bband_middle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         return rolling_mean_strict(data, period);
     }
     let mut center = vec![None; data.len()];
-    for_each_band::<false>(data, period, |i, mean, _| center[i] = Some(mean));
+    // A finite second value is the exact price of a flat window. NaN marks
+    // mixed prices and cannot collide with an input because we skip nonfinite bars.
+    let mut overflow = false;
+    for_each_rolling_block(
+        data.len(),
+        period,
+        |i| data[i].filter(|v| v.is_finite()).map(|v| (v, v)),
+        |(a, x), (b, y)| (a + b, if x == y { x } else { f64::NAN }),
+        |i, (sum, flat)| {
+            overflow |= !sum.is_finite();
+            center[i] = Some(if flat.is_nan() {
+                sum / period as f64
+            } else {
+                flat
+            });
+        },
+    );
+    if overflow {
+        for_each_mean_stddev(data, period, |i, mean, _| center[i] = Some(mean));
+    }
     center
 }
 
 pub fn bband_upper(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> Vec<Option<f64>> {
     let sigma = sigma.unwrap_or(2.0);
     let mut upper = vec![None; data.len()];
-    for_each_band::<true>(data, period, |i, mean, stddev| {
+    for_each_mean_stddev(data, period, |i, mean, stddev| {
         upper[i] = Some(mean + sigma * stddev)
     });
     upper
@@ -90,7 +63,7 @@ pub fn bband_upper(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> V
 pub fn bband_lower(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> Vec<Option<f64>> {
     let sigma = sigma.unwrap_or(2.0);
     let mut lower = vec![None; data.len()];
-    for_each_band::<true>(data, period, |i, mean, stddev| {
+    for_each_mean_stddev(data, period, |i, mean, stddev| {
         lower[i] = Some(mean - sigma * stddev)
     });
     lower
@@ -152,6 +125,47 @@ mod tests {
         assert_eq!(middle, vec![None, Some(1.5), None, None, Some(4.5)]);
         assert_eq!(upper, vec![None, Some(2.5), None, None, Some(5.5)]);
         assert_eq!(lower, vec![None, Some(0.5), None, None, Some(3.5)]);
+    }
+
+    #[test]
+    fn test_bband_recovers_after_nonfinite_prices_and_preserves_flat_windows() {
+        let data = [1., 2., f64::NAN, 0.1, 0.1, 0.1].map(Some);
+        let expected = vec![None, None, None, None, None, Some(0.1)];
+        let (upper, middle, lower) = bband(&data, 3, None);
+        for line in [
+            upper,
+            middle,
+            lower,
+            bband_upper(&data, 3, None),
+            bband_middle(&data, 3),
+            bband_lower(&data, 3, None),
+        ] {
+            assert_eq!(line, expected);
+        }
+    }
+
+    #[test]
+    fn test_middle_matches_combined_bands_across_gaps_and_flat_prices() {
+        let prices = [
+            Some(2.1),
+            Some(3.5),
+            Some(7.2),
+            Some(8.4),
+            None,
+            Some(0.1),
+            Some(0.1),
+            Some(0.1),
+            Some(0.2),
+            Some(0.3),
+        ];
+        let large = [Some(f64::MAX), Some(f64::MAX / 2.)];
+        assert_eq!(bband_middle(&large, 2), bband(&large, 2, None).1);
+        for period in [0, 1, 2, 3, 4, 11] {
+            assert_eq!(
+                bband_middle(&prices, period),
+                bband(&prices, period, None).1
+            );
+        }
     }
 
     #[test]

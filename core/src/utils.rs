@@ -155,6 +155,45 @@ pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f6
         .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
 }
 
+// A window spans a suffix of one block and a prefix of the next.
+// Combining these avoids subtracting expired values from floating-point sums.
+pub(crate) fn for_each_rolling_block<T: Copy>(
+    len: usize,
+    period: usize,
+    value: impl Fn(usize) -> Option<T>,
+    combine: impl Fn(T, T) -> T,
+    mut write: impl FnMut(usize, T),
+) {
+    if period == 0 || period > len {
+        return;
+    }
+    let mut suffixes = vec![None; period];
+    for start in (0..=len - period).step_by(period) {
+        let end = start + period - 1;
+        let mut suffix = value(end);
+        suffixes[period - 1] = suffix;
+        for j in (0..period - 1).rev() {
+            suffix = value(start + j).zip(suffix).map(|(a, b)| combine(a, b));
+            suffixes[j] = suffix;
+        }
+        if let Some(value) = suffix {
+            write(end, value);
+        }
+        let mut prefix = None;
+        for j in 1..period.min(len - end) {
+            let next = value(end + j);
+            prefix = if j == 1 {
+                next
+            } else {
+                prefix.zip(next).map(|(a, b)| combine(a, b))
+            };
+            if let (Some(a), Some(b)) = (suffixes[j], prefix) {
+                write(end + j, combine(a, b));
+            }
+        }
+    }
+}
+
 pub(crate) fn for_each_valid_window(
     data: &[Option<f64>],
     period: usize,
@@ -173,7 +212,7 @@ pub(crate) fn for_each_valid_window_sum(
     term: impl Fn(usize, f64) -> f64,
     mut visit: impl FnMut(usize, f64, f64),
 ) {
-    const LANES: usize = 4;
+    const LANES: usize = WINDOW_BATCH_SIZE;
     for_each_valid_run(data, period, |offset, values| {
         let window_count = values.len() - period + 1;
         let batched = window_count / LANES * LANES;
@@ -205,7 +244,7 @@ pub(crate) fn for_each_valid_window_sum(
     });
 }
 
-pub(crate) const WINDOW_BATCH_SIZE: usize = 4;
+pub(crate) const WINDOW_BATCH_SIZE: usize = 16;
 
 pub(crate) fn for_each_valid_window_batch(
     data: &[Option<f64>],
@@ -426,6 +465,39 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
     }
 
     result
+}
+
+// Aroon and price channels both require a complete pair, even for one side.
+pub(crate) fn for_each_extreme<const MAX: bool>(
+    data: &[Option<f64>],
+    paired: &[Option<f64>],
+    period: usize,
+    mut write: impl FnMut(usize, usize),
+) {
+    if period == 0 || period > data.len() {
+        return;
+    }
+    let mut deque = VecDeque::with_capacity(period);
+    let mut run = 0;
+    for (i, (value, other)) in data.iter().zip(paired).enumerate() {
+        if value.is_none() || other.is_none() {
+            deque.clear();
+            run = 0;
+            continue;
+        }
+        run += 1;
+        if run > period {
+            evict_expired(&mut deque, i + 1 - period);
+        }
+        if MAX {
+            push_max_index(&mut deque, data, i);
+        } else {
+            push_min_index(&mut deque, data, i);
+        }
+        if run >= period {
+            write(i, deque[0]);
+        }
+    }
 }
 
 fn push_max_index(deque: &mut VecDeque<usize>, data: &[Option<f64>], idx: usize) {

@@ -13,9 +13,7 @@ pub fn atr(
 
     if period == 1 {
         for i in 1..len {
-            if let (Some(high), Some(low), Some(prev_close)) = (highs[i], lows[i], closes[i - 1]) {
-                atr[i] = Some(calc_tr(high, low, prev_close));
-            }
+            atr[i] = calc_tr(highs[i], lows[i], closes[i - 1]);
         }
         return atr;
     }
@@ -25,7 +23,7 @@ pub fn atr(
     let mut prev_atr = None;
 
     for i in 1..len {
-        let (Some(high), Some(low), Some(prev_close)) = (highs[i], lows[i], closes[i - 1]) else {
+        let Some(tr) = calc_tr(highs[i], lows[i], closes[i - 1]) else {
             if prev_atr.is_none() {
                 tr_sum = 0.0;
                 seeded_ranges = 0;
@@ -33,7 +31,6 @@ pub fn atr(
             continue;
         };
 
-        let tr = calc_tr(high, low, prev_close);
         if let Some(current_atr) = prev_atr {
             let next_atr = (current_atr * (period - 1) as f64 + tr) / period as f64;
             prev_atr = Some(next_atr);
@@ -53,10 +50,13 @@ pub fn atr(
 }
 
 #[inline]
-fn calc_tr(high: f64, low: f64, prev_close: f64) -> f64 {
-    let th = high.max(prev_close);
-    let tl = low.min(prev_close);
-    th - tl
+fn calc_tr(high: Option<f64>, low: Option<f64>, prev_close: Option<f64>) -> Option<f64> {
+    let (high, low, prev_close) = (high?, low?, prev_close?);
+    if !high.is_finite() || !low.is_finite() || !prev_close.is_finite() {
+        return None;
+    }
+    let range = high.max(prev_close) - low.min(prev_close);
+    range.is_finite().then_some(range)
 }
 
 #[cfg(test)]
@@ -64,6 +64,21 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn test_atr_skips_non_finite_ranges_and_resumes_smoothing() {
+        let high = [11., 11., f64::INFINITY, 11., 11., 13.].map(Some);
+        let low = [9., 9., 9., f64::NAN, 9., 9.].map(Some);
+        let close = [10., 10., 10., f64::NEG_INFINITY, 10., 10.].map(Some);
+        assert_eq!(
+            atr(&high, &low, &close, 2),
+            vec![None, Some(2.), None, None, None, Some(3.)]
+        );
+        assert_eq!(
+            atr(&high, &low, &close, 1),
+            vec![None, Some(2.), None, None, None, Some(4.)]
+        );
+    }
 
     #[test]
     fn test_atr() {

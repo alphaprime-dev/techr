@@ -6,18 +6,55 @@ pub fn dmi(
     closes: &[Option<f64>],
     period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let len = highs.len();
-    let mut plus_di = vec![None; len];
-    let mut minus_di = vec![None; len];
-
-    if len == 0 || len != lows.len() || len != closes.len() || period == 0 {
-        return (plus_di, minus_di);
-    }
-
     let trs = calc_true_ranges_aligned(highs, lows, closes);
-    let mut plus_dm = vec![None; len];
-    let mut minus_dm = vec![None; len];
+    let tr_sum = wilders_smoothing_aligned(&trs, period);
+    (
+        direction::<true>(highs, lows, &trs, &tr_sum, period),
+        direction::<false>(highs, lows, &trs, &tr_sum, period),
+    )
+}
 
+pub fn dmi_plus(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    closes: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    dmi_side::<true>(highs, lows, closes, period)
+}
+
+pub fn dmi_minus(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    closes: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    dmi_side::<false>(highs, lows, closes, period)
+}
+
+fn dmi_side<const PLUS: bool>(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    closes: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let trs = calc_true_ranges_aligned(highs, lows, closes);
+    let tr_sum = wilders_smoothing_aligned(&trs, period);
+    direction::<PLUS>(highs, lows, &trs, &tr_sum, period)
+}
+
+fn direction<const PLUS: bool>(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    trs: &[Option<f64>],
+    tr_sum: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let len = highs.len();
+    let mut movement = vec![None; len];
+    if len != lows.len() || len != trs.len() || period == 0 {
+        return movement;
+    }
     for i in 1..len {
         let (Some(prev_high), Some(high), Some(prev_low), Some(low), Some(_)) =
             (highs[i - 1], highs[i], lows[i - 1], lows[i], trs[i])
@@ -28,34 +65,20 @@ pub fn dmi(
         let delta_high = (high - prev_high).max(0.0);
         let delta_low = (prev_low - low).max(0.0);
 
-        plus_dm[i] = Some(if delta_high > delta_low && delta_high > 0.0 {
-            delta_high
+        let (delta, opposite) = if PLUS {
+            (delta_high, delta_low)
         } else {
-            0.0
-        });
-        minus_dm[i] = Some(if delta_low > delta_high && delta_low > 0.0 {
-            delta_low
-        } else {
-            0.0
-        });
+            (delta_low, delta_high)
+        };
+        movement[i] = Some(if delta > opposite { delta } else { 0.0 });
     }
-
-    let plus_dm_sum = wilders_smoothing_aligned(&plus_dm, period);
-    let minus_dm_sum = wilders_smoothing_aligned(&minus_dm, period);
-    let tr_sum = wilders_smoothing_aligned(&trs, period);
-
-    for i in 0..len {
-        if let (Some(plus_sum), Some(minus_sum), Some(tr_total)) =
-            (plus_dm_sum[i], minus_dm_sum[i], tr_sum[i])
-        {
-            if tr_total != 0.0 {
-                plus_di[i] = Some((plus_sum / tr_total) * 100.0);
-                minus_di[i] = Some((minus_sum / tr_total) * 100.0);
-            }
-        }
+    let mut line = wilders_smoothing_aligned(&movement, period);
+    for (point, &total) in line.iter_mut().zip(tr_sum) {
+        *point = point
+            .zip(total)
+            .and_then(|(dm, tr)| (tr != 0.0).then(|| dm / tr * 100.0));
     }
-
-    (plus_di, minus_di)
+    line
 }
 
 #[cfg(test)]

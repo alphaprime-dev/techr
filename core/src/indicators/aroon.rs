@@ -1,36 +1,34 @@
-use crate::utils::rolling_argmax_argmin;
-
 pub fn aroon(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
     period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let mut aroon_up = vec![None; highs.len()];
-    let mut aroon_down = vec![None; lows.len()];
+    (
+        aroon_up(highs, lows, period),
+        aroon_down(highs, lows, period),
+    )
+}
 
-    if highs.len() != lows.len() || period == 0 || highs.len() < period + 1 {
-        return (aroon_up, aroon_down);
+pub fn aroon_up(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    aroon_side::<true>(highs, lows, period)
+}
+
+pub fn aroon_down(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    aroon_side::<false>(lows, highs, period)
+}
+
+fn aroon_side<const MAX: bool>(
+    data: &[Option<f64>],
+    other: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let mut result = vec![None; data.len()];
+    if period > 0 && period < data.len() && data.len() == other.len() {
+        crate::utils::for_each_extreme::<MAX>(data, other, period + 1, |i, index| {
+            result[i] = Some((index - (i - period)) as f64 * 100.0 / period as f64);
+        });
     }
-
-    let window = period + 1;
-    let (max_indices, min_indices) = rolling_argmax_argmin(highs, lows, window);
-
-    for i in period..highs.len() {
-        let window_start = i - period;
-        let (Some(max_index), Some(min_index)) = (max_indices[i], min_indices[i]) else {
-            continue;
-        };
-        let max_index = max_index - window_start;
-        let min_index = min_index - window_start;
-
-        let aroon_up_point = (max_index as f64 * 100.0) / period as f64;
-        let aroon_down_point = (min_index as f64 * 100.0) / period as f64;
-
-        aroon_up[i] = Some(aroon_up_point);
-        aroon_down[i] = Some(aroon_down_point);
-    }
-
-    (aroon_up, aroon_down)
+    result
 }
 
 #[cfg(test)]
@@ -73,7 +71,14 @@ mod tests {
 
     #[test]
     fn test_aroon_gap_invalidates_full_extrema_window() {
-        let highs = vec![Some(1.0), Some(5.0), None, Some(4.0), Some(3.0), Some(6.0)];
+        let highs = vec![
+            Some(1.0),
+            Some(5.0),
+            Some(7.0),
+            Some(4.0),
+            Some(3.0),
+            Some(6.0),
+        ];
         let lows = vec![Some(6.0), Some(2.0), None, Some(3.0), Some(1.0), Some(2.0)];
 
         let (up, down) = aroon(&highs, &lows, 2);

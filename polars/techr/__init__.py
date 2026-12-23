@@ -22,9 +22,11 @@ __all__ = [
     "cci",
     "cci_line",
     "cci_signal",
+    "chop",
     "cmf",
     "co",
     "cv",
+    "dema",
     "disparity",
     "dmi_minus",
     "dmi_plus",
@@ -37,11 +39,15 @@ __all__ = [
     "eom_signal",
     "erbear",
     "erbull",
+    "hma",
     "ichimoku_base_line",
     "ichimoku_conversion_line",
     "ichimoku_lagging_span",
     "ichimoku_leading_span_a",
     "ichimoku_leading_span_b",
+    "kc_lower",
+    "kc_middle",
+    "kc_upper",
     "macd",
     "macd_hist",
     "macd_histogram",
@@ -51,6 +57,7 @@ __all__ = [
     "massi_signal",
     "mfi",
     "mom",
+    "natr",
     "nvi_line",
     "nvi_signal",
     "obv_line",
@@ -75,16 +82,21 @@ __all__ = [
     "sma",
     "sonar_line",
     "sonar_signal",
+    "stddev",
     "stoch_percent_d",
     "stoch_percent_k",
     "stochf_percent_d",
     "stochf_percent_k",
     "stochrsi_percent_d",
     "stochrsi_percent_k",
+    "supertrend",
+    "tema",
     "trix_line",
     "trix_signal",
     "ultosc",
     "vr",
+    "vwap",
+    "vwma",
     "willr",
     "wma",
 ]
@@ -114,6 +126,26 @@ def wma(expr: IntoExpr, *, period: int) -> pl.Expr:
 
 def ema(expr: IntoExpr, *, period: int) -> pl.Expr:
     return _register("ema", [expr], {"period": period})
+
+
+def hma(expr: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("hma", [expr], {"period": period})
+
+
+def dema(expr: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("dema", [expr], {"period": period})
+
+
+def tema(expr: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("tema", [expr], {"period": period})
+
+
+def vwma(expr: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("vwma", [expr, volume], {"period": period})
+
+
+def stddev(expr: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("stddev", [expr], {"period": period})
 
 
 def disparity(expr: IntoExpr, *, period: int) -> pl.Expr:
@@ -385,6 +417,44 @@ def atr(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Ex
     return _register("atr", [high, low, close], {"period": period})
 
 
+def natr(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("natr", [high, low, close], {"period": period})
+
+
+def chop(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
+    return _register("chop", [high, low, close], {"period": period})
+
+
+def kc_upper(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, multiplier: float
+) -> pl.Expr:
+    return _register(
+        "kc_upper", [high, low, close], {"period": period, "multiplier": multiplier}
+    )
+
+
+def kc_middle(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int
+) -> pl.Expr:
+    return _register("kc_middle", [high, low, close], {"period": period})
+
+
+def kc_lower(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, multiplier: float
+) -> pl.Expr:
+    return _register(
+        "kc_lower", [high, low, close], {"period": period, "multiplier": multiplier}
+    )
+
+
+def supertrend(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int, multiplier: float
+) -> pl.Expr:
+    return _register(
+        "supertrend", [high, low, close], {"period": period, "multiplier": multiplier}
+    )
+
+
 def cci(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
     return _register("cci", [high, low, close], {"period": period})
 
@@ -585,6 +655,21 @@ def nvi_line(close: IntoExpr, volume: IntoExpr) -> pl.Expr:
 
 def nvi_signal(close: IntoExpr, volume: IntoExpr, *, signal_period: int) -> pl.Expr:
     return _register("nvi_signal", [close, volume], {"signal_period": signal_period})
+
+
+def vwap(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    volume: IntoExpr,
+    *,
+    trading_value: IntoExpr | None = None,
+) -> pl.Expr:
+    """Compute cumulative VWAP using typical price when trading value is missing, non-finite or nonpositive."""
+    args = [high, low, close, volume]
+    if trading_value is not None:
+        args.append(trading_value)
+    return _register("vwap", args, {})
 
 
 def obv_line(close: IntoExpr, volume: IntoExpr) -> pl.Expr:

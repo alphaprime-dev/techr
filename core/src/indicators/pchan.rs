@@ -1,33 +1,61 @@
-use crate::utils::rolling_max_min;
-
 pub fn pchan(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
     period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
-    let len = highs.len();
-    let mut upper = vec![None; len];
-    let mut lower = vec![None; len];
-    let mut middle = vec![None; len];
-
-    if len != lows.len() || period == 0 || len <= period {
-        return (upper, middle, lower);
-    }
-
-    let (rolling_highs, rolling_lows) =
-        rolling_max_min(&highs[..len - 1], &lows[..len - 1], period);
-
-    for i in period..len {
-        let (Some(max_high), Some(min_low)) = (rolling_highs[i - 1], rolling_lows[i - 1]) else {
-            continue;
-        };
-
-        upper[i] = Some(max_high);
-        lower[i] = Some(min_low);
-        middle[i] = Some((max_high + min_low) / 2.0);
-    }
-
+    let upper = pchan_upper(highs, lows, period);
+    let lower = pchan_lower(highs, lows, period);
+    let middle = upper
+        .iter()
+        .zip(&lower)
+        .map(|(&h, &l)| Some((h? + l?) / 2.0))
+        .collect();
     (upper, middle, lower)
+}
+
+pub fn pchan_upper(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    pchan_side::<true>(highs, lows, period)
+}
+
+pub fn pchan_lower(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    pchan_side::<false>(highs, lows, period)
+}
+
+fn pchan_side<const MAX: bool>(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let mut result = vec![None; highs.len()];
+    let (data, other) = if MAX { (highs, lows) } else { (lows, highs) };
+    if data.len() == other.len() && data.len() > period {
+        crate::utils::for_each_extreme::<MAX>(
+            &data[..data.len() - 1],
+            other,
+            period,
+            |i, index| result[i + 1] = data[index],
+        );
+    }
+    result
+}
+
+pub fn pchan_middle(
+    highs: &[Option<f64>],
+    lows: &[Option<f64>],
+    period: usize,
+) -> Vec<Option<f64>> {
+    let mut middle = pchan_upper(highs, lows, period);
+    if highs.len() == lows.len() && lows.len() > period {
+        crate::utils::for_each_extreme::<false>(
+            &lows[..lows.len() - 1],
+            highs,
+            period,
+            |i, index| {
+                middle[i + 1] = middle[i + 1].zip(lows[index]).map(|(h, l)| (h + l) / 2.0);
+            },
+        );
+    }
+    middle
 }
 
 #[cfg(test)]
@@ -81,12 +109,13 @@ mod tests {
     #[test]
     fn test_pchan_gap_invalidates_prior_window_until_recovery() {
         let highs = vec![Some(3.0), Some(5.0), None, Some(9.0), Some(11.0)];
-        let lows = vec![Some(1.0), Some(2.0), None, Some(4.0), Some(6.0)];
+        let lows = vec![Some(1.0), Some(2.0), Some(3.0), Some(4.0), Some(6.0)];
 
         let (upper, middle, lower) = pchan(&highs, &lows, 2);
 
         assert_eq!(upper, vec![None, None, Some(5.0), None, None]);
         assert_eq!(middle, vec![None, None, Some(3.0), None, None]);
+        assert_eq!(pchan_middle(&highs, &lows, 2), middle);
         assert_eq!(lower, vec![None, None, Some(1.0), None, None]);
     }
 }

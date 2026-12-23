@@ -6,50 +6,54 @@ pub fn mfi(
     period: usize,
 ) -> Vec<Option<f64>> {
     let len = highs.len();
-    let mut result = vec![None; len];
+
     if len != lows.len()
         || len != closes.len()
         || len != volumes.len()
         || len <= period
         || period <= 1
     {
-        return result;
+        return vec![None; len];
     }
     let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
     let mut previous_price = typical_price_at(0);
-    let mut flows = Vec::new();
-    let mut start = 1;
+    let mut flows = Vec::with_capacity(len - 1);
+    let mut result = Vec::with_capacity(len);
     for i in 1..len {
         let current_price = typical_price_at(i);
         let preceding_price = std::mem::replace(&mut previous_price, current_price);
         if let (Some(prev), Some(price), Some(volume)) =
             (preceding_price, current_price, volumes[i])
         {
-            let flow = if price < prev {
-                (0.0, price * volume)
-            } else if price > prev {
-                (price * volume, 0.0)
-            } else {
-                (0.0, 0.0)
-            };
-            flows.push(flow);
+            let amount = price * volume;
+            flows.push((
+                if price > prev { amount } else { 0.0 },
+                if price < prev { amount } else { 0.0 },
+            ));
         } else {
-            write_money_flows(&flows, period, &mut result[start..i]);
+            write_money_flows(&flows, period, i, &mut result);
             flows.clear();
-            start = i + 1;
         }
     }
-    write_money_flows(&flows, period, &mut result[start..]);
+    write_money_flows(&flows, period, len, &mut result);
+    result.resize(len, None);
     result
 }
 
-fn write_money_flows(flows: &[(f64, f64)], period: usize, result: &mut [Option<f64>]) {
-    const LANES: usize = 4;
+fn write_money_flows(
+    flows: &[(f64, f64)],
+    period: usize,
+    end_exclusive: usize,
+    result: &mut Vec<Option<f64>>,
+) {
+    const LANES: usize = 8;
     if flows.len() < period {
         return;
     }
 
     let window_count = flows.len() - period + 1;
+    // Pad gaps and warm-up rows before appending this run’s complete windows.
+    result.resize(end_exclusive - window_count, None);
     let batched = window_count / LANES * LANES;
     for start in (0..batched).step_by(LANES) {
         let end = start + period - 1;
@@ -62,18 +66,13 @@ fn write_money_flows(flows: &[(f64, f64)], period: usize, result: &mut [Option<f
                 *negative += down;
             }
         }
-        for ((positive, negative), point) in sums.into_iter().zip(&mut result[end..end + LANES]) {
-            *point = flow_index(positive, negative);
-        }
+        result.extend(sums.map(|(positive, negative)| flow_index(positive, negative)));
     }
-    for (window, point) in flows[batched..]
-        .windows(period)
-        .zip(&mut result[batched + period - 1..])
-    {
+    for window in flows[batched..].windows(period) {
         let (positive, negative) = window
             .iter()
             .fold((0.0, 0.0), |(pos, neg), &(up, down)| (pos + up, neg + down));
-        *point = flow_index(positive, negative);
+        result.push(flow_index(positive, negative));
     }
 }
 
