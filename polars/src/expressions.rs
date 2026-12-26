@@ -178,6 +178,31 @@ struct UltOscKwargs {
     period_long: u32,
 }
 
+#[derive(Deserialize)]
+struct AlmaKwargs {
+    period: u32,
+    sigma: f64,
+    offset: f64,
+}
+
+#[derive(Deserialize)]
+struct TsiKwargs {
+    first_period: u32,
+    second_period: u32,
+}
+
+#[derive(Deserialize)]
+struct T3Kwargs {
+    period: u32,
+    vfactor: f64,
+}
+
+#[derive(Deserialize)]
+struct MamaKwargs {
+    fast_limit: f64,
+    slow_limit: f64,
+}
+
 fn series_to_f64_vec(series: &Series) -> PolarsResult<Vec<Option<f64>>> {
     let casted = series.cast(&DataType::Float64)?;
     Ok(casted.f64()?.to_vec())
@@ -1234,5 +1259,329 @@ fn willr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
         &lows,
         &closes,
         kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn cmo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::cmo(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn kama(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::kama(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn trima(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::trima(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn linearreg(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::linearreg(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn linearreg_slope(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::linearreg_slope(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn tsf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(core::tsf(
+        &input,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn apo(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
+    let casted = inputs[0].cast(&DataType::Float64)?;
+    let prices = casted.f64()?;
+    let values = if let Ok(slice) = prices.cont_slice() {
+        core::apo_from_iter(
+            slice.iter().copied().map(Some),
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+        )
+    } else {
+        core::apo_from_iter(
+            prices.into_iter(),
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+        )
+    };
+    Ok(option_vec_to_series(values))
+}
+
+#[polars_expr(output_type=Float64)]
+fn bop(inputs: &[Series]) -> PolarsResult<Series> {
+    // Borrow dense OHLC columns directly instead of materializing four nullable vectors.
+    if let [open, high, low, close] = inputs {
+        fn dense(s: &Series) -> Option<&[f64]> {
+            s.f64().ok()?.cont_slice().ok()
+        }
+        if let (Some(o), Some(h), Some(l), Some(c)) =
+            (dense(open), dense(high), dense(low), dense(close))
+        {
+            if o.len() == h.len() && o.len() == l.len() && o.len() == c.len() {
+                return Ok((0..o.len())
+                    .map(|i| core::calc_bop(o[i], h[i], l[i], c[i]))
+                    .collect());
+            }
+        }
+    }
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::bop(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn t3(inputs: &[Series], kwargs: T3Kwargs) -> PolarsResult<Series> {
+    let casted = inputs[0].cast(&DataType::Float64)?;
+    let prices = casted.f64()?;
+    let values = if let Ok(slice) = prices.cont_slice() {
+        core::t3_from_iter(
+            slice.iter().copied().map(Some),
+            kwargs.period as usize,
+            kwargs.vfactor,
+        )
+    } else {
+        core::t3_from_iter(prices.into_iter(), kwargs.period as usize, kwargs.vfactor)
+    };
+    Ok(option_vec_to_series(values))
+}
+
+#[polars_expr(output_type=Float64)]
+fn mama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(
+        core::mama(&input, kwargs.fast_limit, kwargs.slow_limit).0,
+    ))
+}
+
+#[polars_expr(output_type=Float64)]
+fn fama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
+    let input = series_to_f64_vec(&inputs[0])?;
+    Ok(option_vec_to_series(
+        core::mama(&input, kwargs.fast_limit, kwargs.slow_limit).1,
+    ))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ao(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::ao(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ac(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::ac(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+        kwargs.signal_period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn er(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::er(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::imi(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::qstick(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::adr(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rvol(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::rvol(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn pvt(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::pvt(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ibs(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::ibs(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn wad(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::wad(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn alma(inputs: &[Series], kwargs: AlmaKwargs) -> PolarsResult<Series> {
+    let casted = inputs[0].cast(&DataType::Float64)?;
+    let prices = casted.f64()?;
+    let period = kwargs.period as usize;
+    let values = if let Ok(slice) = prices.cont_slice() {
+        core::alma_dense(slice, period, kwargs.sigma, kwargs.offset)
+    } else {
+        let values: Vec<_> = prices.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+        core::alma_dense(&values, period, kwargs.sigma, kwargs.offset)
+    };
+    Ok(option_vec_to_series(values))
+}
+
+#[polars_expr(output_type=Float64)]
+fn zlema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::zlema(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::rma(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ssf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let casted = inputs[0].cast(&DataType::Float64)?;
+    let prices = casted.f64()?;
+    let period = kwargs.period as usize;
+    let values = if let Ok(slice) = prices.cont_slice() {
+        core::ssf_from_iter(slice.iter().copied().map(Some), period)
+    } else {
+        core::ssf_from_iter(prices.into_iter(), period)
+    };
+    Ok(option_vec_to_series(values))
+}
+
+#[polars_expr(output_type=Float64)]
+fn dpo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::dpo(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn tsi(inputs: &[Series], kwargs: TsiKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::tsi(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.first_period as usize,
+        kwargs.second_period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn cmou(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::cmou(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn linearreg_angle(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::linearreg_angle(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn linearreg_intercept(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::linearreg_intercept(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn marketfi(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::marketfi(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
     )))
 }

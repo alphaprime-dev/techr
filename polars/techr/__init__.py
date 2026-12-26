@@ -9,9 +9,14 @@ from .types import IntoExpr
 LIB = Path(__file__).resolve().parent
 
 __all__ = [
+    "ac",
     "ad",
+    "adr",
     "adx",
     "adxr",
+    "alma",
+    "ao",
+    "apo",
     "aroon_down",
     "aroon_up",
     "aroonosc",
@@ -19,17 +24,21 @@ __all__ = [
     "bband_lower",
     "bband_middle",
     "bband_upper",
+    "bop",
     "cci",
     "cci_line",
     "cci_signal",
     "chop",
     "cmf",
+    "cmo",
+    "cmou",
     "co",
     "cv",
     "dema",
     "disparity",
     "dmi_minus",
     "dmi_plus",
+    "dpo",
     "efi",
     "ema",
     "env_lower",
@@ -37,22 +46,33 @@ __all__ = [
     "env_upper",
     "eom_line",
     "eom_signal",
+    "er",
     "erbear",
     "erbull",
+    "fama",
     "hma",
+    "ibs",
     "ichimoku_base_line",
     "ichimoku_conversion_line",
     "ichimoku_lagging_span",
     "ichimoku_leading_span_a",
     "ichimoku_leading_span_b",
+    "imi",
+    "kama",
     "kc_lower",
     "kc_middle",
     "kc_upper",
+    "linearreg",
+    "linearreg_angle",
+    "linearreg_intercept",
+    "linearreg_slope",
     "macd",
     "macd_hist",
     "macd_histogram",
     "macd_line",
     "macd_signal",
+    "mama",
+    "marketfi",
     "massi_line",
     "massi_signal",
     "mfi",
@@ -75,13 +95,18 @@ __all__ = [
     "pvo_histogram",
     "pvo_line",
     "pvo_signal",
+    "pvt",
+    "qstick",
+    "rma",
     "roc",
     "rsi",
     "rsi_line",
     "rsi_signal",
+    "rvol",
     "sma",
     "sonar_line",
     "sonar_signal",
+    "ssf",
     "stddev",
     "stoch_percent_d",
     "stoch_percent_k",
@@ -90,15 +115,21 @@ __all__ = [
     "stochrsi_percent_d",
     "stochrsi_percent_k",
     "supertrend",
+    "t3",
     "tema",
+    "trima",
     "trix_line",
     "trix_signal",
+    "tsf",
+    "tsi",
     "ultosc",
     "vr",
     "vwap",
     "vwma",
+    "wad",
     "willr",
     "wma",
+    "zlema",
 ]
 
 
@@ -138,6 +169,165 @@ def dema(expr: IntoExpr, *, period: int) -> pl.Expr:
 
 def tema(expr: IntoExpr, *, period: int) -> pl.Expr:
     return _register("tema", [expr], {"period": period})
+
+
+def cmo(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("cmo", [expr], {"period": period})
+
+
+def kama(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("kama", [expr], {"period": period})
+
+
+def trima(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("trima", [expr], {"period": period})
+
+
+def linearreg(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("linearreg", [expr], {"period": period})
+
+
+def linearreg_slope(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("linearreg_slope", [expr], {"period": period})
+
+
+def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("tsf", [expr], {"period": period})
+
+
+def apo(expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26) -> pl.Expr:
+    return _register(
+        "apo", [expr], {"fast_period": fast_period, "slow_period": slow_period}
+    )
+
+
+def bop(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("bop", [open, high, low, close], {})
+
+
+def t3(expr: IntoExpr, *, period: int = 5, vfactor: float = 0.7) -> pl.Expr:
+    return _register("t3", [expr], {"period": period, "vfactor": vfactor})
+
+
+def mama(
+    expr: IntoExpr, *, fast_limit: float = 0.5, slow_limit: float = 0.05
+) -> pl.Expr:
+    return _register(
+        "mama", [expr], {"fast_limit": fast_limit, "slow_limit": slow_limit}
+    )
+
+
+def fama(
+    expr: IntoExpr, *, fast_limit: float = 0.5, slow_limit: float = 0.05
+) -> pl.Expr:
+    return _register(
+        "fama", [expr], {"fast_limit": fast_limit, "slow_limit": slow_limit}
+    )
+
+
+def ao(
+    high: IntoExpr, low: IntoExpr, *, fast_period: int = 5, slow_period: int = 34
+) -> pl.Expr:
+    return _register(
+        "ao", [high, low], {"fast_period": fast_period, "slow_period": slow_period}
+    )
+
+
+def ac(
+    high: IntoExpr,
+    low: IntoExpr,
+    *,
+    fast_period: int = 5,
+    slow_period: int = 34,
+    signal_period: int = 5,
+) -> pl.Expr:
+    return _register(
+        "ac",
+        [high, low],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "signal_period": signal_period,
+        },
+    )
+
+
+def er(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("er", [expr], {"period": period})
+
+
+def imi(open: IntoExpr, close: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("imi", [open, close], {"period": period})
+
+
+def qstick(open: IntoExpr, close: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("qstick", [open, close], {"period": period})
+
+
+def adr(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("adr", [high, low], {"period": period})
+
+
+def rvol(volume: IntoExpr, *, period: int = 20) -> pl.Expr:
+    return _register("rvol", [volume], {"period": period})
+
+
+def pvt(close: IntoExpr, volume: IntoExpr) -> pl.Expr:
+    return _register("pvt", [close, volume], {})
+
+
+def ibs(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("ibs", [high, low, close], {})
+
+
+def wad(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("wad", [high, low, close], {})
+
+
+def alma(
+    expr: IntoExpr, *, period: int = 9, sigma: float = 6.0, offset: float = 0.85
+) -> pl.Expr:
+    return _register(
+        "alma", [expr], {"period": period, "sigma": sigma, "offset": offset}
+    )
+
+
+def zlema(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("zlema", [expr], {"period": period})
+
+
+def rma(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("rma", [expr], {"period": period})
+
+
+def ssf(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("ssf", [expr], {"period": period})
+
+
+def dpo(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    return _register("dpo", [expr], {"period": period})
+
+
+def tsi(expr: IntoExpr, *, first_period: int = 25, second_period: int = 13) -> pl.Expr:
+    return _register(
+        "tsi", [expr], {"first_period": first_period, "second_period": second_period}
+    )
+
+
+def cmou(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("cmou", [expr], {"period": period})
+
+
+def linearreg_angle(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("linearreg_angle", [expr], {"period": period})
+
+
+def linearreg_intercept(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("linearreg_intercept", [expr], {"period": period})
+
+
+def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
+    return _register("marketfi", [high, low, volume], {})
 
 
 def vwma(expr: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:

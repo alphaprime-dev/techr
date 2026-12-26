@@ -67,6 +67,41 @@ CASE_TOLERANCES = {
 
 # Indicators whose expected fixture length matches the input row count.
 CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+    ("ao", lambda: ta.ao("high", "low"), "ao"),
+    ("ac", lambda: ta.ac("high", "low"), "ac"),
+    ("er", lambda: ta.er("close"), "er"),
+    ("imi", lambda: ta.imi("open", "close"), "imi"),
+    ("qstick", lambda: ta.qstick("open", "close"), "qstick"),
+    ("adr", lambda: ta.adr("high", "low"), "adr"),
+    ("rvol", lambda: ta.rvol("volume"), "rvol"),
+    ("pvt", lambda: ta.pvt("close", "volume"), "pvt"),
+    ("ibs", lambda: ta.ibs("high", "low", "close"), "ibs"),
+    ("wad", lambda: ta.wad("high", "low", "close"), "wad"),
+    ("alma", lambda: ta.alma("close"), "alma"),
+    ("zlema", lambda: ta.zlema("close"), "zlema"),
+    ("rma", lambda: ta.rma("close"), "rma"),
+    ("ssf", lambda: ta.ssf("close"), "ssf"),
+    ("dpo", lambda: ta.dpo("close"), "dpo"),
+    ("tsi", lambda: ta.tsi("close"), "tsi"),
+    ("cmou", lambda: ta.cmou("close"), "cmou"),
+    ("linearreg_angle", lambda: ta.linearreg_angle("close"), "linearreg_angle"),
+    (
+        "linearreg_intercept",
+        lambda: ta.linearreg_intercept("close"),
+        "linearreg_intercept",
+    ),
+    ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
+    ("cmo", lambda: ta.cmo("close"), "cmo"),
+    ("kama", lambda: ta.kama("close"), "kama"),
+    ("trima", lambda: ta.trima("close"), "trima"),
+    ("linearreg", lambda: ta.linearreg("close"), "linearreg"),
+    ("linearreg_slope", lambda: ta.linearreg_slope("close"), "linearreg_slope"),
+    ("tsf", lambda: ta.tsf("close"), "tsf"),
+    ("apo", lambda: ta.apo("close"), "apo"),
+    ("bop", lambda: ta.bop("open", "high", "low", "close"), "bop"),
+    ("t3", lambda: ta.t3("close"), "t3"),
+    ("mama", lambda: ta.mama("close"), "mama"),
+    ("fama", lambda: ta.fama("close"), "fama"),
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -886,3 +921,34 @@ def test_gaps_keep_indicator_specific_recovery(
         {"p": [1.0, None, 3.0, 4.0, 5.0], "v": [1.0, 1.0, 1.0, 1.0, 1.0]}
     )
     assert frame.select(expression).to_series().to_list() == pytest.approx(expected)
+
+
+def test_bop_broadcasts_integer_prices_and_preserves_missing_bars() -> None:
+    df = pl.DataFrame({"open": [2, 3, None], "close": [3, 1, 3]})
+    result = df.select(ta.bop("open", pl.lit(4), pl.lit(0), "close"))
+    assert result.to_series().to_list() == [0.25, -0.5, None]
+
+
+def test_apo_and_t3_resume_after_gaps_across_chunks() -> None:
+    prices = pl.concat(
+        [pl.Series("x", [1, None, 2, 3]), pl.Series("x", [4, 5, 6, 7, None, 8])],
+        rechunk=False,
+    )
+    result = prices.to_frame().select(
+        ta.apo("x", fast_period=2, slow_period=3).alias("apo"),
+        ta.t3("x", period=2, vfactor=0.0).alias("t3"),
+    )
+    assert result["apo"].to_list() == [None] * 3 + [0.5] * 5 + [None, 0.5]
+    assert result["t3"].to_list() == [None] * 7 + [5.5, None, 6.5]
+
+
+@pytest.mark.parametrize("name", ["alma", "ssf"])
+def test_filters_restart_after_gaps_but_continue_across_chunks(name: str) -> None:
+    prices = load_ohlcv("TSLA")["close"].head(41)
+    expected = load_expected(name, "TSLA")[:41]
+    series = pl.concat(
+        [prices.head(17), prices.slice(17), pl.Series([None, float("nan")]), prices],
+        rechunk=False,
+    )
+    result = series.to_frame().select(getattr(ta, name)("close")).to_series()
+    assert_values_close(result.to_list(), expected + [None, None] + expected)
