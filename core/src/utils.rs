@@ -282,14 +282,31 @@ pub(crate) fn sum_window_batch(
     totals
 }
 
-fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, &[f64])) {
+pub(crate) fn for_each_finite_run(
+    data: &[Option<f64>],
+    period: usize,
+    visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_run(data, period, |v| !v.is_some_and(f64::is_finite), visit);
+}
+
+fn for_each_valid_run(data: &[Option<f64>], period: usize, visit: impl FnMut(usize, &[f64])) {
+    for_each_run(data, period, Option::is_none, visit);
+}
+
+fn for_each_run(
+    data: &[Option<f64>],
+    period: usize,
+    gap: impl Fn(&Option<f64>) -> bool,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
     if period == 0 || period > data.len() {
         return;
     }
 
     let mut offset = 0;
     let mut values = Vec::new();
-    for run in data.split(Option::is_none) {
+    for run in data.split(gap) {
         if run.len() >= period {
             values.clear();
             values.extend(run.iter().map(|value| value.unwrap()));

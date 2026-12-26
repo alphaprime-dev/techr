@@ -1,0 +1,64 @@
+/// Ehlers' two-pole Super Smoother filter.
+pub fn ssf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    ssf_from_iter(data.iter().copied(), period)
+}
+
+pub fn ssf_from_iter(
+    data: impl ExactSizeIterator<Item = Option<f64>>,
+    period: usize,
+) -> Vec<Option<f64>> {
+    if period == 1 {
+        return data.map(|v| v.filter(|x| x.is_finite())).collect();
+    }
+    let mut out = vec![None; data.len()];
+    if period == 0 || period > data.len() {
+        return out;
+    }
+    // TA-Lib uses a truncated pi for decay and degrees for the phase.
+    #[allow(clippy::approx_constant)]
+    let decay = (-1.414 * 3.14159 / period as f64).exp();
+    let phase = (1.414 * 180.0 / period as f64).to_radians();
+    let b = 2.0 * decay * phase.cos();
+    let c = -decay * decay;
+    let a = (1.0 - b - c) * 0.5;
+    let warmup = period.max(4);
+    let mut rows = data.zip(&mut out);
+    'run: loop {
+        let (mut older, mut prev, mut last) = (0.0, 0.0, 0.0);
+        for count in 1..=warmup {
+            let Some((v, row)) = rows.next() else {
+                return out;
+            };
+            let Some(price) = v.filter(|x| x.is_finite()) else {
+                continue 'run;
+            };
+            let value = if count <= 3 {
+                price
+            } else {
+                b.mul_add(prev, c.mul_add(older, a * (price + last)))
+            };
+            older = prev;
+            prev = value;
+            last = price;
+            if count == warmup {
+                *row = Some(value);
+            }
+        }
+        // Unroll two sequential updates without reordering the recurrence.
+        loop {
+            for _ in 0..2 {
+                let Some((v, row)) = rows.next() else {
+                    return out;
+                };
+                let Some(price) = v.filter(|x| x.is_finite()) else {
+                    continue 'run;
+                };
+                let value = b.mul_add(prev, c.mul_add(older, a * (price + last)));
+                older = prev;
+                prev = value;
+                last = price;
+                *row = Some(value);
+            }
+        }
+    }
+}

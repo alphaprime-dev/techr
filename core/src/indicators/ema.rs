@@ -4,24 +4,44 @@
 /// until `period` valid observations have been observed. Gaps emit `None`
 /// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    smooth(data.iter().copied(), period, 2.0 / (period as f64 + 1.0))
+}
+
+/// Wilder's moving average seeded by the first period of valid prices.
+pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    smooth(data.iter().copied(), period, 1.0 / period as f64)
+}
+
+/// EMA of prices adjusted by the change over the lag interval.
+pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    if period <= 2 {
+        return ema(data, period);
+    }
+    let lag = (period - 1) / 2;
+    let adjusted = data.iter().enumerate().map(|(i, &price)| {
+        let old = data[i.checked_sub(lag)?]?;
+        Some(2.0 * price? - old)
+    });
+    smooth(adjusted, period, 2.0 / (period as f64 + 1.0))
+}
+
+fn smooth(
+    data: impl ExactSizeIterator<Item = Option<f64>>,
+    period: usize,
+    alpha: f64,
+) -> Vec<Option<f64>> {
     if period == 1 {
-        return data
-            .iter()
-            .map(|item| item.filter(|value| value.is_finite()))
-            .collect();
+        return data.map(|v| v.filter(|x| x.is_finite())).collect();
     }
     let mut result = vec![None; data.len()];
-
     if data.len() < period || period == 0 {
         return result;
     }
-
-    let alpha = 2.0 / (period as f64 + 1.0);
     let mut seeded_count = 0usize;
     let mut seed_sum = 0.0;
     let mut ema = None;
 
-    for (idx, item) in data.iter().enumerate() {
+    for (idx, item) in data.enumerate() {
         let Some(value) = item.filter(|value| value.is_finite()) else {
             continue;
         };
