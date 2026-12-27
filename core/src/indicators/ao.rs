@@ -5,17 +5,26 @@ pub fn ao(
     fast_period: usize,
     slow_period: usize,
 ) -> Vec<Option<f64>> {
+    ao_slices(highs, lows, fast_period, slow_period)
+}
+
+pub fn ao_slices<T: Copy + Into<Option<f64>>>(
+    highs: &[T],
+    lows: &[T],
+    fast_period: usize,
+    slow_period: usize,
+) -> Vec<Option<f64>> {
     let mut out = vec![None; highs.len()];
     let longest = fast_period.max(slow_period);
     if highs.len() != lows.len() || fast_period.min(slow_period) < 2 || longest > highs.len() {
         return out;
     }
-    let median = |i: usize| (highs[i].unwrap() + lows[i].unwrap()) * 0.5;
+    let median = |i: usize| (highs[i].into().unwrap() + lows[i].into().unwrap()) * 0.5;
     let (mut fast, mut slow, mut count) = (0.0, 0.0, 0usize);
     for (i, result) in out.iter_mut().enumerate() {
         let (Some(h), Some(l)) = (
-            highs[i].filter(|x| x.is_finite()),
-            lows[i].filter(|x| x.is_finite()),
+            highs[i].into().filter(|x| x.is_finite()),
+            lows[i].into().filter(|x| x.is_finite()),
         ) else {
             (fast, slow, count) = (0.0, 0.0, 0);
             continue;
@@ -45,10 +54,20 @@ pub fn ac(
     slow_period: usize,
     signal_period: usize,
 ) -> Vec<Option<f64>> {
+    ac_slices(highs, lows, fast_period, slow_period, signal_period)
+}
+
+pub fn ac_slices<T: Copy + Into<Option<f64>>>(
+    highs: &[T],
+    lows: &[T],
+    fast_period: usize,
+    slow_period: usize,
+    signal_period: usize,
+) -> Vec<Option<f64>> {
     if signal_period < 2 || signal_period > highs.len() {
         return vec![None; highs.len()];
     }
-    let values = ao(highs, lows, fast_period, slow_period);
+    let values = ao_slices(highs, lows, fast_period, slow_period);
     let mut out = crate::sma(&values, signal_period);
     for (signal, oscillator) in out.iter_mut().zip(values) {
         *signal = oscillator.zip(*signal).map(|(value, avg)| value - avg);

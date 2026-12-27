@@ -8,15 +8,18 @@ pub fn marketfi(
         return vec![None; highs.len()];
     }
     (0..highs.len())
-        .map(|i| {
-            let high = highs[i].filter(|v| v.is_finite())?;
-            let low = lows[i].filter(|v| v.is_finite())?;
-            let volume = volumes[i].filter(|v| v.is_finite())?;
-            Some(if volume == 0.0 {
-                0.0
-            } else {
-                (high - low) / volume
-            })
-        })
+        .map(|i| calc_marketfi(highs[i]?, lows[i]?, volumes[i]?))
         .collect()
+}
+
+#[inline]
+pub fn calc_marketfi(high: f64, low: f64, volume: f64) -> Option<f64> {
+    if !(high.is_finite() & low.is_finite() & volume.is_finite()) {
+        return None;
+    }
+    Some(if volume == 0.0 {
+        0.0
+    } else {
+        (high - low) / volume
+    })
 }

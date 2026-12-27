@@ -1,4 +1,12 @@
 pub fn imi(opens: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    imi_slices(opens, closes, period)
+}
+
+pub fn imi_slices<T: Copy + Into<Option<f64>>>(
+    opens: &[T],
+    closes: &[T],
+    period: usize,
+) -> Vec<Option<f64>> {
     let mut out = vec![None; opens.len()];
     if opens.len() != closes.len() || period < 2 || period > opens.len() {
         return out;
@@ -6,7 +14,8 @@ pub fn imi(opens: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Vec<
     let (mut gains, mut losses, mut count, mut flat) = (0.0, 0.0, 0, 0);
     for (i, result) in out.iter_mut().enumerate() {
         let Some(body) = closes[i]
-            .zip(opens[i])
+            .into()
+            .zip(opens[i].into())
             .map(|(c, o)| c - o)
             .filter(|x| x.is_finite())
         else {
@@ -26,7 +35,7 @@ pub fn imi(opens: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Vec<
                 *result = Some(100.0 * gains / (gains + losses));
             }
             let start = i + 1 - period;
-            let old = closes[start].unwrap() - opens[start].unwrap();
+            let old = closes[start].into().unwrap() - opens[start].into().unwrap();
             gains -= old.max(0.0);
             losses -= (-old).max(0.0);
         }

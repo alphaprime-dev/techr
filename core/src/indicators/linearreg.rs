@@ -1,45 +1,76 @@
 use crate::utils::for_each_finite_run;
+use rayon::prelude::*;
 
 pub fn linearreg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    regression(data, period, |mean, slope, mid| mean + slope * mid)
+    Regression::Value.nullable(data, period)
 }
 
 pub fn linearreg_slope(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    regression(data, period, |_, slope, _| slope)
+    Regression::Slope.nullable(data, period)
 }
 
 pub fn linearreg_angle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    regression(data, period, |_, slope, _| slope.atan().to_degrees())
+    Regression::Angle.nullable(data, period)
 }
 
 pub fn linearreg_intercept(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    regression(data, period, |mean, slope, mid| mean - slope * mid)
+    Regression::Intercept.nullable(data, period)
 }
 
 pub fn tsf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    regression(data, period, |mean, slope, mid| mean + slope * (mid + 1.0))
+    Regression::Forecast.nullable(data, period)
 }
 
 pub(super) fn regression_block_size(period: usize) -> usize {
     period.max(256)
 }
 
-fn regression(
-    data: &[Option<f64>],
-    period: usize,
-    project: impl Fn(f64, f64, f64) -> f64,
-) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
-    if period < 2 {
-        return out;
+#[derive(Clone, Copy)]
+pub enum Regression {
+    Value,
+    Slope,
+    Angle,
+    Intercept,
+    Forecast,
+}
+
+impl Regression {
+    fn nullable(self, data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+        let mut out = vec![None; data.len()];
+        if period >= 2 {
+            for_each_finite_run(data, period, |offset, x| {
+                self.compute(x, period, &mut out[offset + period - 1..offset + x.len()]);
+            });
+        }
+        out
     }
-    let n = period as f64;
-    let mid = (n - 1.0) / 2.0;
-    let scale = 12.0 / (n * (n * n - 1.0));
-    let block_size = regression_block_size(period);
-    for_each_finite_run(data, period, |offset, x| {
-        // Recenter periodically to bound rounding drift in the rolling covariance.
-        for start in (0..=x.len() - period).step_by(block_size) {
+
+    pub fn dense(self, data: &[f64], period: usize) -> Option<Vec<f64>> {
+        if period < 2 || period > data.len() || !data.iter().fold(true, |ok, x| ok & x.is_finite())
+        {
+            return None;
+        }
+        let mut out = vec![0.; data.len()];
+        self.compute(data, period, &mut out[period - 1..]);
+        Some(out)
+    }
+
+    fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
+        let project = |mean: f64, slope: f64, mid: f64| match self {
+            Self::Value => mean + slope * mid,
+            Self::Slope => slope,
+            Self::Angle => slope.atan().to_degrees(),
+            Self::Intercept => mean - slope * mid,
+            Self::Forecast => mean + slope * (mid + 1.),
+        };
+        let n = period as f64;
+        let mid = (n - 1.0) / 2.0;
+        let scale = 12.0 / (n * (n * n - 1.0));
+        let block_size = regression_block_size(period);
+
+        // Each block starts at the same recentering point as the serial scan.
+        let compute_block = |(block, rows): (usize, &mut [O])| {
+            let start = block * block_size;
             let base = x[start];
             let (mut sum, mut cov) = (0.0, 0.0);
             for (j, &v) in x[start..start + period].iter().enumerate() {
@@ -47,15 +78,49 @@ fn regression(
                 cov += (j as f64 - mid) * (v - base);
             }
             let end = start + period - 1;
-            out[offset + end] = Some(project(base + sum / n, cov * scale, mid));
-            for i in end + 1..x.len().min(end + block_size) {
+            rows[0] = O::from(project(base + sum / n, cov * scale, mid));
+            for (j, row) in rows.iter_mut().enumerate().skip(1) {
+                let i = end + j;
                 let old = x[i - period] - base;
                 let new = x[i] - base;
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
-                out[offset + i] = Some(project(base + sum / n, cov * scale, mid));
+                *row = O::from(project(base + sum / n, cov * scale, mid));
             }
+        };
+        if out.len() >= 32768
+            && out.len() / block_size >= 8
+            && rayon::current_thread_index().is_none()
+        {
+            out.par_chunks_mut(block_size)
+                .enumerate()
+                .for_each(compute_block);
+        } else {
+            out.chunks_mut(block_size)
+                .enumerate()
+                .for_each(compute_block);
         }
-    });
-    out
+    }
+}
+
+#[test]
+fn dense_regression_preserves_recenter_boundaries() {
+    let x: Vec<_> = (0..40_003).map(|i| 1e9 + (i % 37) as f64 / 7.).collect();
+    let data: Vec<_> = x.iter().copied().map(Some).collect();
+    for period in [14, 301] {
+        let actual = Regression::Angle.dense(&x, period).unwrap();
+        let mut expected = vec![None; period - 1];
+        for start in (0..=x.len() - period).step_by(period.max(256)) {
+            let end = (start + period.max(256) + period - 1).min(x.len());
+            expected.extend(
+                linearreg_angle(&data[start..end], period)
+                    .into_iter()
+                    .skip(period - 1),
+            );
+        }
+        assert!(actual[period - 1..]
+            .iter()
+            .zip(&expected[period - 1..])
+            .all(|(&a, b)| a.to_bits() == b.unwrap().to_bits()));
+    }
 }
