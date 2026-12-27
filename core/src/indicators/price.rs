@@ -94,8 +94,17 @@ pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    midrange(highs, lows, period)
+}
+
+pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<f64>> {
+    (period >= 2 && crate::utils::finite_window(&[highs, lows], period))
+        .then(|| midrange(highs, lows, period))
+}
+
+fn midrange<T: crate::utils::WindowValue>(highs: &[T], lows: &[T], period: usize) -> Vec<T> {
     if highs.len() != lows.len() || period < 2 {
-        return vec![None; highs.len()];
+        return vec![T::default(); highs.len()];
     }
     map_window_chunks(highs, period, |start, high, out| {
         let low = &lows[start..start + high.len()];
@@ -104,12 +113,12 @@ pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> V
             period,
             |i| {
                 Some((
-                    high[i].filter(|v| v.is_finite())?,
-                    low[i].filter(|v| v.is_finite())?,
+                    high[i].into().filter(|v| v.is_finite())?,
+                    low[i].into().filter(|v| v.is_finite())?,
                 ))
             },
             |(a, b), (c, d)| (a.max(c), b.min(d)),
-            |i, (h, l)| out[i + 1 - period] = Some((h + l) * 0.5),
+            |i, (h, l)| out[i + 1 - period] = T::from((h + l) * 0.5),
         );
     })
 }

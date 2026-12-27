@@ -1,10 +1,18 @@
-use crate::utils::{for_each_finite_run, map_window_chunks};
+use crate::utils::{finite_window, for_each_finite_run, map_window_chunks, WindowValue};
 
 pub fn avgdev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    mean_deviation(data, period)
+}
+
+pub fn avgdev_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
+    (period >= 2 && finite_window(&[data], period)).then(|| mean_deviation(data, period))
+}
+
+fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     distribution(data, period, |x, rows| {
         for (row, w) in rows.iter_mut().zip(x.windows(period)) {
             let mean = w.iter().sum::<f64>() / period as f64;
-            *row = Some(w.iter().map(|v| (v - mean).abs()).sum::<f64>() / period as f64);
+            *row = T::from(w.iter().map(|v| (v - mean).abs()).sum::<f64>() / period as f64);
         }
     })
 }
@@ -18,9 +26,18 @@ pub fn percentile(data: &[Option<f64>], period: usize, percentile: f64) -> Vec<O
     quantile(data, period, Some(percentile))
 }
 
-fn quantile(data: &[Option<f64>], period: usize, p: Option<f64>) -> Vec<Option<f64>> {
+pub fn median_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
+    (period >= 2 && finite_window(&[data], period)).then(|| quantile(data, period, None))
+}
+
+pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<Vec<f64>> {
+    (period >= 2 && (0.0..=100.0).contains(&p) && finite_window(&[data], period))
+        .then(|| quantile(data, period, Some(p)))
+}
+
+fn quantile<T: Samples>(data: &[T], period: usize, p: Option<f64>) -> Vec<T> {
     if p.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
-        return vec![None; data.len()];
+        return vec![T::default(); data.len()];
     }
     let rank = p.map_or(period / 2, |v| {
         ((v * period as f64 / 100.0).ceil() as usize).saturating_sub(1)
@@ -46,7 +63,7 @@ fn quantile(data: &[Option<f64>], period: usize, p: Option<f64>) -> Vec<Option<f
                     }
                 }
             }
-            *row = Some(if average {
+            *row = T::from(if average {
                 (sorted[rank] + sorted[rank - 1]) * 0.5
             } else {
                 sorted[rank]
@@ -57,27 +74,52 @@ fn quantile(data: &[Option<f64>], period: usize, p: Option<f64>) -> Vec<Option<f
 
 /// Share of the preceding prices strictly below the current price, in percent.
 pub fn percentrank(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    rank(data, period)
+}
+
+pub fn percentrank_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
+    (period >= 2 && period < data.len() && finite_window(&[data], period))
+        .then(|| rank(data, period))
+}
+
+fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     if period < 2 || period >= data.len() {
-        return vec![None; data.len()];
+        return vec![T::default(); data.len()];
     }
     distribution(data, period + 1, |x, rows| {
         for (row, w) in rows.iter_mut().zip(x.windows(period + 1)) {
             let less = w[..period].iter().filter(|&&v| v < w[period]).count();
-            *row = Some(100.0 * less as f64 / period as f64);
+            *row = T::from(100.0 * less as f64 / period as f64);
         }
     })
 }
 
-fn distribution(
-    data: &[Option<f64>],
+trait Samples: WindowValue {
+    fn runs(input: &[Self], window: usize, visit: impl FnMut(usize, &[f64]));
+}
+
+impl Samples for Option<f64> {
+    fn runs(input: &[Self], window: usize, visit: impl FnMut(usize, &[f64])) {
+        for_each_finite_run(input, window, visit);
+    }
+}
+
+impl Samples for f64 {
+    fn runs(input: &[Self], _: usize, mut visit: impl FnMut(usize, &[f64])) {
+        visit(0, input);
+    }
+}
+
+fn distribution<T: Samples>(
+    data: &[T],
     window: usize,
-    compute: impl Fn(&[f64], &mut [Option<f64>]) + Sync,
-) -> Vec<Option<f64>> {
+    compute: impl Fn(&[f64], &mut [T]) + Sync,
+) -> Vec<T> {
     if window < 2 {
-        return vec![None; data.len()];
+        return vec![T::default(); data.len()];
     }
     map_window_chunks(data, window, |_, input, rows| {
-        for_each_finite_run(input, window, |start, x| {
+        T::runs(input, window, |start, x| {
             compute(x, &mut rows[start..start + x.len() + 1 - window]);
         });
     })

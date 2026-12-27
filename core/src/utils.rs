@@ -160,12 +160,12 @@ pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f6
 // regardless of input length or thread count.
 // Each callback gets the starting input offset, overlapping prices and
 // one output slot per complete window (excluding the warm-up).
-pub(crate) fn map_window_chunks(
-    data: &[Option<f64>],
+pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
+    data: &[T],
     period: usize,
-    compute: impl Fn(usize, &[Option<f64>], &mut [Option<f64>]) + Sync,
-) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
+    compute: impl Fn(usize, &[T], &mut [O]) + Sync,
+) -> Vec<O> {
+    let mut out = vec![O::default(); data.len()];
     if period == 0 || period > data.len() {
         return out;
     }
@@ -182,6 +182,22 @@ pub(crate) fn map_window_chunks(
         compute(0, data, results);
     }
     out
+}
+
+// A dense window has only leading nulls, which the caller masks separately.
+pub(crate) trait WindowValue:
+    Copy + Sync + Send + Default + From<f64> + Into<Option<f64>>
+{
+}
+impl WindowValue for f64 {}
+impl WindowValue for Option<f64> {}
+
+pub(crate) fn finite_window(columns: &[&[f64]], period: usize) -> bool {
+    period > 0
+        && period <= columns[0].len()
+        && columns
+            .iter()
+            .all(|x| x.len() == columns[0].len() && x.iter().fold(true, |ok, v| ok & v.is_finite()))
 }
 
 pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {

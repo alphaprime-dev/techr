@@ -1,13 +1,23 @@
 use super::stddev::for_each_mean_stddev;
-use crate::utils::{for_each_finite_run, for_each_rolling_block, map_window_chunks};
+use crate::utils::{
+    finite_window, for_each_finite_run, for_each_rolling_block, map_window_chunks, WindowValue,
+};
 
 pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    variance(data, period)
+}
+
+pub fn var_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
+    finite_window(&[data], period).then(|| variance(data, period))
+}
+
+fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     map_window_chunks(data, period, |_, data, out| {
         // Merge centered sums without subtracting expired outliers.
         for_each_rolling_block(
             data.len(),
             period,
-            |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |i| Some((1.0, data[i].into().filter(|v| v.is_finite())?, 0.0, 0.0)),
             |(n, a, sum, squares), (m, b, other, other_squares)| {
                 let d = b - a;
                 (
@@ -18,7 +28,7 @@ pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
                 )
             },
             |i, (n, _, sum, squares)| {
-                out[i + 1 - period] = Some(((squares - sum * sum / n) / n).max(0.0))
+                out[i + 1 - period] = T::from(((squares - sum * sum / n) / n).max(0.0))
             },
         );
     })
@@ -26,13 +36,20 @@ pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 /// Band width as a percentage of the simple moving average.
 pub fn bbw(data: &[Option<f64>], period: usize, dev_up: f64, dev_down: f64) -> Vec<Option<f64>> {
-    bands(data, period, dev_up, dev_down, |_, mean, width| {
-        if mean == 0.0 {
-            0.0
-        } else {
-            100.0 * width / mean
-        }
-    })
+    bands(data, period, dev_up, dev_down, band_width)
+}
+
+pub fn bbw_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
+    (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
+        .then(|| bands(data, period, up, down, band_width))
+}
+
+fn band_width(_: f64, mean: f64, width: f64) -> f64 {
+    if mean == 0.0 {
+        0.0
+    } else {
+        100.0 * width / mean
+    }
 }
 
 pub fn percentb(
@@ -41,29 +58,36 @@ pub fn percentb(
     dev_up: f64,
     dev_down: f64,
 ) -> Vec<Option<f64>> {
-    bands(data, period, dev_up, dev_down, |distance, _, width| {
-        if width == 0.0 {
-            0.5
-        } else {
-            distance / width
-        }
-    })
+    bands(data, period, dev_up, dev_down, band_position)
 }
 
-fn bands(
-    data: &[Option<f64>],
+pub fn percentb_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
+    (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
+        .then(|| bands(data, period, up, down, band_position))
+}
+
+fn band_position(distance: f64, _: f64, width: f64) -> f64 {
+    if width == 0.0 {
+        0.5
+    } else {
+        distance / width
+    }
+}
+
+fn bands<T: WindowValue>(
+    data: &[T],
     period: usize,
     up: f64,
     down: f64,
     project: impl Fn(f64, f64, f64) -> f64 + Sync,
-) -> Vec<Option<f64>> {
+) -> Vec<T> {
     if period < 2 || !up.is_finite() || !down.is_finite() {
-        return vec![None; data.len()];
+        return vec![T::default(); data.len()];
     }
     map_window_chunks(data, period, |_, data, out| {
         for_each_mean_stddev(data, period, |i, mean, dev| {
-            out[i + 1 - period] = Some(project(
-                data[i].unwrap() - mean + down * dev,
+            out[i + 1 - period] = T::from(project(
+                data[i].into().unwrap() - mean + down * dev,
                 mean,
                 (up + down) * dev,
             ));
@@ -80,22 +104,25 @@ pub fn beta(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec
     paired(first, second, period, true)
 }
 
-fn paired(
-    first: &[Option<f64>],
-    second: &[Option<f64>],
-    period: usize,
-    returns: bool,
-) -> Vec<Option<f64>> {
+pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
+    finite_window(&[first, second], period).then(|| paired(first, second, period, false))
+}
+
+pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
+    finite_window(&[first, second], period).then(|| paired(first, second, period, true))
+}
+
+fn paired<T: WindowValue>(first: &[T], second: &[T], period: usize, returns: bool) -> Vec<T> {
     if first.len() != second.len() {
-        return vec![None; first.len()];
+        return vec![T::default(); first.len()];
     }
     map_window_chunks(first, period, |start, data, out| {
-        let read = |s: &[Option<f64>], i: usize| {
-            let value = s[i].filter(|v| v.is_finite())?;
+        let read = |s: &[T], i: usize| {
+            let value = s[i].into().filter(|v| v.is_finite())?;
             if !returns {
                 return Some(value);
             }
-            let prev = s[i.checked_sub(1)?].filter(|v| v.is_finite())?;
+            let prev = s[i.checked_sub(1)?].into().filter(|v| v.is_finite())?;
             Some(if prev == 0.0 {
                 0.0
             } else {
@@ -131,7 +158,7 @@ fn paired(
             },
             |i, (_, _, _, xx, yy, xy)| {
                 let denom = if returns { xx } else { (xx * yy).sqrt() };
-                out[i + 1 - period] = Some(if denom == 0.0 { 0.0 } else { xy / denom });
+                out[i + 1 - period] = T::from(if denom == 0.0 { 0.0 } else { xy / denom });
             },
         );
     })
