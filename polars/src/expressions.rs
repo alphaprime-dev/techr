@@ -1289,32 +1289,36 @@ fn trima(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     )))
 }
 
-#[polars_expr(output_type=Float64)]
-fn linearreg(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let input = series_to_f64_vec(&inputs[0])?;
-    Ok(option_vec_to_series(core::linearreg(
-        &input,
-        kwargs.period as usize,
-    )))
+fn with_warmup(values: Vec<f64>, warmup: usize) -> Series {
+    use polars::export::arrow::bitmap::MutableBitmap;
+    let mut mask = MutableBitmap::with_capacity(values.len());
+    mask.extend_constant(warmup, false);
+    mask.extend_constant(values.len() - warmup, true);
+    Float64Chunked::from_vec_validity("".into(), values, Some(mask.into())).into_series()
 }
 
-#[polars_expr(output_type=Float64)]
-fn linearreg_slope(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let input = series_to_f64_vec(&inputs[0])?;
-    Ok(option_vec_to_series(core::linearreg_slope(
-        &input,
-        kwargs.period as usize,
-    )))
+macro_rules! regression_expr {
+    ($name:ident,$kind:ident) => {
+        #[polars_expr(output_type=Float64)]
+        fn $name(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+            let period = kwargs.period as usize;
+            if let Some([x]) = dense_columns(inputs) {
+                if let Some(out) = core::Regression::$kind.dense(x, period) {
+                    return Ok(with_warmup(out, period - 1));
+                }
+            }
+            Ok(option_vec_to_series(core::$name(
+                &series_to_f64_vec(&inputs[0])?,
+                period,
+            )))
+        }
+    };
 }
-
-#[polars_expr(output_type=Float64)]
-fn tsf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let input = series_to_f64_vec(&inputs[0])?;
-    Ok(option_vec_to_series(core::tsf(
-        &input,
-        kwargs.period as usize,
-    )))
-}
+regression_expr!(linearreg, Value);
+regression_expr!(linearreg_slope, Slope);
+regression_expr!(linearreg_angle, Angle);
+regression_expr!(linearreg_intercept, Intercept);
+regression_expr!(tsf, Forecast);
 
 #[polars_expr(output_type=Float64)]
 fn apo(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
@@ -1336,22 +1340,25 @@ fn apo(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
     Ok(option_vec_to_series(values))
 }
 
+// Dense Float64 columns can be borrowed without materializing nullable inputs.
+fn dense_columns<const N: usize>(inputs: &[Series]) -> Option<[&[f64]; N]> {
+    let inputs: &[Series; N] = inputs.try_into().ok()?;
+    let mut cols: [&[f64]; N] = [&[]; N];
+    for (col, input) in cols.iter_mut().zip(inputs) {
+        *col = input.f64().ok()?.cont_slice().ok()?;
+        if col.len() != inputs[0].len() {
+            return None;
+        }
+    }
+    Some(cols)
+}
+
 #[polars_expr(output_type=Float64)]
 fn bop(inputs: &[Series]) -> PolarsResult<Series> {
-    // Borrow dense OHLC columns directly instead of materializing four nullable vectors.
-    if let [open, high, low, close] = inputs {
-        fn dense(s: &Series) -> Option<&[f64]> {
-            s.f64().ok()?.cont_slice().ok()
-        }
-        if let (Some(o), Some(h), Some(l), Some(c)) =
-            (dense(open), dense(high), dense(low), dense(close))
-        {
-            if o.len() == h.len() && o.len() == l.len() && o.len() == c.len() {
-                return Ok((0..o.len())
-                    .map(|i| core::calc_bop(o[i], h[i], l[i], c[i]))
-                    .collect());
-            }
-        }
+    if let Some([o, h, l, c]) = dense_columns(inputs) {
+        return Ok((0..o.len())
+            .map(|i| core::calc_bop(o[i], h[i], l[i], c[i]))
+            .collect());
     }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::bop(
@@ -1396,6 +1403,14 @@ fn fama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn ao(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
+    if let Some([h, l]) = dense_columns(inputs) {
+        return Ok(option_vec_to_series(core::ao_slices(
+            h,
+            l,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+        )));
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::ao(
         &column(&inputs[0])?,
@@ -1407,6 +1422,15 @@ fn ao(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn ac(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    if let Some([h, l]) = dense_columns(inputs) {
+        return Ok(option_vec_to_series(core::ac_slices(
+            h,
+            l,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+            kwargs.signal_period as usize,
+        )));
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::ac(
         &column(&inputs[0])?,
@@ -1427,6 +1451,13 @@ fn er(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([o, c]) = dense_columns(inputs) {
+        return Ok(option_vec_to_series(core::imi_slices(
+            o,
+            c,
+            kwargs.period as usize,
+        )));
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::imi(
         &column(&inputs[0])?,
@@ -1437,6 +1468,13 @@ fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([o, c]) = dense_columns(inputs) {
+        return Ok(option_vec_to_series(core::average_difference(
+            c,
+            o,
+            kwargs.period as usize,
+        )));
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::qstick(
         &column(&inputs[0])?,
@@ -1447,6 +1485,13 @@ fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([h, l]) = dense_columns(inputs) {
+        return Ok(option_vec_to_series(core::average_difference(
+            h,
+            l,
+            kwargs.period as usize,
+        )));
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::adr(
         &column(&inputs[0])?,
@@ -1465,6 +1510,9 @@ fn rvol(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn pvt(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([c, v]) = dense_columns(inputs) {
+        return Ok(core::pvt_iter(c, v).collect());
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::pvt(
         &column(&inputs[0])?,
@@ -1474,6 +1522,11 @@ fn pvt(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn ibs(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([h, l, c]) = dense_columns(inputs) {
+        return Ok((0..h.len())
+            .map(|i| core::calc_ibs(h[i], l[i], c[i]))
+            .collect());
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::ibs(
         &column(&inputs[0])?,
@@ -1484,6 +1537,9 @@ fn ibs(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn wad(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([h, l, c]) = dense_columns(inputs) {
+        return Ok(core::wad_iter(h, l, c).collect());
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::wad(
         &column(&inputs[0])?,
@@ -1561,23 +1617,12 @@ fn cmou(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 }
 
 #[polars_expr(output_type=Float64)]
-fn linearreg_angle(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    Ok(option_vec_to_series(core::linearreg_angle(
-        &series_to_f64_vec(&inputs[0])?,
-        kwargs.period as usize,
-    )))
-}
-
-#[polars_expr(output_type=Float64)]
-fn linearreg_intercept(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    Ok(option_vec_to_series(core::linearreg_intercept(
-        &series_to_f64_vec(&inputs[0])?,
-        kwargs.period as usize,
-    )))
-}
-
-#[polars_expr(output_type=Float64)]
 fn marketfi(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([h, l, v]) = dense_columns(inputs) {
+        return Ok((0..h.len())
+            .map(|i| core::calc_marketfi(h[i], l[i], v[i]))
+            .collect());
+    }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::marketfi(
         &column(&inputs[0])?,

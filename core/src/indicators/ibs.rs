@@ -7,15 +7,18 @@ pub fn ibs(
         return vec![None; highs.len()];
     }
     (0..highs.len())
-        .map(|i| {
-            let high = highs[i].filter(|x| x.is_finite())?;
-            let low = lows[i].filter(|x| x.is_finite())?;
-            let close = closes[i].filter(|x| x.is_finite())?;
-            Some(if high == low {
-                0.5
-            } else {
-                (close - low) / (high - low)
-            })
-        })
+        .map(|i| calc_ibs(highs[i]?, lows[i]?, closes[i]?))
         .collect()
+}
+
+#[inline]
+pub fn calc_ibs(high: f64, low: f64, close: f64) -> Option<f64> {
+    if !(high.is_finite() & low.is_finite() & close.is_finite()) {
+        return None;
+    }
+    Some(if high == low {
+        0.5
+    } else {
+        (close - low) / (high - low)
+    })
 }
