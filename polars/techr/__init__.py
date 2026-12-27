@@ -21,24 +21,33 @@ __all__ = [
     "aroon_up",
     "aroonosc",
     "atr",
+    "avgdev",
+    "avgprice",
     "bband_lower",
     "bband_middle",
     "bband_upper",
+    "bbw",
+    "beta",
     "bop",
     "cci",
     "cci_line",
     "cci_signal",
+    "cg",
     "chop",
     "cmf",
     "cmo",
     "cmou",
     "co",
+    "coppock",
+    "correl",
+    "cti",
     "cv",
     "dema",
     "disparity",
     "dmi_minus",
     "dmi_plus",
     "dpo",
+    "dx",
     "efi",
     "ema",
     "env_lower",
@@ -50,6 +59,7 @@ __all__ = [
     "erbear",
     "erbull",
     "fama",
+    "fosc",
     "hma",
     "ibs",
     "ichimoku_base_line",
@@ -75,7 +85,12 @@ __all__ = [
     "marketfi",
     "massi_line",
     "massi_signal",
+    "median",
+    "medprice",
     "mfi",
+    "midpoint",
+    "midprice",
+    "minus_dm",
     "mom",
     "natr",
     "nvi_line",
@@ -85,6 +100,10 @@ __all__ = [
     "pchan_lower",
     "pchan_middle",
     "pchan_upper",
+    "percentb",
+    "percentile",
+    "percentrank",
+    "plus_dm",
     "ppo_histogram",
     "ppo_line",
     "ppo_signal",
@@ -99,6 +118,9 @@ __all__ = [
     "qstick",
     "rma",
     "roc",
+    "rocp",
+    "rocr",
+    "rocr100",
     "rsi",
     "rsi_line",
     "rsi_signal",
@@ -117,16 +139,24 @@ __all__ = [
     "supertrend",
     "t3",
     "tema",
+    "trange",
     "trima",
     "trix_line",
     "trix_signal",
     "tsf",
     "tsi",
+    "typprice",
+    "ulcer",
+    "ulcer_roll",
     "ultosc",
+    "var",
+    "vhf",
+    "vidya",
     "vr",
     "vwap",
     "vwma",
     "wad",
+    "wclprice",
     "willr",
     "wma",
     "zlema",
@@ -328,6 +358,150 @@ def linearreg_intercept(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
 
 def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
     return _register("marketfi", [high, low, volume], {})
+
+
+def avgprice(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("avgprice", [open, high, low, close], {})
+
+
+def medprice(high: IntoExpr, low: IntoExpr) -> pl.Expr:
+    return _register("medprice", [high, low], {})
+
+
+def typprice(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("typprice", [high, low, close], {})
+
+
+def wclprice(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("wclprice", [high, low, close], {})
+
+
+def trange(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("trange", [high, low, close], {})
+
+
+def midpoint(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("midpoint", [expr], {"period": period})
+
+
+def midprice(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("midprice", [high, low], {"period": period})
+
+
+def rocp(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("rocp", [expr], {"period": period})
+
+
+def rocr(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("rocr", [expr], {"period": period})
+
+
+def rocr100(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("rocr100", [expr], {"period": period})
+
+
+def plus_dm(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("plus_dm", [high, low], {"period": period})
+
+
+def minus_dm(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("minus_dm", [high, low], {"period": period})
+
+
+def dx(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("dx", [high, low, close], {"period": period})
+
+
+def cg(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    return _register("cg", [expr], {"period": period})
+
+
+def cti(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    return _register("cti", [expr], {"period": period})
+
+
+def fosc(expr: IntoExpr, *, period: int = 5) -> pl.Expr:
+    return _register("fosc", [expr], {"period": period})
+
+
+def vhf(expr: IntoExpr, *, period: int = 28) -> pl.Expr:
+    return _register("vhf", [expr], {"period": period})
+
+
+def avgdev(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("avgdev", [expr], {"period": period})
+
+
+def median(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("median", [expr], {"period": period})
+
+
+def percentile(
+    expr: IntoExpr, *, period: int = 100, percentile: float = 50.0
+) -> pl.Expr:
+    return _register("percentile", [expr], {"period": period, "percentile": percentile})
+
+
+def percentrank(expr: IntoExpr, *, period: int = 100) -> pl.Expr:
+    return _register("percentrank", [expr], {"period": period})
+
+
+def correl(first: IntoExpr, second: IntoExpr, *, period: int = 30) -> pl.Expr:
+    return _register("correl", [first, second], {"period": period})
+
+
+def beta(first: IntoExpr, second: IntoExpr, *, period: int = 5) -> pl.Expr:
+    return _register("beta", [first, second], {"period": period})
+
+
+def var(expr: IntoExpr, *, period: int = 5) -> pl.Expr:
+    return _register("var", [expr], {"period": period})
+
+
+def bbw(
+    expr: IntoExpr, *, period: int = 20, dev_up: float = 2.0, dev_down: float = 2.0
+) -> pl.Expr:
+    return _register(
+        "bbw", [expr], {"period": period, "dev_up": dev_up, "dev_down": dev_down}
+    )
+
+
+def percentb(
+    expr: IntoExpr, *, period: int = 20, dev_up: float = 2.0, dev_down: float = 2.0
+) -> pl.Expr:
+    return _register(
+        "percentb", [expr], {"period": period, "dev_up": dev_up, "dev_down": dev_down}
+    )
+
+
+def ulcer(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("ulcer", [expr], {"period": period})
+
+
+def ulcer_roll(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    return _register("ulcer_roll", [expr], {"period": period})
+
+
+def coppock(
+    expr: IntoExpr,
+    *,
+    wma_period: int = 10,
+    roc1_period: int = 11,
+    roc2_period: int = 14,
+) -> pl.Expr:
+    return _register(
+        "coppock",
+        [expr],
+        {
+            "wma_period": wma_period,
+            "roc1_period": roc1_period,
+            "roc2_period": roc2_period,
+        },
+    )
+
+
+def vidya(expr: IntoExpr, *, period: int = 12, cmo_period: int = 9) -> pl.Expr:
+    return _register("vidya", [expr], {"period": period, "cmo_period": cmo_period})
 
 
 def vwma(expr: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:

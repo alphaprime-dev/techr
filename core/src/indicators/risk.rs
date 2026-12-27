@@ -1,0 +1,246 @@
+use super::stddev::for_each_mean_stddev;
+use crate::utils::{for_each_finite_run, for_each_rolling_block};
+
+pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    let mut out = vec![None; data.len()];
+    // Merge centered sums without subtracting expired outliers.
+    for_each_rolling_block(
+        data.len(),
+        period,
+        |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
+        |(n, a, sum, squares), (m, b, other, other_squares)| {
+            let d = b - a;
+            (
+                n + m,
+                a,
+                sum + other + m * d,
+                squares + other_squares + 2.0 * d * other + m * d * d,
+            )
+        },
+        |i, (n, _, sum, squares)| out[i] = Some(((squares - sum * sum / n) / n).max(0.0)),
+    );
+    out
+}
+
+/// Band width as a percentage of the simple moving average.
+pub fn bbw(data: &[Option<f64>], period: usize, dev_up: f64, dev_down: f64) -> Vec<Option<f64>> {
+    bands(data, period, dev_up, dev_down, |_, mean, width| {
+        if mean == 0.0 {
+            0.0
+        } else {
+            100.0 * width / mean
+        }
+    })
+}
+
+pub fn percentb(
+    data: &[Option<f64>],
+    period: usize,
+    dev_up: f64,
+    dev_down: f64,
+) -> Vec<Option<f64>> {
+    bands(data, period, dev_up, dev_down, |distance, _, width| {
+        if width == 0.0 {
+            0.5
+        } else {
+            distance / width
+        }
+    })
+}
+
+fn bands(
+    data: &[Option<f64>],
+    period: usize,
+    up: f64,
+    down: f64,
+    project: impl Fn(f64, f64, f64) -> f64,
+) -> Vec<Option<f64>> {
+    let mut out = vec![None; data.len()];
+    if period < 2 || !up.is_finite() || !down.is_finite() {
+        return out;
+    }
+    for_each_mean_stddev(data, period, |i, mean, dev| {
+        out[i] = Some(project(
+            data[i].unwrap() - mean + down * dev,
+            mean,
+            (up + down) * dev,
+        ));
+    });
+    out
+}
+
+pub fn correl(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    paired(first, second, period, false)
+}
+
+/// Regression slope of the second series' returns against the first.
+pub fn beta(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    paired(first, second, period, true)
+}
+
+fn paired(
+    first: &[Option<f64>],
+    second: &[Option<f64>],
+    period: usize,
+    returns: bool,
+) -> Vec<Option<f64>> {
+    let mut out = vec![None; first.len()];
+    if first.len() != second.len() {
+        return out;
+    }
+    let read = |s: &[Option<f64>], i: usize| {
+        let value = s[i].filter(|v| v.is_finite())?;
+        if !returns {
+            return Some(value);
+        }
+        let prev = s[i.checked_sub(1)?].filter(|v| v.is_finite())?;
+        Some(if prev == 0.0 {
+            0.0
+        } else {
+            (value - prev) / prev
+        })
+    };
+    // Merge centered moments to keep small variations at large price levels.
+    for_each_rolling_block(
+        first.len(),
+        period,
+        |i| Some((1.0, read(first, i)?, read(second, i)?, 0.0, 0.0, 0.0)),
+        |(n, x, y, xx, yy, xy), (m, u, v, uu, vv, uv)| {
+            let (dx, dy) = (u - x, v - y);
+            let w = m / (n + m);
+            let scale = n * w;
+            (
+                n + m,
+                x + dx * w,
+                y + dy * w,
+                xx + uu + dx * dx * scale,
+                yy + vv + dy * dy * scale,
+                xy + uv + dx * dy * scale,
+            )
+        },
+        |i, (_, _, _, xx, yy, xy)| {
+            let denom = if returns { xx } else { (xx * yy).sqrt() };
+            out[i] = Some(if denom == 0.0 { 0.0 } else { xy / denom });
+        },
+    );
+    out
+}
+
+/// Ulcer index with a fresh running peak for each window.
+pub fn ulcer(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    let mut out = vec![None; data.len()];
+    if period < 2 {
+        return out;
+    }
+    for_each_finite_run(data, period, |start, x| {
+        for (i, w) in x.windows(period).enumerate() {
+            let mut peak = w[0];
+            let mut sum = 0.0;
+            for &v in w {
+                peak = peak.max(v);
+                sum += drawdown_squared(v, peak);
+            }
+            out[start + i + period - 1] = Some((sum / period as f64).sqrt());
+        }
+    });
+    out
+}
+
+/// Root mean square of drawdowns from each bar's trailing peak.
+pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    let mut out = vec![None; data.len()];
+    if period < 2 || period > data.len() {
+        return out;
+    }
+    for_each_rolling_block(
+        data.len(),
+        period,
+        |i| data[i].filter(|x| x.is_finite()),
+        f64::max,
+        |i, peak| out[i] = Some(drawdown_squared(data[i].unwrap(), peak)),
+    );
+    let mut result = vec![None; data.len()];
+    for_each_rolling_block(
+        out.len(),
+        period,
+        |i| out[i],
+        |a, b| a + b,
+        |i, sum| result[i] = Some((sum / period as f64).sqrt()),
+    );
+    result
+}
+
+fn drawdown_squared(price: f64, peak: f64) -> f64 {
+    if peak == 0.0 {
+        0.0
+    } else {
+        (100.0 * (price - peak) / peak).powi(2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paired_windows_require_returns_for_beta_and_recover_after_gaps() {
+        let x = [
+            Some(1.0),
+            Some(2.0),
+            Some(2.0),
+            None,
+            Some(4.0),
+            Some(4.0),
+            Some(4.0),
+        ];
+        let y = [
+            Some(1.0),
+            Some(3.0),
+            Some(3.0),
+            Some(2.0),
+            Some(1.0),
+            Some(1.0),
+            Some(2.0),
+        ];
+        assert_eq!(
+            beta(&x, &y, 2),
+            [None, None, Some(2.0), None, None, None, Some(0.0)]
+        );
+        assert_eq!(
+            correl(&x, &y, 2),
+            [None, Some(1.0), Some(0.0), None, None, Some(0.0), Some(0.0)]
+        );
+    }
+
+    #[test]
+    fn variance_recovers_when_an_outlier_leaves_the_window() {
+        let x = [Some(1e10), Some(1.0), Some(2.0), Some(3.0)];
+        assert_eq!(var(&x, 3)[3], Some(2.0 / 3.0));
+    }
+
+    #[test]
+    fn flat_bands_have_zero_width_and_neutral_position() {
+        let x = [Some(1.0), None, Some(4.0), Some(4.0)];
+        assert_eq!(var(&x, 2), [None, None, None, Some(0.0)]);
+        assert_eq!(bbw(&x, 2, 2.0, 2.0), [None, None, None, Some(0.0)]);
+        assert_eq!(percentb(&x, 2, 2.0, 2.0), [None, None, None, Some(0.5)]);
+    }
+
+    #[test]
+    fn rolling_drawdowns_retain_the_peak_before_the_current_window() {
+        let x = [
+            Some(10.0),
+            Some(5.0),
+            Some(5.0),
+            None,
+            Some(2.0),
+            Some(2.0),
+            Some(2.0),
+        ];
+        assert_eq!(ulcer(&x, 2)[2], Some(0.0));
+        let values = ulcer_roll(&x, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert_eq!(values[2], Some(1250.0_f64.sqrt()));
+        assert_eq!(&values[3..], &[None, None, None, Some(0.0)]);
+    }
+}

@@ -17,6 +17,29 @@ use techr_core::{
 };
 
 #[derive(Deserialize)]
+struct VidyaKwargs {
+    period: u32,
+    cmo_period: u32,
+}
+#[derive(Deserialize)]
+struct CoppockKwargs {
+    wma_period: u32,
+    roc1_period: u32,
+    roc2_period: u32,
+}
+#[derive(Deserialize)]
+struct PercentileKwargs {
+    period: u32,
+    percentile: f64,
+}
+#[derive(Deserialize)]
+struct BandWidthKwargs {
+    period: u32,
+    dev_up: f64,
+    dev_down: f64,
+}
+
+#[derive(Deserialize)]
 struct PeriodKwargs {
     period: u32,
 }
@@ -1583,5 +1606,276 @@ fn marketfi(inputs: &[Series]) -> PolarsResult<Series> {
         &column(&inputs[0])?,
         &column(&inputs[1])?,
         &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn avgprice(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::avgprice(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn medprice(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::medprice(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn typprice(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::typprice(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn wclprice(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::wclprice(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn trange(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::trange(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn midpoint(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::midpoint(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn midprice(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::midprice(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rocp(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::rocp(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rocr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::rocr(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rocr100(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::rocr100(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn plus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::plus_dm(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn minus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::minus_dm(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn dx(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::dx(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn cg(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::cg(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn cti(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::cti(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn fosc(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::fosc(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn vhf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::vhf(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn avgdev(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::avgdev(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn median(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::median(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn percentile(inputs: &[Series], kwargs: PercentileKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::percentile(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.percentile,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn percentrank(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::percentrank(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn correl(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::correl(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn beta(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    Ok(option_vec_to_series(core::beta(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn var(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::var(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn bbw(inputs: &[Series], kwargs: BandWidthKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::bbw(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.dev_up,
+        kwargs.dev_down,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn percentb(inputs: &[Series], kwargs: BandWidthKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::percentb(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.dev_up,
+        kwargs.dev_down,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ulcer(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::ulcer(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn ulcer_roll(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::ulcer_roll(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn coppock(inputs: &[Series], kwargs: CoppockKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::coppock(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.wma_period as usize,
+        kwargs.roc1_period as usize,
+        kwargs.roc2_period as usize,
+    )))
+}
+
+#[polars_expr(output_type=Float64)]
+fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
+    Ok(option_vec_to_series(core::vidya(
+        &series_to_f64_vec(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.cmo_period as usize,
     )))
 }

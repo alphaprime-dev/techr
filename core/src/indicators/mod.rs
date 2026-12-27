@@ -17,7 +17,9 @@ mod cmo;
 mod co;
 mod cv;
 mod dema;
+mod directional;
 mod disparity;
+mod distribution;
 mod dmi;
 mod dpo;
 mod efi;
@@ -42,13 +44,16 @@ mod mom;
 mod natr;
 mod nvi;
 mod obv;
+mod oscillators;
 mod pchan;
 mod ppo;
+mod price;
 mod psar;
 mod psl;
 mod pvi;
 mod pvo;
 mod pvt;
+mod risk;
 mod roc;
 mod rsi;
 mod rvol;
@@ -92,7 +97,9 @@ pub use cmo::*;
 pub use co::*;
 pub use cv::*;
 pub use dema::*;
+pub use directional::*;
 pub use disparity::*;
+pub use distribution::*;
 pub use dmi::*;
 pub use dpo::*;
 pub use efi::*;
@@ -117,13 +124,16 @@ pub use mom::*;
 pub use natr::*;
 pub use nvi::*;
 pub use obv::*;
+pub use oscillators::*;
 pub use pchan::*;
 pub use ppo::*;
+pub use price::*;
 pub use psar::*;
 pub use psl::*;
 pub use pvi::*;
 pub use pvo::*;
 pub use pvt::*;
+pub use risk::*;
 pub use roc::*;
 pub use rsi::*;
 pub use rvol::*;
@@ -164,6 +174,36 @@ mod tests {
             let (main, following) = mama(&c, 0.5, 0.05);
             // Then
             for (name, values) in [
+                ("avgprice", avgprice(&o, &h, &l, &c)),
+                ("medprice", medprice(&h, &l)),
+                ("typprice", typprice(&h, &l, &c)),
+                ("wclprice", wclprice(&h, &l, &c)),
+                ("trange", trange(&h, &l, &c)),
+                ("midpoint", midpoint(&c, 14)),
+                ("midprice", midprice(&h, &l, 14)),
+                ("rocp", rocp(&c, 10)),
+                ("rocr", rocr(&c, 10)),
+                ("rocr100", rocr100(&c, 10)),
+                ("plus_dm", plus_dm(&h, &l, 14)),
+                ("minus_dm", minus_dm(&h, &l, 14)),
+                ("dx", dx(&h, &l, &c, 14)),
+                ("cg", cg(&c, 10)),
+                ("cti", cti(&c, 20)),
+                ("fosc", fosc(&c, 5)),
+                ("vhf", vhf(&c, 28)),
+                ("avgdev", avgdev(&c, 14)),
+                ("median", median(&c, 30)),
+                ("percentile", percentile(&c, 100, 50.0)),
+                ("percentrank", percentrank(&c, 100)),
+                ("correl", correl(&c, &h, 30)),
+                ("beta", beta(&c, &h, 5)),
+                ("var", var(&c, 5)),
+                ("bbw", bbw(&c, 20, 2.0, 2.0)),
+                ("percentb", percentb(&c, 20, 2.0, 2.0)),
+                ("ulcer", ulcer(&c, 14)),
+                ("ulcer_roll", ulcer_roll(&c, 14)),
+                ("coppock", coppock(&c, 10, 11, 14)),
+                ("vidya", vidya(&c, 12, 9)),
                 ("alma", alma(&c, 9, 6.0, 0.85)),
                 ("zlema", zlema(&c, 30)),
                 ("rma", rma(&c, 30)),

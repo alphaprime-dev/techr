@@ -91,6 +91,36 @@ CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "linearreg_intercept",
     ),
     ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
+    ("avgprice", lambda: ta.avgprice("open", "high", "low", "close"), "avgprice"),
+    ("medprice", lambda: ta.medprice("high", "low"), "medprice"),
+    ("typprice", lambda: ta.typprice("high", "low", "close"), "typprice"),
+    ("wclprice", lambda: ta.wclprice("high", "low", "close"), "wclprice"),
+    ("trange", lambda: ta.trange("high", "low", "close"), "trange"),
+    ("midpoint", lambda: ta.midpoint("close"), "midpoint"),
+    ("midprice", lambda: ta.midprice("high", "low"), "midprice"),
+    ("rocp", lambda: ta.rocp("close"), "rocp"),
+    ("rocr", lambda: ta.rocr("close"), "rocr"),
+    ("rocr100", lambda: ta.rocr100("close"), "rocr100"),
+    ("plus_dm", lambda: ta.plus_dm("high", "low"), "plus_dm"),
+    ("minus_dm", lambda: ta.minus_dm("high", "low"), "minus_dm"),
+    ("dx", lambda: ta.dx("high", "low", "close"), "dx"),
+    ("cg", lambda: ta.cg("close"), "cg"),
+    ("cti", lambda: ta.cti("close"), "cti"),
+    ("fosc", lambda: ta.fosc("close"), "fosc"),
+    ("vhf", lambda: ta.vhf("close"), "vhf"),
+    ("avgdev", lambda: ta.avgdev("close"), "avgdev"),
+    ("median", lambda: ta.median("close"), "median"),
+    ("percentile", lambda: ta.percentile("close"), "percentile"),
+    ("percentrank", lambda: ta.percentrank("close"), "percentrank"),
+    ("correl", lambda: ta.correl("close", "high"), "correl"),
+    ("beta", lambda: ta.beta("close", "high"), "beta"),
+    ("var", lambda: ta.var("close"), "var"),
+    ("bbw", lambda: ta.bbw("close"), "bbw"),
+    ("percentb", lambda: ta.percentb("close"), "percentb"),
+    ("ulcer", lambda: ta.ulcer("close"), "ulcer"),
+    ("ulcer_roll", lambda: ta.ulcer_roll("close"), "ulcer_roll"),
+    ("coppock", lambda: ta.coppock("close"), "coppock"),
+    ("vidya", lambda: ta.vidya("close"), "vidya"),
     ("cmo", lambda: ta.cmo("close"), "cmo"),
     ("kama", lambda: ta.kama("close"), "kama"),
     ("trima", lambda: ta.trima("close"), "trima"),
@@ -952,3 +982,15 @@ def test_filters_restart_after_gaps_but_continue_across_chunks(name: str) -> Non
     )
     result = series.to_frame().select(getattr(ta, name)("close")).to_series()
     assert_values_close(result.to_list(), expected + [None, None] + expected)
+
+
+def test_asymmetric_bands_and_percentiles_use_custom_parameters() -> None:
+    frame = pl.DataFrame({"x": [1, 2, 3, 4]})
+    result = frame.select(
+        ta.percentb("x", period=2, dev_up=1.0, dev_down=3.0).alias("position"),
+        ta.percentile("x", period=4, percentile=75.0).alias("upper"),
+        ta.midprice("x", pl.lit(0), period=2).alias("mid"),
+    )
+    assert result["position"].to_list() == [None, 1.0, 1.0, 1.0]
+    assert result["upper"].to_list() == [None, None, None, 3.0]
+    assert result["mid"].to_list() == [None, 1.0, 1.5, 2.0]
