@@ -2279,14 +2279,24 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
     )))
 }
 
+fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> PolarsResult<Series> {
+    let mut scores = vec![f64::NAN; cols[0].len()];
+    if let Some(warmup) = pattern.write_dense(cols, &mut scores) {
+        let values = Series::from_vec("".into(), scores);
+        return with_warmup(values.slice(warmup as i64, values.len() - warmup), warmup);
+    }
+    Ok(scores
+        .into_iter()
+        .map(|v| (!v.is_nan()).then_some(v))
+        .collect())
+}
+
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
         #[polars_expr(output_type=Float64)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
             if let Some(cols) = dense_columns(inputs) {
-                return Ok(option_vec_to_series(
-                    core::CandlePattern::$pattern.evaluate_dense(cols),
-                ));
+                return candle_scores(core::CandlePattern::$pattern, cols);
             }
             let column = broadcast_columns(inputs);
             Ok(option_vec_to_series(core::$name(

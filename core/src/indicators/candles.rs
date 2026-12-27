@@ -48,35 +48,34 @@ impl CandlePattern {
         self.evaluate(columns)
     }
 
-    fn evaluate<T: Copy + Into<Option<f64>>>(self, columns: [&[T]; 4]) -> Vec<Option<f64>> {
-        let n = columns[0].len();
-        let mut out = vec![None; n];
-        if columns.iter().any(|x| x.len() != n) {
-            return out;
+    /// Write only valid scores into a caller-initialized buffer. Returns the
+    /// warm-up length if all remaining rows are valid, or None for gaps
+    /// or unequal lengths. Inputs wholly within warm-up return their length.
+    /// Unavailable rows retain their initial values.
+    pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [f64]) -> Option<usize> {
+        self.write(columns, out)
+    }
+
+    fn evaluate<T: Copy + Into<Option<f64>> + Sync>(self, columns: [&[T]; 4]) -> Vec<Option<f64>> {
+        let mut out = vec![None; columns[0].len()];
+        self.write(columns, &mut out);
+        out
+    }
+
+    fn write<T: Copy + Into<Option<f64>> + Sync, O: From<f64> + Send>(
+        self,
+        columns: [&[T]; 4],
+        out: &mut [O],
+    ) -> Option<usize> {
+        if columns.iter().any(|x| x.len() != out.len()) {
+            return None;
         }
-        let read = |i: usize| Bar {
+        let bars = |i: usize| Bar {
             o: columns[0][i].into().unwrap_or(f64::NAN),
             h: columns[1][i].into().unwrap_or(f64::NAN),
             l: columns[2][i].into().unwrap_or(f64::NAN),
             c: columns[3][i].into().unwrap_or(f64::NAN),
         };
-        let mut bars = Vec::with_capacity(n);
-        let mut start = 0;
-        for i in 0..n {
-            let b = read(i);
-            if b.o.is_finite() & b.h.is_finite() & b.l.is_finite() & b.c.is_finite() {
-                bars.push(b);
-            } else {
-                self.run(&mut out[start..i], &bars);
-                bars.clear();
-                start = i + 1;
-            }
-        }
-        self.run(&mut out[start..], &bars);
-        out
-    }
-
-    fn run(self, out: &mut [Option<f64>], bars: &[Bar]) {
         use CandlePattern::*;
         use Measure::*;
         // Thresholds use only bars before the candle being classified.
@@ -187,7 +186,7 @@ impl CandlePattern {
                     )
                 })
             }
-            Engulfing => scan(out, bars, 2, [], |x, p, _, _| {
+            Engulfing => fixed_window(out, bars, 2, |x, p, _| {
                 let opposite = x.white() != p.white();
                 let inside = p.inside(x);
                 if opposite && inside {
@@ -296,7 +295,7 @@ impl CandlePattern {
                     )
                 })
             }
-            ThreeOutside => scan(out, bars, 3, [], |x, p, b, _| {
+            ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
                 signal(
                     b.white() != p.white()
                         && b.inside(p)
@@ -304,7 +303,7 @@ impl CandlePattern {
                     p.sign() * 100.,
                 )
             }),
-            SideGapThreeMethods => scan(out, bars, 2, [], |x, p, b, _| {
+            SideGapThreeMethods => fixed_window(out, bars, 2, |x, p, b| {
                 let gap = if b.white() {
                     p.bottom() > b.top()
                 } else {
@@ -333,7 +332,7 @@ fn signal(yes: bool, score: f64) -> f64 {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Bar {
     o: f64,
     h: f64,
@@ -341,6 +340,10 @@ struct Bar {
     c: f64,
 }
 impl Bar {
+    fn is_finite(self) -> bool {
+        self.o.is_finite() & self.h.is_finite() & self.l.is_finite() & self.c.is_finite()
+    }
+
     fn white(self) -> bool {
         self.c >= self.o
     }
@@ -401,30 +404,100 @@ impl Measure {
     }
 }
 
-fn scan<const N: usize>(
-    out: &mut [Option<f64>],
-    bars: &[Bar],
+// Only patterns without rolling thresholds can restart at arbitrary chunk
+// boundaries without changing floating-point comparisons.
+fn fixed_window<O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    lookback: usize,
+    classify: impl Fn(Bar, Bar, Bar) -> f64 + Sync,
+) -> Option<usize> {
+    use rayon::prelude::*;
+    if out.len() <= lookback {
+        return Some(out.len());
+    }
+    let rows = &mut out[lookback..];
+    let compute = |start: usize, chunk: &mut [O]| {
+        let mut valid = 0;
+        let mut complete = true;
+        let (mut prev, mut older) = (Bar::default(), Bar::default());
+        for i in 0..chunk.len() + lookback {
+            let b = read(start + i);
+            if b.is_finite() {
+                if valid >= lookback {
+                    chunk[i - lookback] = O::from(classify(b, prev, older));
+                }
+                valid += 1;
+            } else {
+                valid = 0;
+                complete = false;
+            }
+            older = prev;
+            prev = b;
+        }
+        complete
+    };
+    let complete = if let Some(size) = crate::utils::parallel_chunk_size(rows.len(), lookback) {
+        rows.par_chunks_mut(size)
+            .enumerate()
+            .map(|(i, chunk)| compute(i * size, chunk))
+            .reduce(|| true, |a, b| a & b)
+    } else {
+        compute(0, rows)
+    };
+    complete.then_some(lookback)
+}
+
+// Specialize the rolling periods and lags for each pattern.
+#[inline(always)]
+fn scan<const N: usize, O: From<f64>>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar,
     lookback: usize,
     measures: [Measure; N],
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64,
-) {
+) -> Option<usize> {
     if out.len() <= lookback {
-        return;
+        return Some(out.len());
     }
-    let mut sums = measures.map(|m| {
-        let end = lookback - m.lag();
-        (end - m.period()..end)
-            .map(|i| m.value(bars[i]))
-            .sum::<f64>()
-    });
-    for (i, row) in out.iter_mut().enumerate().skip(lookback) {
+    let mut warmup = Some(lookback);
+    // The longest measure reaches eleven bars back. A power of two keeps wrapping cheap.
+    const SIZE: usize = 16;
+    let mut bars = [Bar::default(); SIZE];
+    let mut sums = [0.; N];
+    let mut count = 0;
+    for (i, row) in out.iter_mut().enumerate() {
+        let b = read(i);
+        if !b.is_finite() {
+            warmup = None;
+            count = 0;
+            sums = [0.; N];
+            continue;
+        }
+        bars[i % SIZE] = b;
+        if count < lookback {
+            for (m, sum) in measures.iter().zip(&mut sums) {
+                let end = lookback - m.lag();
+                if (end - m.period()..end).contains(&count) {
+                    *sum += m.value(b);
+                }
+            }
+            count += 1;
+            continue;
+        }
         let averages = std::array::from_fn(|j| sums[j] / measures[j].period() as f64);
-        *row = Some(classify(bars[i], bars[i - 1], bars[i - 2], averages));
+        *row = O::from(classify(
+            b,
+            bars[(i - 1) % SIZE],
+            bars[(i - 2) % SIZE],
+            averages,
+        ));
         for (m, sum) in measures.iter().zip(&mut sums) {
             let end = i - m.lag();
-            *sum += m.value(bars[end]) - m.value(bars[end - m.period()]);
+            *sum += m.value(bars[end % SIZE]) - m.value(bars[(end - m.period()) % SIZE]);
         }
     }
+    warmup
 }
 
 #[cfg(test)]
@@ -445,6 +518,18 @@ mod tests {
         assert_eq!(&scores[10..12], &[Some(100.), Some(0.)]);
         assert_eq!(&scores[12..23], &[None; 11]);
         assert_eq!(scores[23], Some(100.));
+    }
+
+    #[test]
+    fn engulfing_restarts_after_gaps_across_long_series() {
+        let open = [Some(1.), Some(3.), Some(2.), Some(5.), None].repeat(8000);
+        let close = [Some(1.), Some(2.), Some(4.), Some(1.), Some(1.)].repeat(8000);
+        let high = vec![Some(5.); open.len()];
+        let low = vec![Some(1.); open.len()];
+        assert_eq!(
+            cdlengulfing(&open, &high, &low, &close),
+            [None, None, Some(80.), Some(-100.), None].repeat(8000)
+        );
     }
 
     #[test]
