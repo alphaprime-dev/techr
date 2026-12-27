@@ -1,25 +1,27 @@
 use super::stddev::for_each_mean_stddev;
-use crate::utils::{for_each_finite_run, for_each_rolling_block};
+use crate::utils::{for_each_finite_run, for_each_rolling_block, map_window_chunks};
 
 pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
-    // Merge centered sums without subtracting expired outliers.
-    for_each_rolling_block(
-        data.len(),
-        period,
-        |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
-        |(n, a, sum, squares), (m, b, other, other_squares)| {
-            let d = b - a;
-            (
-                n + m,
-                a,
-                sum + other + m * d,
-                squares + other_squares + 2.0 * d * other + m * d * d,
-            )
-        },
-        |i, (n, _, sum, squares)| out[i] = Some(((squares - sum * sum / n) / n).max(0.0)),
-    );
-    out
+    map_window_chunks(data, period, |_, data, out| {
+        // Merge centered sums without subtracting expired outliers.
+        for_each_rolling_block(
+            data.len(),
+            period,
+            |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |(n, a, sum, squares), (m, b, other, other_squares)| {
+                let d = b - a;
+                (
+                    n + m,
+                    a,
+                    sum + other + m * d,
+                    squares + other_squares + 2.0 * d * other + m * d * d,
+                )
+            },
+            |i, (n, _, sum, squares)| {
+                out[i + 1 - period] = Some(((squares - sum * sum / n) / n).max(0.0))
+            },
+        );
+    })
 }
 
 /// Band width as a percentage of the simple moving average.
@@ -53,20 +55,20 @@ fn bands(
     period: usize,
     up: f64,
     down: f64,
-    project: impl Fn(f64, f64, f64) -> f64,
+    project: impl Fn(f64, f64, f64) -> f64 + Sync,
 ) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 || !up.is_finite() || !down.is_finite() {
-        return out;
+        return vec![None; data.len()];
     }
-    for_each_mean_stddev(data, period, |i, mean, dev| {
-        out[i] = Some(project(
-            data[i].unwrap() - mean + down * dev,
-            mean,
-            (up + down) * dev,
-        ));
-    });
-    out
+    map_window_chunks(data, period, |_, data, out| {
+        for_each_mean_stddev(data, period, |i, mean, dev| {
+            out[i + 1 - period] = Some(project(
+                data[i].unwrap() - mean + down * dev,
+                mean,
+                (up + down) * dev,
+            ));
+        });
+    })
 }
 
 pub fn correl(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -84,90 +86,100 @@ fn paired(
     period: usize,
     returns: bool,
 ) -> Vec<Option<f64>> {
-    let mut out = vec![None; first.len()];
     if first.len() != second.len() {
-        return out;
+        return vec![None; first.len()];
     }
-    let read = |s: &[Option<f64>], i: usize| {
-        let value = s[i].filter(|v| v.is_finite())?;
-        if !returns {
-            return Some(value);
-        }
-        let prev = s[i.checked_sub(1)?].filter(|v| v.is_finite())?;
-        Some(if prev == 0.0 {
-            0.0
-        } else {
-            (value - prev) / prev
-        })
-    };
-    // Merge centered moments to keep small variations at large price levels.
-    for_each_rolling_block(
-        first.len(),
-        period,
-        |i| Some((1.0, read(first, i)?, read(second, i)?, 0.0, 0.0, 0.0)),
-        |(n, x, y, xx, yy, xy), (m, u, v, uu, vv, uv)| {
-            let (dx, dy) = (u - x, v - y);
-            let w = m / (n + m);
-            let scale = n * w;
-            (
-                n + m,
-                x + dx * w,
-                y + dy * w,
-                xx + uu + dx * dx * scale,
-                yy + vv + dy * dy * scale,
-                xy + uv + dx * dy * scale,
-            )
-        },
-        |i, (_, _, _, xx, yy, xy)| {
-            let denom = if returns { xx } else { (xx * yy).sqrt() };
-            out[i] = Some(if denom == 0.0 { 0.0 } else { xy / denom });
-        },
-    );
-    out
+    map_window_chunks(first, period, |start, data, out| {
+        let read = |s: &[Option<f64>], i: usize| {
+            let value = s[i].filter(|v| v.is_finite())?;
+            if !returns {
+                return Some(value);
+            }
+            let prev = s[i.checked_sub(1)?].filter(|v| v.is_finite())?;
+            Some(if prev == 0.0 {
+                0.0
+            } else {
+                (value - prev) / prev
+            })
+        };
+        // Merge centered moments to keep small variations at large price levels.
+        for_each_rolling_block(
+            data.len(),
+            period,
+            |i| {
+                Some((
+                    1.0,
+                    read(first, start + i)?,
+                    read(second, start + i)?,
+                    0.0,
+                    0.0,
+                    0.0,
+                ))
+            },
+            |(n, x, y, xx, yy, xy), (m, u, v, uu, vv, uv)| {
+                let (dx, dy) = (u - x, v - y);
+                let w = m / (n + m);
+                let scale = n * w;
+                (
+                    n + m,
+                    x + dx * w,
+                    y + dy * w,
+                    xx + uu + dx * dx * scale,
+                    yy + vv + dy * dy * scale,
+                    xy + uv + dx * dy * scale,
+                )
+            },
+            |i, (_, _, _, xx, yy, xy)| {
+                let denom = if returns { xx } else { (xx * yy).sqrt() };
+                out[i + 1 - period] = Some(if denom == 0.0 { 0.0 } else { xy / denom });
+            },
+        );
+    })
 }
 
 /// Ulcer index with a fresh running peak for each window.
 pub fn ulcer(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 {
-        return out;
+        return vec![None; data.len()];
     }
-    for_each_finite_run(data, period, |start, x| {
-        for (i, w) in x.windows(period).enumerate() {
-            let mut peak = w[0];
-            let mut sum = 0.0;
-            for &v in w {
-                peak = peak.max(v);
-                sum += drawdown_squared(v, peak);
+    map_window_chunks(data, period, |_, data, out| {
+        for_each_finite_run(data, period, |start, x| {
+            for (i, w) in x.windows(period).enumerate() {
+                let mut peak = w[0];
+                let mut sum = 0.0;
+                for &v in w {
+                    peak = peak.max(v);
+                    sum += drawdown_squared(v, peak);
+                }
+                out[start + i] = Some((sum / period as f64).sqrt());
             }
-            out[start + i + period - 1] = Some((sum / period as f64).sqrt());
-        }
-    });
-    out
+        });
+    })
 }
 
 /// Root mean square of drawdowns from each bar's trailing peak.
 pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 || period > data.len() {
-        return out;
+        return vec![None; data.len()];
     }
-    for_each_rolling_block(
-        data.len(),
-        period,
-        |i| data[i].filter(|x| x.is_finite()),
-        f64::max,
-        |i, peak| out[i] = Some(drawdown_squared(data[i].unwrap(), peak)),
-    );
-    let mut result = vec![None; data.len()];
-    for_each_rolling_block(
-        out.len(),
-        period,
-        |i| out[i],
-        |a, b| a + b,
-        |i, sum| result[i] = Some((sum / period as f64).sqrt()),
-    );
-    result
+    let drawdowns = map_window_chunks(data, period, |_, data, out| {
+        for_each_rolling_block(
+            data.len(),
+            period,
+            |i| data[i].filter(|x| x.is_finite()),
+            f64::max,
+            |i, peak| out[i + 1 - period] = Some(drawdown_squared(data[i].unwrap(), peak)),
+        );
+    });
+    map_window_chunks(&drawdowns, period, |_, data, out| {
+        for_each_rolling_block(
+            data.len(),
+            period,
+            |i| data[i],
+            |a, b| a + b,
+            |i, sum| out[i + 1 - period] = Some((sum / period as f64).sqrt()),
+        );
+    })
 }
 
 fn drawdown_squared(price: f64, peak: f64) -> f64 {
@@ -209,6 +221,17 @@ mod tests {
         assert_eq!(
             correl(&x, &y, 2),
             [None, Some(1.0), Some(0.0), None, None, Some(0.0), Some(0.0)]
+        );
+    }
+
+    #[test]
+    fn long_return_series_retain_the_previous_price_and_restart_after_gaps() {
+        let x = [Some(1.0), Some(2.0), Some(2.0), Some(4.0), None];
+        let y = [Some(1.0), Some(3.0), Some(3.0), Some(9.0), None];
+        let expected = [None, None, Some(2.0), Some(2.0), None];
+        assert_eq!(
+            beta(&x.repeat(8000), &y.repeat(8000), 2),
+            expected.repeat(8000)
         );
     }
 

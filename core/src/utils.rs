@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use std::collections::VecDeque;
 
 pub fn round_scalar(value: f64, decimal_places: u32) -> f64 {
@@ -153,6 +154,46 @@ pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f6
     data.iter()
         .flatten()
         .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
+}
+
+// Split on block boundaries so centered sums use the same operation order
+// regardless of input length or thread count.
+// Each callback gets the starting input offset, overlapping prices and
+// one output slot per complete window (excluding the warm-up).
+pub(crate) fn map_window_chunks(
+    data: &[Option<f64>],
+    period: usize,
+    compute: impl Fn(usize, &[Option<f64>], &mut [Option<f64>]) + Sync,
+) -> Vec<Option<f64>> {
+    let mut out = vec![None; data.len()];
+    if period == 0 || period > data.len() {
+        return out;
+    }
+    let results = &mut out[period - 1..];
+    if let Some(chunk) = parallel_chunk_size(results.len(), period) {
+        results
+            .par_chunks_mut(chunk)
+            .enumerate()
+            .for_each(|(i, rows)| {
+                let start = i * chunk;
+                compute(start, &data[start..start + rows.len() + period - 1], rows);
+            });
+    } else {
+        compute(0, data, results);
+    }
+    out
+}
+
+pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
+    // Keep small jobs and nested calls local, and bound duplicated warm-up work.
+    if len < 32_768
+        || alignment > len / 8
+        || rayon::current_thread_index().is_some()
+        || rayon::current_num_threads() == 1
+    {
+        return None;
+    }
+    Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
 }
 
 // A window spans a suffix of one block and a prefix of the next.

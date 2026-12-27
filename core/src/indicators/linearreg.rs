@@ -20,6 +20,10 @@ pub fn tsf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     regression(data, period, |mean, slope, mid| mean + slope * (mid + 1.0))
 }
 
+pub(super) fn regression_block_size(period: usize) -> usize {
+    period.max(256)
+}
+
 fn regression(
     data: &[Option<f64>],
     period: usize,
@@ -32,7 +36,7 @@ fn regression(
     let n = period as f64;
     let mid = (n - 1.0) / 2.0;
     let scale = 12.0 / (n * (n * n - 1.0));
-    let block_size = period.max(256);
+    let block_size = regression_block_size(period);
     for_each_finite_run(data, period, |offset, x| {
         // Recenter periodically to bound rounding drift in the rolling covariance.
         for start in (0..=x.len() - period).step_by(block_size) {

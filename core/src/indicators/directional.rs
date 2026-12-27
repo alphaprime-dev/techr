@@ -12,20 +12,34 @@ pub fn dx(
     closes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    // The common true-range denominator cancels in the ratio of the two DIs.
-    movement(highs, lows, Some(closes), period, |plus, minus| {
-        if plus + minus == 0.0 {
-            0.0
-        } else {
-            100.0 * (plus - minus).abs() / (plus + minus)
-        }
-    })
+    movement(highs, lows, Some(closes), period, dx_value)
 }
 
-fn movement(
-    highs: &[Option<f64>],
-    lows: &[Option<f64>],
-    closes: Option<&[Option<f64>]>,
+pub fn plus_dm_dense(highs: &[f64], lows: &[f64], period: usize) -> Vec<Option<f64>> {
+    movement(highs, lows, None, period, |plus, _| plus)
+}
+
+pub fn minus_dm_dense(highs: &[f64], lows: &[f64], period: usize) -> Vec<Option<f64>> {
+    movement(highs, lows, None, period, |_, minus| minus)
+}
+
+pub fn dx_dense(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Vec<Option<f64>> {
+    movement(highs, lows, Some(closes), period, dx_value)
+}
+
+fn dx_value(plus: f64, minus: f64) -> f64 {
+    // The common true-range denominator cancels in the ratio of the two DIs.
+    if plus + minus == 0.0 {
+        0.0
+    } else {
+        100.0 * (plus - minus).abs() / (plus + minus)
+    }
+}
+
+fn movement<T: Copy + Into<Option<f64>>>(
+    highs: &[T],
+    lows: &[T],
+    closes: Option<&[T]>,
     period: usize,
     output: impl Fn(f64, f64) -> f64,
 ) -> Vec<Option<f64>> {
@@ -41,10 +55,10 @@ fn movement(
     let mut prev: Option<(f64, f64)> = None;
     let (mut plus, mut minus, mut count) = (0.0, 0.0, 0);
     for i in 0..highs.len() {
-        let bar = highs[i].zip(lows[i]).filter(|(h, l)| {
+        let bar = highs[i].into().zip(lows[i].into()).filter(|(h, l)| {
             h.is_finite()
                 && l.is_finite()
-                && closes.is_none_or(|s| s[i].is_some_and(f64::is_finite))
+                && closes.is_none_or(|s| s[i].into().is_some_and(f64::is_finite))
         });
         let before = prev;
         prev = bar;
@@ -58,11 +72,16 @@ fn movement(
             minus *= decay;
         }
         let (up, down) = (h - ph, pl - l);
-        if up > down && up > 0.0 {
+        let rising = up > down && up > 0.0;
+        let falling = down > up && down > 0.0;
+        if closes.is_none() {
+            plus += if rising { up } else { 0.0 };
+            minus += if falling { down } else { 0.0 };
+        } else if rising {
             plus += up;
-        } else if down > up && down > 0.0 {
+        } else if falling {
             minus += down;
-        } else if closes.is_some() && count > period {
+        } else if count > period {
             // Equal decay preserves DX even when both movements underflow.
             out[i] = out[i - 1];
             continue;

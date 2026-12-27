@@ -1,60 +1,86 @@
-use crate::utils::{for_each_finite_run, for_each_rolling_block};
+use crate::utils::{
+    for_each_finite_run, for_each_rolling_block, map_window_chunks, parallel_chunk_size,
+};
 
 pub fn cg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 {
-        return out;
+        return vec![None; data.len()];
     }
-    for_each_finite_run(data, period, |start, x| {
-        for (i, w) in x.windows(period).enumerate() {
-            let (mut weighted, mut sum) = (0.0, 0.0);
-            for (j, &v) in w.iter().rev().enumerate() {
-                sum += v;
-                weighted += v * (j + 1) as f64;
+    map_window_chunks(data, period, |_, data, out| {
+        for_each_finite_run(data, period, |start, x| {
+            for (i, w) in x.windows(period).enumerate() {
+                let (mut weighted, mut sum) = (0.0, 0.0);
+                for (j, &v) in w.iter().rev().enumerate() {
+                    sum += v;
+                    weighted += v * (j + 1) as f64;
+                }
+                out[start + i] = Some(if sum == 0.0 {
+                    -(period as f64 + 1.0) / 2.0
+                } else {
+                    -weighted / sum
+                });
             }
-            out[start + i + period - 1] = Some(if sum == 0.0 {
-                -(period as f64 + 1.0) / 2.0
-            } else {
-                -weighted / sum
-            });
-        }
-    });
-    out
+        });
+    })
 }
 
 /// Pearson correlation with time within each window.
 pub fn cti(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 {
-        return out;
+        return vec![None; data.len()];
     }
-    let n = period as f64;
-    let time_ss = n * (n * n - 1.0) / 12.0;
-    for_each_rolling_block(
-        data.len(),
-        period,
-        |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
-        |(n, a, aa, at), (m, b, bb, bt)| {
-            let d = b - a;
-            (
-                n + m,
-                a + d * m / (n + m),
-                aa + bb + d * d * n * m / (n + m),
-                at + bt + d * n * m / 2.0,
-            )
-        },
-        |i, (_, _, ss, cov)| {
-            out[i] = Some(if ss == 0.0 {
-                0.0
-            } else {
-                cov / (ss * time_ss).sqrt()
-            })
-        },
-    );
-    out
+    map_window_chunks(data, period, |_, data, out| {
+        let n = period as f64;
+        let time_ss = n * (n * n - 1.0) / 12.0;
+        for_each_rolling_block(
+            data.len(),
+            period,
+            |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |(n, a, aa, at), (m, b, bb, bt)| {
+                let d = b - a;
+                (
+                    n + m,
+                    a + d * m / (n + m),
+                    aa + bb + d * d * n * m / (n + m),
+                    at + bt + d * n * m / 2.0,
+                )
+            },
+            |i, (_, _, ss, cov)| {
+                out[i + 1 - period] = Some(if ss == 0.0 {
+                    0.0
+                } else {
+                    cov / (ss * time_ss).sqrt()
+                })
+            },
+        );
+    })
 }
 
 pub fn fosc(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    use rayon::prelude::*;
+
+    if period < 2 || period >= data.len() {
+        return vec![None; data.len()];
+    }
+    // TSF recenters at fixed intervals from the start of each finite run.
+    let block = super::linearreg::regression_block_size(period);
+    let chunk = parallel_chunk_size(data.len() - period, block);
+    let Some(chunk) = chunk.filter(|_| data.iter().all(|x| x.is_some_and(f64::is_finite))) else {
+        return forecast_error(data, period);
+    };
+    let mut out = vec![None; data.len()];
+    out[period..]
+        .par_chunks_mut(chunk)
+        .enumerate()
+        .for_each(|(i, rows)| {
+            let start = i * chunk;
+            let prices = &data[start..start + rows.len() + period];
+            rows.copy_from_slice(&forecast_error(prices, period)[period..]);
+        });
+    out
+}
+
+fn forecast_error(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut forecast = crate::tsf(data, period);
     for i in (1..data.len()).rev() {
         forecast[i] = forecast[i - 1]
@@ -89,26 +115,40 @@ pub fn coppock(
     roc1_period: usize,
     roc2_period: usize,
 ) -> Vec<Option<f64>> {
-    if wma_period == 0 || wma_period > data.len() {
+    if wma_period == 0 {
         return vec![None; data.len()];
     }
-    let mut sum = crate::rocp(data, roc1_period);
-    for (a, b) in sum.iter_mut().zip(crate::rocp(data, roc2_period)) {
-        *a = a.zip(b).map(|(x, y)| 100.0 * (x + y));
-    }
-    crate::wma(&sum, wma_period)
+    let width = wma_period.saturating_add(roc1_period.max(roc2_period));
+    map_window_chunks(data, width, |_, data, out| {
+        let mut sum = crate::rocp(data, roc1_period);
+        for (a, b) in sum.iter_mut().zip(crate::rocp(data, roc2_period)) {
+            *a = a.zip(b).map(|(x, y)| 100.0 * (x + y));
+        }
+        out.copy_from_slice(&crate::wma(&sum, wma_period)[width - 1..]);
+    })
 }
 
 pub fn vidya(data: &[Option<f64>], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
+    let prices: Vec<_> = data.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    vidya_dense(&prices, period, cmo_period)
+}
+
+pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
     if period == 1 && cmo_period >= 2 {
-        return crate::ema(data, 1);
+        return data.iter().map(|&x| x.is_finite().then_some(x)).collect();
     }
     let mut out = vec![None; data.len()];
     if period == 0 || cmo_period < 2 || cmo_period >= data.len() {
         return out;
     }
     let alpha = 2.0 / (period as f64 + 1.0);
-    for_each_finite_run(data, cmo_period + 1, |start, x| {
+    let mut offset = 0;
+    for x in data.split(|v| !v.is_finite()) {
+        let start = offset;
+        offset += x.len() + 1;
+        if x.len() <= cmo_period {
+            continue;
+        }
         let mut avg = x[0];
         let mut total = 0.0;
         let mut last_change = 0;
@@ -131,13 +171,51 @@ pub fn vidya(data: &[Option<f64>], period: usize, cmo_period: usize) -> Vec<Opti
                 total -= (x[base + 1] - x[base]).abs();
             }
         }
-    });
+    }
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_forecast_errors_use_the_previous_bars_prediction() {
+        let prices: Vec<_> = (0..40_000)
+            .map(|i| Some(10.0 + (i % 31) as f64 / 7.0))
+            .collect();
+        let forecasts = crate::tsf(&prices, 13);
+        let errors = fosc(&prices, 13);
+        for i in 13..prices.len() {
+            let price = prices[i].unwrap();
+            assert_eq!(
+                errors[i],
+                Some(100.0 * (price - forecasts[i - 1].unwrap()) / price)
+            );
+        }
+    }
+
+    #[test]
+    fn long_linear_prices_keep_window_alignment_after_a_gap() {
+        let mut prices: Vec<_> = (1..=40_000).map(|i| Some(i as f64)).collect();
+        prices[20_000] = None;
+
+        let correlation = cti(&prices, 20);
+        let curve = coppock(&prices, 10, 11, 14);
+        let forecast = fosc(&prices, 5);
+
+        assert_eq!(&forecast[20_000..20_006], &[None; 6]);
+        assert_eq!(forecast[20_006], Some(0.0));
+        assert_eq!(&correlation[20_000..20_020], &[None; 20]);
+        assert_eq!(correlation[20_020], Some(1.0));
+        assert_eq!(correlation[39_999], Some(1.0));
+        assert_eq!(curve[20_023], None);
+        assert_eq!(
+            curve[20_024],
+            coppock(&prices[20_001..20_025], 10, 11, 14)[23]
+        );
+        assert_eq!(curve[39_999], coppock(&prices[39_976..], 10, 11, 14)[23]);
+    }
 
     #[test]
     fn oscillators_restart_after_gaps_and_preserve_flat_readings() {

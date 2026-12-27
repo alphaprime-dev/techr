@@ -994,3 +994,29 @@ def test_asymmetric_bands_and_percentiles_use_custom_parameters() -> None:
     assert result["position"].to_list() == [None, 1.0, 1.0, 1.0]
     assert result["upper"].to_list() == [None, None, None, 3.0]
     assert result["mid"].to_list() == [None, 1.0, 1.5, 2.0]
+
+
+def test_price_transforms_preserve_lags_and_zero_bases_on_dense_columns() -> None:
+    prices = pl.DataFrame({"x": [0.0, 4.0, 2.0, 8.0]})
+    result = prices.select(
+        ta.trange("x", "x", "x").alias("range"),
+        ta.rocp("x", period=2).alias("change"),
+        ta.rocr100("x", period=1).alias("ratio"),
+    )
+    assert result["range"].to_list() == [None, 4.0, 2.0, 6.0]
+    assert result["change"].to_list() == [None, None, 0.0, 1.0]
+    assert result["ratio"].to_list() == [None, 0.0, 50.0, 400.0]
+
+
+def test_price_transforms_broadcast_and_exclude_only_invalid_endpoints() -> None:
+    prices = pl.DataFrame({"x": [2.0, float("nan"), 4.0, float("inf"), 8.0]})
+    result = prices.select(
+        ta.avgprice("x", pl.lit(6), pl.lit(2), "x").alias("price"),
+        ta.medprice("x", "x").alias("median"),
+        ta.rocr("x", period=2).alias("ratio"),
+        ta.dx("x", "x", "x", period=2).alias("dx"),
+    )
+    assert result["price"].to_list() == [3.0, None, 4.0, None, 6.0]
+    assert result["median"].to_list() == [2.0, None, 4.0, None, 8.0]
+    assert result["ratio"].to_list() == [None, None, 2.0, None, 2.0]
+    assert result["dx"].to_list() == [None] * 5

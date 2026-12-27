@@ -1,4 +1,4 @@
-use crate::utils::for_each_rolling_block;
+use crate::utils::{for_each_rolling_block, map_window_chunks};
 
 pub fn avgprice(
     opens: &[Option<f64>],
@@ -6,13 +6,21 @@ pub fn avgprice(
     lows: &[Option<f64>],
     closes: &[Option<f64>],
 ) -> Vec<Option<f64>> {
-    transform([opens, highs, lows, closes], |[o, h, l, c]| {
-        (o + h + l + c) / 4.0
-    })
+    transform([opens, highs, lows, closes], 0, calc_avgprice)
+}
+
+#[inline]
+pub fn calc_avgprice([o, h, l, c]: [f64; 4]) -> f64 {
+    (o + h + l + c) / 4.0
 }
 
 pub fn medprice(highs: &[Option<f64>], lows: &[Option<f64>]) -> Vec<Option<f64>> {
-    transform([highs, lows], |[h, l]| (h + l) / 2.0)
+    transform([highs, lows], 0, calc_medprice)
+}
+
+#[inline]
+pub fn calc_medprice([h, l]: [f64; 2]) -> f64 {
+    (h + l) / 2.0
 }
 
 pub fn typprice(
@@ -20,7 +28,12 @@ pub fn typprice(
     lows: &[Option<f64>],
     closes: &[Option<f64>],
 ) -> Vec<Option<f64>> {
-    transform([highs, lows, closes], |[h, l, c]| (h + l + c) / 3.0)
+    transform([highs, lows, closes], 0, calc_typprice)
+}
+
+#[inline]
+pub fn calc_typprice([h, l, c]: [f64; 3]) -> f64 {
+    (h + l + c) / 3.0
 }
 
 pub fn wclprice(
@@ -28,26 +41,39 @@ pub fn wclprice(
     lows: &[Option<f64>],
     closes: &[Option<f64>],
 ) -> Vec<Option<f64>> {
-    transform([highs, lows, closes], |[h, l, c]| (h + l + 2.0 * c) / 4.0)
+    transform([highs, lows, closes], 0, calc_wclprice)
+}
+
+#[inline]
+pub fn calc_wclprice([h, l, c]: [f64; 3]) -> f64 {
+    (h + l + 2.0 * c) / 4.0
 }
 
 fn transform<const N: usize>(
     inputs: [&[Option<f64>]; N],
-    price: impl Fn([f64; N]) -> f64,
+    lag: usize,
+    price: impl Fn([f64; N]) -> f64 + Sync,
 ) -> Vec<Option<f64>> {
     let len = inputs[0].len();
     if inputs.iter().any(|s| s.len() != len) {
         return vec![None; len];
     }
-    (0..len)
-        .map(|i| {
+    // Only the last column is lagged (previous close or ratio denominator).
+    map_window_chunks(inputs[0], lag.saturating_add(1), |start, _, out| {
+        let cols: [_; N] = std::array::from_fn(|i| {
+            let offset = if i + 1 == N { start } else { start + lag };
+            &inputs[i][offset..offset + out.len()]
+        });
+        for (i, row) in out.iter_mut().enumerate() {
             let mut values = [0.0; N];
-            for (v, s) in values.iter_mut().zip(inputs) {
-                *v = s[i].filter(|x| x.is_finite())?;
+            let mut valid = true;
+            for (v, s) in values.iter_mut().zip(cols) {
+                *v = s[i].unwrap_or(f64::NAN);
+                valid &= v.is_finite();
             }
-            Some(price(values))
-        })
-        .collect()
+            *row = valid.then(|| price(values));
+        }
+    })
 }
 
 pub fn trange(
@@ -55,18 +81,12 @@ pub fn trange(
     lows: &[Option<f64>],
     closes: &[Option<f64>],
 ) -> Vec<Option<f64>> {
-    let mut out = vec![None; highs.len()];
-    if highs.len() != lows.len() || closes.len() != highs.len() {
-        return out;
-    }
-    for i in 1..highs.len() {
-        if let (Some(h), Some(l), Some(c)) = (highs[i], lows[i], closes[i - 1]) {
-            if h.is_finite() && l.is_finite() && c.is_finite() {
-                out[i] = Some(h.max(c) - l.min(c));
-            }
-        }
-    }
-    out
+    transform([highs, lows, closes], 1, calc_trange)
+}
+
+#[inline]
+pub fn calc_trange([h, l, c]: [f64; 3]) -> f64 {
+    h.max(c) - l.min(c)
 }
 
 pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -74,55 +94,70 @@ pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; highs.len()];
     if highs.len() != lows.len() || period < 2 {
-        return out;
+        return vec![None; highs.len()];
     }
-    for_each_rolling_block(
-        highs.len(),
-        period,
-        |i| {
-            Some((
-                highs[i].filter(|v| v.is_finite())?,
-                lows[i].filter(|v| v.is_finite())?,
-            ))
-        },
-        |(a, b), (c, d)| (a.max(c), b.min(d)),
-        |i, (h, l)| out[i] = Some((h + l) * 0.5),
-    );
-    out
+    map_window_chunks(highs, period, |start, high, out| {
+        let low = &lows[start..start + high.len()];
+        for_each_rolling_block(
+            high.len(),
+            period,
+            |i| {
+                Some((
+                    high[i].filter(|v| v.is_finite())?,
+                    low[i].filter(|v| v.is_finite())?,
+                ))
+            },
+            |(a, b), (c, d)| (a.max(c), b.min(d)),
+            |i, (h, l)| out[i + 1 - period] = Some((h + l) * 0.5),
+        );
+    })
 }
 
 pub fn rocp(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    relative(data, period, |x, y| (x - y) / y)
+    relative(data, period, calc_rocp)
+}
+
+#[inline]
+pub fn calc_rocp([x, y]: [f64; 2]) -> f64 {
+    if y == 0.0 {
+        0.0
+    } else {
+        (x - y) / y
+    }
 }
 
 pub fn rocr(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    relative(data, period, |x, y| x / y)
+    relative(data, period, calc_rocr)
+}
+
+#[inline]
+pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
+    if y == 0.0 {
+        0.0
+    } else {
+        x / y
+    }
 }
 
 pub fn rocr100(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    relative(data, period, |x, y| x / y * 100.0)
+    relative(data, period, calc_rocr100)
+}
+
+#[inline]
+pub fn calc_rocr100(prices: [f64; 2]) -> f64 {
+    calc_rocr(prices) * 100.0
 }
 
 fn relative(
     data: &[Option<f64>],
     period: usize,
-    ratio: impl Fn(f64, f64) -> f64,
+    ratio: impl Fn([f64; 2]) -> f64 + Sync,
 ) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period == 0 {
-        return out;
+        return vec![None; data.len()];
     }
-    for i in period..data.len() {
-        let (Some(x), Some(y)) = (data[i], data[i - period]) else {
-            continue;
-        };
-        if x.is_finite() && y.is_finite() {
-            out[i] = Some(if y == 0.0 { 0.0 } else { ratio(x, y) });
-        }
-    }
-    out
+    transform([data, data], period, ratio)
 }
 
 #[cfg(test)]

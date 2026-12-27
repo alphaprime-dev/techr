@@ -1,18 +1,12 @@
-use crate::utils::for_each_finite_run;
+use crate::utils::{for_each_finite_run, map_window_chunks};
 
 pub fn avgdev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
-    if period < 2 {
-        return out;
-    }
-    for_each_finite_run(data, period, |start, x| {
-        for (i, w) in x.windows(period).enumerate() {
+    distribution(data, period, |x, rows| {
+        for (row, w) in rows.iter_mut().zip(x.windows(period)) {
             let mean = w.iter().sum::<f64>() / period as f64;
-            out[start + i + period - 1] =
-                Some(w.iter().map(|v| (v - mean).abs()).sum::<f64>() / period as f64);
+            *row = Some(w.iter().map(|v| (v - mean).abs()).sum::<f64>() / period as f64);
         }
-    });
-    out
+    })
 }
 
 pub fn median(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -25,20 +19,18 @@ pub fn percentile(data: &[Option<f64>], period: usize, percentile: f64) -> Vec<O
 }
 
 fn quantile(data: &[Option<f64>], period: usize, p: Option<f64>) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
-    if period < 2 || period > data.len() || p.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
-        return out;
+    if p.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+        return vec![None; data.len()];
     }
     let rank = p.map_or(period / 2, |v| {
         ((v * period as f64 / 100.0).ceil() as usize).saturating_sub(1)
     });
     let average = p.is_none() && period.is_multiple_of(2);
-    let mut sorted = Vec::with_capacity(period);
-    for_each_finite_run(data, period, |start, x| {
-        sorted.clear();
-        sorted.extend_from_slice(&x[..period]);
+    distribution(data, period, |x, rows| {
+        let mut sorted = x[..period].to_vec();
         sorted.sort_unstable_by(f64::total_cmp);
-        for i in period - 1..x.len() {
+        for (j, row) in rows.iter_mut().enumerate() {
+            let i = j + period - 1;
             if i >= period {
                 let old = x[i - period];
                 let new = x[i];
@@ -54,34 +46,59 @@ fn quantile(data: &[Option<f64>], period: usize, p: Option<f64>) -> Vec<Option<f
                     }
                 }
             }
-            out[start + i] = Some(if average {
+            *row = Some(if average {
                 (sorted[rank] + sorted[rank - 1]) * 0.5
             } else {
                 sorted[rank]
             });
         }
-    });
-    out
+    })
 }
 
 /// Share of the preceding prices strictly below the current price, in percent.
 pub fn percentrank(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
     if period < 2 || period >= data.len() {
-        return out;
+        return vec![None; data.len()];
     }
-    for_each_finite_run(data, period + 1, |start, x| {
-        for i in period..x.len() {
-            let less = x[i - period..i].iter().filter(|&&v| v < x[i]).count();
-            out[start + i] = Some(100.0 * less as f64 / period as f64);
+    distribution(data, period + 1, |x, rows| {
+        for (row, w) in rows.iter_mut().zip(x.windows(period + 1)) {
+            let less = w[..period].iter().filter(|&&v| v < w[period]).count();
+            *row = Some(100.0 * less as f64 / period as f64);
         }
-    });
-    out
+    })
+}
+
+fn distribution(
+    data: &[Option<f64>],
+    window: usize,
+    compute: impl Fn(&[f64], &mut [Option<f64>]) + Sync,
+) -> Vec<Option<f64>> {
+    if window < 2 {
+        return vec![None; data.len()];
+    }
+    map_window_chunks(data, window, |_, input, rows| {
+        for_each_finite_run(input, window, |start, x| {
+            compute(x, &mut rows[start..start + x.len() + 1 - window]);
+        });
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_series_preserves_overlapping_windows_and_restarts_after_gaps() {
+        let mut prices: Vec<_> = (0..65_540).map(|i| Some(i as f64)).collect();
+        prices[4100] = None;
+
+        let values = median(&prices, 5);
+
+        assert_eq!(values[2054], Some(2052.0));
+        assert_eq!(&values[4100..4105], &[None; 5]);
+        assert_eq!(values[4105], Some(4103.0));
+        assert_eq!(values[65_539], Some(65_537.0));
+    }
 
     #[test]
     fn even_windows_distinguish_median_from_nearest_rank_after_a_gap() {
