@@ -2279,36 +2279,62 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
     )))
 }
 
-fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> PolarsResult<Series> {
-    use polars::export::arrow::bitmap::MutableBitmap;
-
+fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
     let mut scores = vec![f64::NAN; cols[0].len()];
-    let validity = match pattern.write_dense(cols, &mut scores) {
-        Some(warmup) => {
-            let mut mask = MutableBitmap::with_capacity(scores.len());
-            mask.extend_constant(warmup, false);
-            mask.extend_constant(scores.len() - warmup, true);
-            mask
+    if let Some(warmup) = pattern.write_dense(cols, &mut scores) {
+        return with_warmup(scores, warmup);
+    }
+    let mut validity = polars::export::arrow::bitmap::MutableBitmap::from_len_set(scores.len());
+    for (i, score) in scores.iter().enumerate() {
+        if score.is_nan() {
+            validity.set(i, false);
         }
-        None => scores.iter().map(|v| !v.is_nan()).collect(),
-    };
-    Ok(Float64Chunked::from_vec_validity("".into(), scores, Some(validity.into())).into_series())
+    }
+    Float64Chunked::from_vec_validity("".into(), scores, Some(validity.into())).into_series()
+}
+
+fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some(cols) = dense_columns(inputs) {
+        return Ok(candle_scores(pattern, cols));
+    }
+    // The candle scanner treats null and non-finite bars as identical gaps.
+    // Only materialize columns that cannot be borrowed as-is.
+    let len = inputs.iter().find(|s| s.len() != 1).map_or(1, |s| s.len());
+    let mut buffers: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
+    let mut cols: [&[f64]; 4] = [&[]; 4];
+    for ((col, buffer), input) in cols.iter_mut().zip(&mut buffers).zip(inputs) {
+        if input.len() == len {
+            if let Some(values) = input.f64().ok().and_then(|x| x.cont_slice().ok()) {
+                *col = values;
+                continue;
+            }
+        }
+        let cast = input.cast(&DataType::Float64)?;
+        let values = cast.f64()?;
+        if values.len() == 1 {
+            buffer.resize(len, values.get(0).unwrap_or(f64::NAN));
+        } else {
+            buffer.reserve(values.len());
+            for (chunk, validity) in values.data_views().zip(values.iter_validities()) {
+                let start = buffer.len();
+                buffer.extend_from_slice(chunk);
+                if let Some(valid) = validity {
+                    for i in (!valid).true_idx_iter() {
+                        buffer[start + i] = f64::NAN;
+                    }
+                }
+            }
+        }
+        *col = buffer;
+    }
+    Ok(candle_scores(pattern, cols))
 }
 
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
         #[polars_expr(output_type=Float64)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
-            if let Some(cols) = dense_columns(inputs) {
-                return candle_scores(core::CandlePattern::$pattern, cols);
-            }
-            let column = broadcast_columns(inputs);
-            Ok(option_vec_to_series(core::$name(
-                &column(&inputs[0])?,
-                &column(&inputs[1])?,
-                &column(&inputs[2])?,
-                &column(&inputs[3])?,
-            )))
+            candle_series(core::CandlePattern::$pattern, inputs)
         }
     };
 }
