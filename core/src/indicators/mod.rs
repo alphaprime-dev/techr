@@ -10,6 +10,7 @@ mod aroonosc;
 mod atr;
 mod bband;
 mod bop;
+mod candles;
 mod cci;
 mod chop;
 mod cmf;
@@ -92,6 +93,7 @@ pub use aroonosc::*;
 pub use atr::*;
 pub use bband::*;
 pub use bop::*;
+pub use candles::*;
 pub use cci::*;
 pub use chop::*;
 pub use cmf::*;
@@ -189,6 +191,36 @@ mod tests {
             let (main, following) = mama(&c, 0.5, 0.05);
             // Then
             for (name, values) in [
+                ("cdldoji", cdldoji(&o, &h, &l, &c)),
+                ("cdldragonflydoji", cdldragonflydoji(&o, &h, &l, &c)),
+                ("cdlgravestonedoji", cdlgravestonedoji(&o, &h, &l, &c)),
+                ("cdllongleggeddoji", cdllongleggeddoji(&o, &h, &l, &c)),
+                ("cdlrickshawman", cdlrickshawman(&o, &h, &l, &c)),
+                ("cdltakuri", cdltakuri(&o, &h, &l, &c)),
+                ("cdlspinningtop", cdlspinningtop(&o, &h, &l, &c)),
+                ("cdlhighwave", cdlhighwave(&o, &h, &l, &c)),
+                ("cdllongline", cdllongline(&o, &h, &l, &c)),
+                ("cdlshortline", cdlshortline(&o, &h, &l, &c)),
+                ("cdlmarubozu", cdlmarubozu(&o, &h, &l, &c)),
+                ("cdlclosingmarubozu", cdlclosingmarubozu(&o, &h, &l, &c)),
+                ("cdlbelthold", cdlbelthold(&o, &h, &l, &c)),
+                ("cdlhammer", cdlhammer(&o, &h, &l, &c)),
+                ("cdlhangingman", cdlhangingman(&o, &h, &l, &c)),
+                ("cdlinvertedhammer", cdlinvertedhammer(&o, &h, &l, &c)),
+                ("cdlshootingstar", cdlshootingstar(&o, &h, &l, &c)),
+                ("cdlengulfing", cdlengulfing(&o, &h, &l, &c)),
+                ("cdlharami", cdlharami(&o, &h, &l, &c)),
+                ("cdlharamicross", cdlharamicross(&o, &h, &l, &c)),
+                ("cdldojistar", cdldojistar(&o, &h, &l, &c)),
+                ("cdlhomingpigeon", cdlhomingpigeon(&o, &h, &l, &c)),
+                ("cdlmatchinglow", cdlmatchinglow(&o, &h, &l, &c)),
+                ("cdlsticksandwich", cdlsticksandwich(&o, &h, &l, &c)),
+                ("cdlpiercing", cdlpiercing(&o, &h, &l, &c)),
+                ("cdlonneck", cdlonneck(&o, &h, &l, &c)),
+                ("cdlinneck", cdlinneck(&o, &h, &l, &c)),
+                ("cdlthrusting", cdlthrusting(&o, &h, &l, &c)),
+                ("cdl3outside", cdl3outside(&o, &h, &l, &c)),
+                ("cdlxsidegap3methods", cdlxsidegap3methods(&o, &h, &l, &c)),
                 ("avgprice", avgprice(&o, &h, &l, &c)),
                 ("medprice", medprice(&h, &l)),
                 ("typprice", typprice(&h, &l, &c)),

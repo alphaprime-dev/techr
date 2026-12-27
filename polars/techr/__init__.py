@@ -31,6 +31,36 @@ __all__ = [
     "bop",
     "cci",
     "cci_line",
+    "cdl3outside",
+    "cdlbelthold",
+    "cdlclosingmarubozu",
+    "cdldoji",
+    "cdldojistar",
+    "cdldragonflydoji",
+    "cdlengulfing",
+    "cdlgravestonedoji",
+    "cdlhammer",
+    "cdlhangingman",
+    "cdlharami",
+    "cdlharamicross",
+    "cdlhighwave",
+    "cdlhomingpigeon",
+    "cdlinneck",
+    "cdlinvertedhammer",
+    "cdllongleggeddoji",
+    "cdllongline",
+    "cdlmarubozu",
+    "cdlmatchinglow",
+    "cdlonneck",
+    "cdlpiercing",
+    "cdlrickshawman",
+    "cdlshootingstar",
+    "cdlshortline",
+    "cdlspinningtop",
+    "cdlsticksandwich",
+    "cdltakuri",
+    "cdlthrusting",
+    "cdlxsidegap3methods",
     "cci_signal",
     "cg",
     "chop",
@@ -465,6 +495,184 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
     for zero volume.
     """
     return _register("marketfi", [high, low, volume], {})
+
+
+def cdl3outside(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdl3outside", [open, high, low, close], {})
+
+
+def cdlbelthold(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlbelthold", [open, high, low, close], {})
+
+
+def cdlclosingmarubozu(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlclosingmarubozu", [open, high, low, close], {})
+
+
+def cdldoji(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    return _register("cdldoji", [open, high, low, close], {})
+
+
+def cdldojistar(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdldojistar", [open, high, low, close], {})
+
+
+def cdldragonflydoji(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdldragonflydoji", [open, high, low, close], {})
+
+
+def cdlengulfing(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlengulfing", [open, high, low, close], {})
+
+
+def cdlgravestonedoji(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlgravestonedoji", [open, high, low, close], {})
+
+
+def cdlhammer(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlhammer", [open, high, low, close], {})
+
+
+def cdlhangingman(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlhangingman", [open, high, low, close], {})
+
+
+def cdlharami(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlharami", [open, high, low, close], {})
+
+
+def cdlharamicross(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlharamicross", [open, high, low, close], {})
+
+
+def cdlhighwave(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlhighwave", [open, high, low, close], {})
+
+
+def cdlhomingpigeon(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlhomingpigeon", [open, high, low, close], {})
+
+
+def cdlinneck(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlinneck", [open, high, low, close], {})
+
+
+def cdlinvertedhammer(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlinvertedhammer", [open, high, low, close], {})
+
+
+def cdllongleggeddoji(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdllongleggeddoji", [open, high, low, close], {})
+
+
+def cdllongline(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdllongline", [open, high, low, close], {})
+
+
+def cdlmarubozu(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlmarubozu", [open, high, low, close], {})
+
+
+def cdlmatchinglow(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlmatchinglow", [open, high, low, close], {})
+
+
+def cdlonneck(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlonneck", [open, high, low, close], {})
+
+
+def cdlpiercing(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlpiercing", [open, high, low, close], {})
+
+
+def cdlrickshawman(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlrickshawman", [open, high, low, close], {})
+
+
+def cdlshootingstar(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlshootingstar", [open, high, low, close], {})
+
+
+def cdlshortline(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlshortline", [open, high, low, close], {})
+
+
+def cdlspinningtop(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlspinningtop", [open, high, low, close], {})
+
+
+def cdlsticksandwich(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlsticksandwich", [open, high, low, close], {})
+
+
+def cdltakuri(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdltakuri", [open, high, low, close], {})
+
+
+def cdlthrusting(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlthrusting", [open, high, low, close], {})
+
+
+def cdlxsidegap3methods(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    return _register("cdlxsidegap3methods", [open, high, low, close], {})
 
 
 def avgprice(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:

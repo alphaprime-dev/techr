@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from pathlib import Path
 from typing import Callable, cast
 
@@ -90,6 +91,41 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "linearreg_intercept",
     ),
     ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
+    *(
+        (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
+        for fn in (
+            ta.cdldoji,
+            ta.cdldragonflydoji,
+            ta.cdlgravestonedoji,
+            ta.cdllongleggeddoji,
+            ta.cdlrickshawman,
+            ta.cdltakuri,
+            ta.cdlspinningtop,
+            ta.cdlhighwave,
+            ta.cdllongline,
+            ta.cdlshortline,
+            ta.cdlmarubozu,
+            ta.cdlclosingmarubozu,
+            ta.cdlbelthold,
+            ta.cdlhammer,
+            ta.cdlhangingman,
+            ta.cdlinvertedhammer,
+            ta.cdlshootingstar,
+            ta.cdlengulfing,
+            ta.cdlharami,
+            ta.cdlharamicross,
+            ta.cdldojistar,
+            ta.cdlhomingpigeon,
+            ta.cdlmatchinglow,
+            ta.cdlsticksandwich,
+            ta.cdlpiercing,
+            ta.cdlonneck,
+            ta.cdlinneck,
+            ta.cdlthrusting,
+            ta.cdl3outside,
+            ta.cdlxsidegap3methods,
+        )
+    ),
     ("avgprice", lambda: ta.avgprice("open", "high", "low", "close"), "avgprice"),
     ("medprice", lambda: ta.medprice("high", "low"), "medprice"),
     ("typprice", lambda: ta.typprice("high", "low", "close"), "typprice"),

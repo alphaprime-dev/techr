@@ -2278,3 +2278,54 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
         kwargs.cmo_period as usize,
     )))
 }
+
+macro_rules! candle_expr {
+    ($name:ident, $pattern:ident) => {
+        #[polars_expr(output_type=Float64)]
+        fn $name(inputs: &[Series]) -> PolarsResult<Series> {
+            if let Some(cols) = dense_columns(inputs) {
+                return Ok(option_vec_to_series(
+                    core::CandlePattern::$pattern.evaluate_dense(cols),
+                ));
+            }
+            let column = broadcast_columns(inputs);
+            Ok(option_vec_to_series(core::$name(
+                &column(&inputs[0])?,
+                &column(&inputs[1])?,
+                &column(&inputs[2])?,
+                &column(&inputs[3])?,
+            )))
+        }
+    };
+}
+
+candle_expr!(cdldoji, Doji);
+candle_expr!(cdldragonflydoji, DragonflyDoji);
+candle_expr!(cdlgravestonedoji, GravestoneDoji);
+candle_expr!(cdllongleggeddoji, LongLeggedDoji);
+candle_expr!(cdlrickshawman, RickshawMan);
+candle_expr!(cdltakuri, Takuri);
+candle_expr!(cdlspinningtop, SpinningTop);
+candle_expr!(cdlhighwave, HighWave);
+candle_expr!(cdllongline, LongLine);
+candle_expr!(cdlshortline, ShortLine);
+candle_expr!(cdlmarubozu, Marubozu);
+candle_expr!(cdlclosingmarubozu, ClosingMarubozu);
+candle_expr!(cdlbelthold, BeltHold);
+candle_expr!(cdlhammer, Hammer);
+candle_expr!(cdlhangingman, HangingMan);
+candle_expr!(cdlinvertedhammer, InvertedHammer);
+candle_expr!(cdlshootingstar, ShootingStar);
+candle_expr!(cdlengulfing, Engulfing);
+candle_expr!(cdlharami, Harami);
+candle_expr!(cdlharamicross, HaramiCross);
+candle_expr!(cdldojistar, DojiStar);
+candle_expr!(cdlhomingpigeon, HomingPigeon);
+candle_expr!(cdlmatchinglow, MatchingLow);
+candle_expr!(cdlsticksandwich, StickSandwich);
+candle_expr!(cdlpiercing, Piercing);
+candle_expr!(cdlonneck, OnNeck);
+candle_expr!(cdlinneck, InNeck);
+candle_expr!(cdlthrusting, Thrusting);
+candle_expr!(cdl3outside, ThreeOutside);
+candle_expr!(cdlxsidegap3methods, SideGapThreeMethods);
