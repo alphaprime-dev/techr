@@ -2280,15 +2280,19 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
 }
 
 fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> PolarsResult<Series> {
+    use polars::export::arrow::bitmap::MutableBitmap;
+
     let mut scores = vec![f64::NAN; cols[0].len()];
-    if let Some(warmup) = pattern.write_dense(cols, &mut scores) {
-        let values = Series::from_vec("".into(), scores);
-        return with_warmup(values.slice(warmup as i64, values.len() - warmup), warmup);
-    }
-    Ok(scores
-        .into_iter()
-        .map(|v| (!v.is_nan()).then_some(v))
-        .collect())
+    let validity = match pattern.write_dense(cols, &mut scores) {
+        Some(warmup) => {
+            let mut mask = MutableBitmap::with_capacity(scores.len());
+            mask.extend_constant(warmup, false);
+            mask.extend_constant(scores.len() - warmup, true);
+            mask
+        }
+        None => scores.iter().map(|v| !v.is_nan()).collect(),
+    };
+    Ok(Float64Chunked::from_vec_validity("".into(), scores, Some(validity.into())).into_series())
 }
 
 macro_rules! candle_expr {

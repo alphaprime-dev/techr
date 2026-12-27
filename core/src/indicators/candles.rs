@@ -79,54 +79,66 @@ impl CandlePattern {
         use CandlePattern::*;
         use Measure::*;
         // Thresholds use only bars before the candle being classified.
+        // Evaluate cheap independent comparisons together with & to avoid
+        // unpredictable branches on irregular price series.
         match self {
-            Doji | DragonflyDoji | GravestoneDoji | LongLeggedDoji | Takuri => {
-                scan(out, bars, 10, [Range(0)], |x, _, _, [r]| {
+            Doji | DragonflyDoji | GravestoneDoji | LongLeggedDoji | Takuri => scan(
+                out,
+                bars,
+                10,
+                || [Range(0)],
+                |x, _, _, [r]| {
                     let limit = 0.1 * r;
-                    let yes = x.body() <= limit
-                        && match self {
-                            DragonflyDoji => x.upper() < limit && x.lower() > limit,
-                            GravestoneDoji => x.lower() < limit && x.upper() > limit,
+                    let yes = (x.body() <= limit)
+                        & match self {
+                            DragonflyDoji => (x.upper() < limit) & (x.lower() > limit),
+                            GravestoneDoji => (x.lower() < limit) & (x.upper() > limit),
                             LongLeggedDoji => x.lower() > x.body() || x.upper() > x.body(),
-                            Takuri => x.upper() < limit && x.lower() > 2. * x.body(),
+                            Takuri => (x.upper() < limit) & (x.lower() > 2. * x.body()),
                             _ => true,
                         };
                     signal(yes, 100.)
-                })
-            }
+                },
+            ),
             RickshawMan => scan(
                 out,
                 bars,
                 10,
-                [Range(0), Recent(0)],
+                || [Range(0), Recent(0)],
                 |x, _, _, [r, near]| {
                     let mid = x.l + (x.h - x.l) / 2.;
                     signal(
-                        x.body() <= 0.1 * r
-                            && x.lower() > x.body()
-                            && x.upper() > x.body()
-                            && x.bottom() <= mid + 0.2 * near
-                            && x.top() >= mid - 0.2 * near,
+                        (x.body() <= 0.1 * r)
+                            & (x.lower() > x.body())
+                            & (x.upper() > x.body())
+                            & (x.bottom() <= mid + 0.2 * near)
+                            & (x.top() >= mid - 0.2 * near),
                         100.,
                     )
                 },
             ),
-            SpinningTop | HighWave => scan(out, bars, 10, [Body(0)], |x, _, _, [body]| {
-                let limit = if matches!(self, HighWave) {
-                    2. * x.body()
-                } else {
-                    x.body()
-                };
-                signal(
-                    x.body() < body && x.upper() > limit && x.lower() > limit,
-                    x.sign() * 100.,
-                )
-            }),
+            SpinningTop | HighWave => scan(
+                out,
+                bars,
+                10,
+                || [Body(0)],
+                |x, _, _, [body]| {
+                    let limit = if matches!(self, HighWave) {
+                        2. * x.body()
+                    } else {
+                        x.body()
+                    };
+                    signal(
+                        (x.body() < body) & (x.upper() > limit) & (x.lower() > limit),
+                        x.sign() * 100.,
+                    )
+                },
+            ),
             LongLine | ShortLine => scan(
                 out,
                 bars,
                 10,
-                [Body(0), Shadows],
+                || [Body(0), Shadows],
                 |x, _, _, [body, shadows]| {
                     let size = if matches!(self, LongLine) {
                         x.body() > body
@@ -134,31 +146,35 @@ impl CandlePattern {
                         x.body() < body
                     };
                     signal(
-                        size && x.upper() < shadows / 2. && x.lower() < shadows / 2.,
+                        size & (x.upper() < shadows / 2.) & (x.lower() < shadows / 2.),
                         x.sign() * 100.,
                     )
                 },
             ),
-            Marubozu | ClosingMarubozu | BeltHold => {
-                scan(out, bars, 10, [Body(0), Range(0)], |x, _, _, [body, r]| {
+            Marubozu | ClosingMarubozu | BeltHold => scan(
+                out,
+                bars,
+                10,
+                || [Body(0), Range(0)],
+                |x, _, _, [body, r]| {
                     let (opening, closing) = if x.white() {
                         (x.lower(), x.upper())
                     } else {
                         (x.upper(), x.lower())
                     };
                     signal(
-                        x.body() > body
-                            && (matches!(self, ClosingMarubozu) || opening < 0.1 * r)
-                            && (matches!(self, BeltHold) || closing < 0.1 * r),
+                        (x.body() > body)
+                            & (matches!(self, ClosingMarubozu) || opening < 0.1 * r)
+                            & (matches!(self, BeltHold) || closing < 0.1 * r),
                         x.sign() * 100.,
                     )
-                })
-            }
+                },
+            ),
             Hammer | HangingMan => scan(
                 out,
                 bars,
                 11,
-                [Body(0), Range(0), Recent(1)],
+                || [Body(0), Range(0), Recent(1)],
                 |x, p, _, [body, r, near]| {
                     let hammer = matches!(self, Hammer);
                     let position = if hammer {
@@ -167,13 +183,20 @@ impl CandlePattern {
                         x.bottom() >= p.h - 0.2 * near
                     };
                     signal(
-                        x.body() < body && x.lower() > x.body() && x.upper() < 0.1 * r && position,
+                        (x.body() < body)
+                            & (x.lower() > x.body())
+                            & (x.upper() < 0.1 * r)
+                            & position,
                         if hammer { 100. } else { -100. },
                     )
                 },
             ),
-            ShootingStar | InvertedHammer => {
-                scan(out, bars, 11, [Body(0), Range(0)], |x, p, _, [body, r]| {
+            ShootingStar | InvertedHammer => scan(
+                out,
+                bars,
+                11,
+                || [Body(0), Range(0)],
+                |x, p, _, [body, r]| {
                     let star = matches!(self, ShootingStar);
                     let gap = if star {
                         x.bottom() > p.top()
@@ -181,11 +204,11 @@ impl CandlePattern {
                         x.top() < p.bottom()
                     };
                     signal(
-                        x.body() < body && x.upper() > x.body() && x.lower() < 0.1 * r && gap,
+                        (x.body() < body) & (x.upper() > x.body()) & (x.lower() < 0.1 * r) & gap,
                         if star { -100. } else { 100. },
                     )
-                })
-            }
+                },
+            ),
             Engulfing => fixed_window(out, bars, 2, |x, p, _| {
                 let opposite = x.white() != p.white();
                 let inside = p.inside(x);
@@ -211,90 +234,110 @@ impl CandlePattern {
                     out,
                     bars,
                     11,
-                    [Body(1), second],
+                    || [Body(1), second],
                     |x, p, _, [long, short]| {
                         let limit = if matches!(self, HaramiCross) {
                             0.1 * short
                         } else {
                             short
                         };
-                        if p.body() <= long || x.body() > limit {
-                            return 0.;
-                        }
+                        let valid = !((p.body() <= long) | (x.body() > limit));
                         if matches!(self, HomingPigeon) {
-                            return signal(!p.white() && !x.white() && x.inside(p), 100.);
+                            return signal(valid & !p.white() & !x.white() & x.inside(p), 100.);
                         }
-                        if x.inside(p) {
+                        if valid & x.inside(p) {
                             -100. * p.sign()
                         } else {
                             signal(
-                                x.bottom() >= p.bottom() && x.top() <= p.top(),
+                                valid & (x.bottom() >= p.bottom()) & (x.top() <= p.top()),
                                 -80. * p.sign(),
                             )
                         }
                     },
                 )
             }
-            DojiStar => scan(out, bars, 11, [Body(1), Range(0)], |x, p, _, [long, r]| {
-                let gap = if p.white() {
-                    x.bottom() > p.top()
-                } else {
-                    x.top() < p.bottom()
-                };
-                signal(
-                    p.body() > long && x.body() <= 0.1 * r && gap,
-                    -100. * p.sign(),
-                )
-            }),
-            MatchingLow => scan(out, bars, 6, [Recent(1)], |x, p, _, [r]| {
-                signal(
-                    !x.white() && !p.white() && x.c >= p.c - 0.05 * r && x.c <= p.c + 0.05 * r,
-                    100.,
-                )
-            }),
-            StickSandwich => scan(out, bars, 7, [Recent(2)], |x, p, b, [r]| {
-                signal(
-                    !b.white()
-                        && p.white()
-                        && !x.white()
-                        && p.l > b.c
-                        && x.c >= b.c - 0.05 * r
-                        && x.c <= b.c + 0.05 * r,
-                    100.,
-                )
-            }),
-            Piercing => scan(
+            DojiStar => scan(
                 out,
                 bars,
                 11,
-                [Body(1), Body(0)],
-                |x, p, _, [long, body]| {
+                || [Body(1), Range(0)],
+                |x, p, _, [long, r]| {
+                    let gap = if p.white() {
+                        x.bottom() > p.top()
+                    } else {
+                        x.top() < p.bottom()
+                    };
                     signal(
-                        !p.white()
-                            && p.body() > long
-                            && x.white()
-                            && x.body() > body
-                            && x.o < p.l
-                            && x.c < p.o
-                            && x.c > p.c + p.body() / 2.,
+                        (p.body() > long) & (x.body() <= 0.1 * r) & gap,
+                        -100. * p.sign(),
+                    )
+                },
+            ),
+            MatchingLow => scan(
+                out,
+                bars,
+                6,
+                || [Recent(1)],
+                |x, p, _, [r]| {
+                    signal(
+                        !x.white() & !p.white() & (x.c >= p.c - 0.05 * r) & (x.c <= p.c + 0.05 * r),
                         100.,
                     )
                 },
             ),
-            OnNeck | InNeck | Thrusting => {
-                scan(out, bars, 11, [Body(1), Recent(1)], |x, p, _, [long, r]| {
+            StickSandwich => scan(
+                out,
+                bars,
+                7,
+                || [Recent(2)],
+                |x, p, b, [r]| {
+                    signal(
+                        !b.white()
+                            & p.white()
+                            & !x.white()
+                            & (p.l > b.c)
+                            & (x.c >= b.c - 0.05 * r)
+                            & (x.c <= b.c + 0.05 * r),
+                        100.,
+                    )
+                },
+            ),
+            Piercing => scan(
+                out,
+                bars,
+                11,
+                || [Body(1), Body(0)],
+                |x, p, _, [long, body]| {
+                    signal(
+                        !p.white()
+                            & (p.body() > long)
+                            & x.white()
+                            & (x.body() > body)
+                            & (x.o < p.l)
+                            & (x.c < p.o)
+                            & (x.c > p.c + p.body() / 2.),
+                        100.,
+                    )
+                },
+            ),
+            OnNeck | InNeck | Thrusting => scan(
+                out,
+                bars,
+                11,
+                || [Body(1), Recent(1)],
+                |x, p, _, [long, r]| {
                     let equal = 0.05 * r;
                     let close = match self {
-                        OnNeck => x.c >= p.l - equal && x.c <= p.l + equal,
-                        InNeck => x.c >= p.c && x.c <= p.c + equal,
-                        _ => x.c > p.c + equal && x.c <= p.c + p.body() / 2.,
+                        OnNeck => (x.c >= p.l - equal) & (x.c <= p.l + equal),
+                        InNeck => (x.c >= p.c) & (x.c <= p.c + equal),
+                        _ => (x.c > p.c + equal) & (x.c <= p.c + p.body() / 2.),
                     };
                     signal(
-                        !p.white() && p.body() > long && x.white() && x.o < p.l && close,
+                        !p.white() & (p.body() > long) & x.white() & (x.o < p.l) & close,
                         -100.,
                     )
-                })
-            }
+                },
+            ),
             ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
                 signal(
                     b.white() != p.white()
@@ -404,8 +447,6 @@ impl Measure {
     }
 }
 
-// Only patterns without rolling thresholds can restart at arbitrary chunk
-// boundaries without changing floating-point comparisons.
 fn fixed_window<O: From<f64> + Send>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
@@ -448,33 +489,89 @@ fn fixed_window<O: From<f64> + Send>(
     complete.then_some(lookback)
 }
 
-// Specialize the rolling periods and lags for each pattern.
 #[inline(always)]
-fn scan<const N: usize, O: From<f64>>(
+fn scan<const N: usize, O: From<f64> + Send>(
     out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    lookback: usize,
+    measures: impl Fn() -> [Measure; N] + Sync,
+    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64 + Sync,
+) -> Option<usize> {
+    use rayon::prelude::*;
+    if out.len() <= lookback {
+        return Some(out.len());
+    }
+    let rows = &mut out[lookback..];
+    // Skip speculative work when a short prefix already exhibits drift.
+    let parallel = crate::utils::parallel_chunk_size(rows.len(), lookback).filter(|_| {
+        let probe = rows.len().min(64);
+        scan_chunk(
+            &mut rows[..probe],
+            &read,
+            lookback,
+            measures(),
+            &classify,
+            true,
+        )
+        .is_some()
+    });
+    if let Some(size) = parallel {
+        // Small candle windows make finer-grained work sharing inexpensive.
+        let size = size.div_ceil(2);
+        let len = rows.len();
+        let status = rows
+            .par_chunks_mut(size)
+            .enumerate()
+            .map(|(i, chunk)| {
+                let start = i * size;
+                let last = start + chunk.len() == len;
+                scan_chunk(
+                    chunk,
+                    |j| read(start + j),
+                    lookback,
+                    measures(),
+                    &classify,
+                    !last,
+                )
+            })
+            .try_reduce(|| true, |a, b| Some(a & b));
+        if let Some(complete) = status {
+            return complete.then_some(lookback);
+        }
+    }
+    // A different sum at a chunk boundary can flip a strict comparison.
+    // Recompute in original order if any boundary could not be verified.
+    scan_chunk(rows, read, lookback, measures(), classify, false)?.then_some(lookback)
+}
+
+// Some reports whether every score was written. None requests a serial replay.
+#[inline(always)]
+fn scan_chunk<const N: usize, O: From<f64>>(
+    rows: &mut [O],
     read: impl Fn(usize) -> Bar,
     lookback: usize,
     measures: [Measure; N],
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64,
-) -> Option<usize> {
-    if out.len() <= lookback {
-        return Some(out.len());
-    }
-    let mut warmup = Some(lookback);
-    // The longest measure reaches eleven bars back. A power of two keeps wrapping cheap.
+    verify: bool,
+) -> Option<bool> {
+    let mut complete = true;
     const SIZE: usize = 16;
     let mut bars = [Bar::default(); SIZE];
     let mut sums = [0.; N];
     let mut count = 0;
-    for (i, row) in out.iter_mut().enumerate() {
+    let (mut prev, mut older) = (Bar::default(), Bar::default());
+    let len = rows.len() + lookback;
+    for i in 0..len {
         let b = read(i);
         if !b.is_finite() {
-            warmup = None;
+            complete = false;
             count = 0;
             sums = [0.; N];
             continue;
         }
         bars[i % SIZE] = b;
+        let (previous, second) = (prev, older);
+        (prev, older) = (b, prev);
         if count < lookback {
             for (m, sum) in measures.iter().zip(&mut sums) {
                 let end = lookback - m.lag();
@@ -486,18 +583,29 @@ fn scan<const N: usize, O: From<f64>>(
             continue;
         }
         let averages = std::array::from_fn(|j| sums[j] / measures[j].period() as f64);
-        *row = O::from(classify(
-            b,
-            bars[(i - 1) % SIZE],
-            bars[(i - 2) % SIZE],
-            averages,
-        ));
+        rows[i - lookback] = O::from(classify(b, previous, second, averages));
         for (m, sum) in measures.iter().zip(&mut sums) {
             let end = i - m.lag();
-            *sum += m.value(bars[end % SIZE]) - m.value(bars[(end - m.period()) % SIZE]);
+            *sum += m.value(match m.lag() {
+                0 => b,
+                1 => previous,
+                2 => second,
+                _ => bars[end % SIZE],
+            }) - m.value(bars[(end - m.period()) % SIZE]);
         }
     }
-    warmup
+    // Rebuild the next chunk's seed using its exact warm-up order. A gap in
+    // the overlap resets both scans at the same bar, so no sum carries over.
+    if verify && count == lookback {
+        for (m, sum) in measures.iter().zip(sums) {
+            let end = len - m.lag();
+            let seed = (end - m.period()..end).fold(0., |s, i| s + m.value(bars[i % SIZE]));
+            if seed.to_bits() != sum.to_bits() {
+                return None;
+            }
+        }
+    }
+    Some(complete)
 }
 
 #[cfg(test)]
@@ -518,6 +626,22 @@ mod tests {
         assert_eq!(&scores[10..12], &[Some(100.), Some(0.)]);
         assert_eq!(&scores[12..23], &[None; 11]);
         assert_eq!(scores[23], Some(100.));
+    }
+
+    #[test]
+    fn doji_keeps_the_serial_threshold_after_a_large_range_expires() {
+        let open = vec![Some(0.0); 40_000];
+        let mut high = vec![Some(10.0); open.len()];
+        let close = vec![Some(1.0); open.len()];
+        // A huge range absorbs the other nine terms. Re-seeding later would
+        // incorrectly restore the threshold to 1 before the next gap.
+        high[150] = Some(1e20);
+        high[30_000] = None;
+        let scores = cdldoji(&open, &high, &open, &close);
+        assert_eq!(scores[149], Some(100.));
+        assert_eq!(scores[29_999], Some(0.));
+        assert_eq!(&scores[30_000..30_011], &[None; 11]);
+        assert_eq!(scores[30_011], Some(100.));
     }
 
     #[test]
