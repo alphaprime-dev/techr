@@ -1,6 +1,6 @@
 /// Return the Chande Momentum Oscillator using Wilder-smoothed gains and losses.
 pub fn cmo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    compute(data, period)
+    compute(data.iter().map(|v| v.filter(|x| x.is_finite())), period)
 }
 
 impl super::FinitePrices<'_> {
@@ -9,43 +9,51 @@ impl super::FinitePrices<'_> {
         if period < 2 || period >= self.0.len() {
             return None;
         }
-        Some((compute(self.0, period), period))
+        Some((compute(self.0.iter().copied().map(Some), period), period))
     }
 }
 
-fn compute<T: Copy + Default + From<f64> + Into<Option<f64>>>(data: &[T], period: usize) -> Vec<T> {
-    let mut out = vec![T::default(); data.len()];
-    if period < 2 || period >= data.len() {
+fn compute<T: Default + From<f64> + Copy>(
+    rows: impl ExactSizeIterator<Item = Option<f64>>,
+    period: usize,
+) -> Vec<T> {
+    let mut out = vec![T::default(); rows.len()];
+    if period < 2 || period >= rows.len() {
         return out;
     }
-    let n = period as f64;
-    let inv = n.recip();
-    let (mut up, mut down, mut count) = (0.0, 0.0, 0);
-    for (pair, value) in data.windows(2).zip(&mut out[1..]) {
-        let (Some(a), Some(b)) = (
-            pair[0].into().filter(|v| v.is_finite()),
-            pair[1].into().filter(|v| v.is_finite()),
-        ) else {
-            (up, down, count) = (0.0, 0.0, 0);
-            continue;
-        };
-        let delta = b - a;
-        if count == period {
-            up *= n - 1.0;
-            down *= n - 1.0;
+    let inv = (period as f64).recip();
+    let scale = period as f64 - 1.;
+    let score = |up: f64, down: f64| {
+        T::from(if up + down == 0. {
+            0.
         } else {
-            count += 1;
+            100. * ((up - down) / (up + down))
+        })
+    };
+    let mut rows = rows.zip(&mut out);
+    // Seed each uninterrupted run with the first period of price changes.
+    'runs: while let Some(mut previous) = rows.find_map(|(price, _)| price) {
+        let (mut up, mut down) = (0., 0.);
+        for _ in 1..period {
+            let Some((Some(price), _)) = rows.next() else {
+                continue 'runs;
+            };
+            let delta = price - previous;
+            previous = price;
+            up += delta.max(0.);
+            down += (-delta).max(0.);
         }
-        up += delta.max(0.0);
-        down += (-delta).max(0.0);
-        if count == period {
-            up *= inv;
-            down *= inv;
-            *value = T::from(if up + down == 0.0 {
-                0.0
-            } else {
-                100.0 * ((up - down) / (up + down))
-            });
+        for (price, value) in rows.by_ref() {
+            let Some(price) = price else {
+                break;
+            };
+            let delta = price - previous;
+            previous = price;
+            up = (up + delta.max(0.)) * inv;
+            down = (down + (-delta).max(0.)) * inv;
+            *value = score(up, down);
+            up *= scale;
+            down *= scale;
         }
     }
     out

@@ -5,6 +5,7 @@
 /// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     smooth(
+        0,
         data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
         period,
         2.0 / (period as f64 + 1.0),
@@ -14,6 +15,7 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 /// Return Wilder's moving average seeded with the first full period of valid prices.
 pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     smooth(
+        0,
         data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
         period,
         1.0 / period as f64,
@@ -26,11 +28,14 @@ pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         return ema(data, period);
     }
     let lag = (period - 1) / 2;
-    let adjusted = data.iter().enumerate().map(|(i, &price)| {
-        let old = data[i.checked_sub(lag)?]?;
-        Some(2.0 * price? - old).filter(|x| x.is_finite())
-    });
-    smooth(adjusted, period, 2.0 / (period as f64 + 1.0))
+    if period > data.len() {
+        return vec![None; data.len()];
+    }
+    let adjusted = data[lag..]
+        .iter()
+        .zip(data)
+        .map(|(&price, &old)| Some(2.0 * price? - old?).filter(|x| x.is_finite()));
+    smooth(lag, adjusted, period, 2.0 / (period as f64 + 1.0))
 }
 
 impl super::FinitePrices<'_> {
@@ -40,7 +45,12 @@ impl super::FinitePrices<'_> {
             return None;
         }
         Some((
-            smooth(self.0.iter().copied().map(Some), period, 1. / period as f64),
+            smooth(
+                0,
+                self.0.iter().copied().map(Some),
+                period,
+                1. / period as f64,
+            ),
             period - 1,
         ))
     }
@@ -53,28 +63,28 @@ impl super::FinitePrices<'_> {
         if lag > self.0.len() - period {
             return None;
         }
-        let adjusted = |i: usize| 2. * self.0[i] - self.0[i - lag];
         // Overflow in the adjustment must skip an observation, just like a gap.
-        if !(lag..self.0.len()).fold(true, |ok, i| ok & adjusted(i).is_finite()) {
-            return None;
-        }
-        let values = (0..self.0.len()).map(|i| (i >= lag).then(|| adjusted(i)));
-        Some((
-            smooth(values, period, 2. / (period as f64 + 1.)),
-            lag + period - 1,
-        ))
+        let mut finite = true;
+        let values = self.0[lag..].iter().zip(self.0).map(|(&price, &old)| {
+            let adjusted = 2. * price - old;
+            finite &= adjusted.is_finite();
+            Some(adjusted)
+        });
+        let output = smooth(lag, values, period, 2. / (period as f64 + 1.));
+        finite.then_some((output, lag + period - 1))
     }
 }
 
 fn smooth<O: Default + From<f64> + Clone>(
+    offset: usize,
     data: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
     alpha: f64,
 ) -> Vec<O> {
-    if period == 1 {
+    if period == 1 && offset == 0 {
         return data.map(|v| v.map(O::from).unwrap_or_default()).collect();
     }
-    let mut result = vec![O::default(); data.len()];
+    let mut result = vec![O::default(); offset + data.len()];
     if period == 0 || period > data.len() {
         return result;
     }
@@ -90,10 +100,10 @@ fn smooth<O: Default + From<f64> + Clone>(
         return result;
     };
     let mut ema = (sum + price) / period as f64;
-    result[i] = O::from(ema);
+    result[offset + i] = O::from(ema);
     for (i, price) in rows {
         ema = price * alpha + ema * (1. - alpha);
-        result[i] = O::from(ema);
+        result[offset + i] = O::from(ema);
     }
     result
 }

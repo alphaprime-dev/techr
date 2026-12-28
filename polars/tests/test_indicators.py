@@ -65,8 +65,7 @@ CASE_TOLERANCES = {
     "stochrsi_percent_k": 1e-4,
 }
 
-# Indicators whose expected fixture length matches the input row count.
-CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("ao", lambda: ta.ao("high", "low"), "ao"),
     ("ac", lambda: ta.ac("high", "low"), "ac"),
     ("er", lambda: ta.er("close"), "er"),
@@ -102,6 +101,11 @@ CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("t3", lambda: ta.t3("close"), "t3"),
     ("mama", lambda: ta.mama("close"), "mama"),
     ("fama", lambda: ta.fama("close"), "fama"),
+]
+
+# Indicators whose expected fixture length matches the input row count.
+CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+    *TALIB_CASES,
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -632,6 +636,24 @@ TRUNCATED_CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "ichimoku_leading_span_b",
     ),
 ]
+
+
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), TALIB_CASES)
+def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
+    name: str, expr_builder: SeriesExprBuilder, expected_name: str
+) -> None:
+    df = load_ohlcv("TSLA")
+    expected = load_expected(expected_name, "TSLA")
+    first = next(i for i, value in enumerate(expected) if value is not None)
+    gap = pl.DataFrame({column: [None] for column in df.columns}, schema=df.schema)
+    prices = pl.concat([df.head(first + 1), gap, df], rechunk=False)
+
+    scores = prices.select(expr_builder().alias(name)).to_series()
+
+    assert len(scores) == prices.height
+    assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
+    assert scores[first + 1] is None
+    assert scores[-1] is not None
 
 
 @pytest.mark.parametrize("symbol", SYMBOLS)
