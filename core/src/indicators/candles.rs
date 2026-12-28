@@ -202,19 +202,12 @@ impl CandlePattern {
             ShootingStar => star::<true, _>(out, bars),
             InvertedHammer => star::<false, _>(out, bars),
             Engulfing => fixed_window(out, bars, 2, |x, p, _| {
-                let opposite = x.white() != p.white();
-                let inside = p.inside(x);
-                if opposite && inside {
-                    100. * x.sign()
-                } else if opposite
-                    && p.bottom() >= x.bottom()
-                    && p.top() <= x.top()
-                    && (p.bottom() > x.bottom() || p.top() < x.top())
-                {
-                    80. * x.sign()
-                } else {
-                    0.
-                }
+                let up = !p.white() & (x.o <= p.c) & (x.c >= p.o);
+                let down = p.white() & (x.o >= p.c) & (x.c <= p.o);
+                let strict = (x.o != p.c) & (x.c != p.o);
+                let distinct = (x.o != p.c) | (x.c != p.o);
+                let score = if strict { 100. } else { 80. };
+                signal((up | down) & distinct, if up { score } else { -score })
             }),
             Harami => scan(
                 out,
@@ -310,29 +303,16 @@ impl CandlePattern {
                 (x.c > p.c + e) & (x.c <= p.c + p.body() / 2.)
             }),
             ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
-                signal(
-                    b.white() != p.white()
-                        && b.inside(p)
-                        && if p.white() { x.c > p.c } else { x.c < p.c },
-                    p.sign() * 100.,
-                )
+                let up = !b.white() & (p.o < b.c) & (p.c > b.o) & (x.c > p.c);
+                let down = b.white() & (p.o > b.c) & (p.c < b.o) & (x.c < p.c);
+                signal(up | down, if up { 100. } else { -100. })
             }),
             SideGapThreeMethods => fixed_window(out, bars, 2, |x, p, b| {
-                let gap = if b.white() {
-                    p.bottom() > b.top()
-                } else {
-                    p.top() < b.bottom()
-                };
-                signal(
-                    b.white() == p.white()
-                        && x.white() != p.white()
-                        && gap
-                        && x.o > p.bottom()
-                        && x.o < p.top()
-                        && x.c > b.bottom()
-                        && x.c < b.top(),
-                    100. * b.sign(),
-                )
+                // An open inside the second body and a close inside the first
+                // imply the candle colors once the gap direction is fixed.
+                let up = (b.o < x.c) & (x.c < b.c) & (b.c < p.o) & (p.o < x.o) & (x.o < p.c);
+                let down = (b.o > x.c) & (x.c > b.c) & (b.c > p.o) & (p.o > x.o) & (x.o > p.c);
+                signal(up | down, if up { 100. } else { -100. })
             }),
         }
     }
@@ -581,6 +561,8 @@ fn parallel_chunks<O: Send>(
     size: usize,
     compute: impl Fn(usize, &mut [O]) -> Option<bool> + Sync,
 ) -> Option<bool> {
+    // Small candle windows make finer-grained work sharing inexpensive.
+    let size = size.div_ceil(2);
     let mut results = vec![None; rows.len().div_ceil(size)];
     rayon::in_place_scope(|scope| {
         let mut chunks = rows.chunks_mut(size).zip(&mut results);
@@ -660,8 +642,6 @@ fn scan<const N: usize, O: From<f64> + Send>(
         .is_some()
     });
     if let Some(size) = parallel {
-        // Small candle windows make finer-grained work sharing inexpensive.
-        let size = size.div_ceil(2);
         let len = rows.len();
         let status = parallel_chunks(rows, size, |start, chunk| {
             let last = start + chunk.len() == len;

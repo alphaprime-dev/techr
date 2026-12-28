@@ -507,7 +507,16 @@ def candle_patterns(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> list[pl.Expr]:
     """Return all candlestick scores for one select, named by lowercase TA-Lib function."""
-    return [_candle(name, open, high, low, close).alias(name) for name in _CANDLE_NAMES]
+    columns = (open, high, low, close)
+    if all(type(column) is str for column in columns):
+        # Keep cached aliases independent of changes to the returned list.
+        return list(_named_candles(*columns))
+    return [_candle(name, *columns).alias(name) for name in _CANDLE_NAMES]
+
+
+@lru_cache(maxsize=4)
+def _named_candles(*columns: IntoExpr) -> tuple[pl.Expr, ...]:
+    return tuple(_candle(name, *columns).alias(name) for name in _CANDLE_NAMES)
 
 
 @lru_cache(maxsize=128)
