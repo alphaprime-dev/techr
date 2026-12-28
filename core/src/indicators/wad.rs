@@ -19,20 +19,22 @@ pub fn wad_iter<'a, T: Copy + Into<Option<f64>>>(
 ) -> impl Iterator<Item = Option<f64>> + 'a {
     let mut total = 0.0;
     let mut previous = None;
-    (0..highs.len().min(lows.len().min(closes.len()))).map(move |i| {
-        let current = closes[i].into().filter(|x| x.is_finite());
-        let before = previous;
-        previous = current;
-        let close = current?;
-        let high = highs[i].into().filter(|x| x.is_finite())?;
-        let low = lows[i].into().filter(|x| x.is_finite())?;
-        if let Some(prev) = before {
+    highs
+        .iter()
+        .zip(lows)
+        .zip(closes)
+        .map(move |((&h, &l), &c)| {
+            let current = c.into().filter(|x| x.is_finite());
+            let before = std::mem::replace(&mut previous, current);
+            let close = current?;
+            let high = h.into().filter(|x| x.is_finite())?;
+            let low = l.into().filter(|x| x.is_finite())?;
+            let prev = before.unwrap_or(close);
             if close > prev {
                 total += close - low.min(prev);
             } else if close < prev {
                 total += close - high.max(prev);
             }
-        }
-        Some(total)
-    })
+            Some(total)
+        })
 }

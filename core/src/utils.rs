@@ -19,6 +19,18 @@ pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -
     out
 }
 
+pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
+    // Keep small jobs and nested calls local, and bound duplicated warm-up work.
+    if len < 32_768
+        || alignment > len / 8
+        || rayon::current_thread_index().is_some()
+        || rayon::current_num_threads() == 1
+    {
+        return None;
+    }
+    Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
+}
+
 pub fn round_scalar(value: f64, decimal_places: u32) -> f64 {
     let factor = 10.0f64.powi(decimal_places as i32);
     (value * factor).round() / factor
