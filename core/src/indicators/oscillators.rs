@@ -350,29 +350,62 @@ mod tests {
         assert_eq!(curve[39_999], coppock(&prices[39_976..], 10, 11, 14)[23]);
     }
 
+    const PRICES: [Option<f64>; 7] = [
+        Some(1.),
+        Some(2.),
+        Some(4.),
+        None,
+        Some(2.),
+        Some(2.),
+        Some(2.),
+    ];
     #[test]
-    fn oscillators_restart_after_gaps_and_preserve_flat_readings() {
-        let x = [
-            Some(1.0),
-            Some(2.0),
-            Some(4.0),
-            None,
-            Some(2.0),
-            Some(2.0),
-            Some(2.0),
-        ];
-        for (values, first, flat) in [
-            (cg(&x, 3), -11.0 / 7.0, -2.0),
-            (cti(&x, 3), 3.0_f64.sqrt() * 1.5 / 7.0_f64.sqrt(), 0.0),
-            (fosc(&x, 2), 25.0, 0.0),
-            (vhf(&x, 2), 2.0 / 3.0, 0.0),
-            (coppock(&x, 1, 1, 2), 400.0, 0.0),
-            (vidya(&x, 3, 2), 2.75, 2.0),
-        ] {
-            assert_eq!(&values[..2], &[None; 2]);
-            assert!((values[2].unwrap() - first).abs() < 1e-10);
-            assert_eq!(&values[3..6], &[None; 3]);
-            assert_eq!(values[6], Some(flat));
-        }
+    fn cg_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = cg(&PRICES, 3);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (-11. / 7.)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(-2.)]);
+        assert_eq!(cg(&[Some(0.); 3], 3)[2], Some(-2.));
+    }
+
+    #[test]
+    fn cti_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = cti(&PRICES, 3);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (3.0_f64.sqrt() * 1.5 / 7.0_f64.sqrt())).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(0.)]);
+    }
+
+    #[test]
+    fn fosc_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = fosc(&PRICES, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (25.)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(0.)]);
+        assert_eq!(fosc(&[Some(1.), Some(2.), Some(0.)], 2)[2], Some(0.));
+    }
+
+    #[test]
+    fn vhf_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = vhf(&PRICES, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (2. / 3.)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(0.)]);
+    }
+
+    #[test]
+    fn coppock_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = coppock(&PRICES, 1, 1, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (400.)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(0.)]);
+    }
+
+    #[test]
+    fn vidya_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = vidya(&PRICES, 3, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (2.75)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(2.)]);
     }
 }

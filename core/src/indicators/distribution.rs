@@ -148,30 +148,67 @@ mod tests {
         assert_eq!(values[65_539], Some(65_537.0));
     }
 
+    const DATA: [Option<f64>; 9] = [
+        Some(8.),
+        Some(2.),
+        Some(2.),
+        Some(4.),
+        None,
+        Some(1.),
+        Some(3.),
+        Some(2.),
+        Some(4.),
+    ];
     #[test]
-    fn even_windows_distinguish_median_from_nearest_rank_after_a_gap() {
-        let data = [
-            Some(8.0),
-            Some(2.0),
-            Some(2.0),
-            Some(4.0),
-            None,
-            Some(1.0),
-            Some(3.0),
-            Some(2.0),
-            Some(4.0),
-        ];
-        for (values, first, last) in [
-            (median(&data, 4), 3.0, 2.5),
-            (percentile(&data, 4, 50.0), 2.0, 2.0),
-        ] {
-            assert_eq!(&values[..3], &[None; 3]);
-            assert_eq!(values[3], Some(first));
-            assert_eq!(&values[4..8], &[None; 4]);
-            assert_eq!(values[8], Some(last));
-        }
-        assert_eq!(percentrank(&data, 3)[3], Some(200.0 / 3.0));
-        assert_eq!(percentrank(&data, 3)[8], Some(100.0));
-        assert_eq!(avgdev(&data, 4)[8], Some(1.0));
+    fn median_averages_both_middle_values() {
+        assert_eq!(
+            median(&DATA, 4),
+            [
+                None,
+                None,
+                None,
+                Some(3.),
+                None,
+                None,
+                None,
+                None,
+                Some(2.5)
+            ]
+        );
+    }
+
+    #[test]
+    fn percentile_uses_the_nearest_rank_for_even_windows() {
+        assert_eq!(
+            percentile(&DATA, 4, 50.),
+            [None, None, None, Some(2.), None, None, None, None, Some(2.)]
+        );
+    }
+
+    #[test]
+    fn avgdev_recomputes_the_mean_after_a_gap() {
+        assert_eq!(
+            avgdev(&DATA, 4),
+            [None, None, None, Some(2.), None, None, None, None, Some(1.)]
+        );
+    }
+
+    #[test]
+    fn percentrank_requires_three_prior_values() {
+        assert_eq!(
+            percentrank(&DATA, 3),
+            [
+                None,
+                None,
+                None,
+                Some(200. / 3.),
+                None,
+                None,
+                None,
+                None,
+                Some(100.)
+            ]
+        );
+        assert_eq!(percentrank(&[Some(2.); 4], 3)[3], Some(0.));
     }
 }

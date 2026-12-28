@@ -230,36 +230,39 @@ fn drawdown_squared(price: f64, peak: f64) -> f64 {
 mod tests {
     use super::*;
 
+    const X: [Option<f64>; 7] = [
+        Some(1.),
+        Some(2.),
+        Some(2.),
+        None,
+        Some(4.),
+        Some(4.),
+        Some(4.),
+    ];
+    const Y: [Option<f64>; 7] = [
+        Some(1.),
+        Some(3.),
+        Some(3.),
+        Some(2.),
+        Some(1.),
+        Some(1.),
+        Some(2.),
+    ];
     #[test]
-    fn paired_windows_require_returns_for_beta_and_recover_after_gaps() {
-        let x = [
-            Some(1.0),
-            Some(2.0),
-            Some(2.0),
-            None,
-            Some(4.0),
-            Some(4.0),
-            Some(4.0),
-        ];
-        let y = [
-            Some(1.0),
-            Some(3.0),
-            Some(3.0),
-            Some(2.0),
-            Some(1.0),
-            Some(1.0),
-            Some(2.0),
-        ];
+    fn beta_needs_two_returns_after_a_gap_and_handles_a_flat_base() {
         assert_eq!(
-            beta(&x, &y, 2),
-            [None, None, Some(2.0), None, None, None, Some(0.0)]
-        );
-        assert_eq!(
-            correl(&x, &y, 2),
-            [None, Some(1.0), Some(0.0), None, None, Some(0.0), Some(0.0)]
+            beta(&X, &Y, 2),
+            [None, None, Some(2.), None, None, None, Some(0.)]
         );
     }
 
+    #[test]
+    fn correl_recovers_after_a_gap_and_returns_zero_for_flat_prices() {
+        assert_eq!(
+            correl(&X, &Y, 2),
+            [None, Some(1.), Some(0.), None, None, Some(0.), Some(0.)]
+        );
+    }
     #[test]
     fn long_return_series_retain_the_previous_price_and_restart_after_gaps() {
         let x = [Some(1.0), Some(2.0), Some(2.0), Some(4.0), None];
@@ -278,28 +281,72 @@ mod tests {
     }
 
     #[test]
-    fn flat_bands_have_zero_width_and_neutral_position() {
-        let x = [Some(1.0), None, Some(4.0), Some(4.0)];
-        assert_eq!(var(&x, 2), [None, None, None, Some(0.0)]);
-        assert_eq!(bbw(&x, 2, 2.0, 2.0), [None, None, None, Some(0.0)]);
-        assert_eq!(percentb(&x, 2, 2.0, 2.0), [None, None, None, Some(0.5)]);
+    fn var_divides_by_the_full_window_size_and_recovers_after_a_gap() {
+        assert_eq!(
+            var(&X, 2),
+            [None, Some(0.25), Some(0.), None, None, Some(0.), Some(0.)]
+        );
     }
 
     #[test]
-    fn rolling_drawdowns_retain_the_peak_before_the_current_window() {
-        let x = [
-            Some(10.0),
-            Some(5.0),
-            Some(5.0),
-            None,
-            Some(2.0),
-            Some(2.0),
-            Some(2.0),
-        ];
-        assert_eq!(ulcer(&x, 2)[2], Some(0.0));
-        let values = ulcer_roll(&x, 2);
-        assert_eq!(&values[..2], &[None; 2]);
-        assert_eq!(values[2], Some(1250.0_f64.sqrt()));
-        assert_eq!(&values[3..], &[None, None, None, Some(0.0)]);
+    fn bbw_returns_zero_for_a_zero_mean_or_flat_prices() {
+        let x = [Some(-1.), Some(1.), None, Some(4.), Some(4.)];
+        assert_eq!(bbw(&x, 2, 2., 2.), [None, Some(0.), None, None, Some(0.)]);
+    }
+
+    #[test]
+    fn percentb_returns_the_midpoint_for_coincident_bands() {
+        assert_eq!(
+            percentb(&X, 2, 2., 2.),
+            [
+                None,
+                Some(0.75),
+                Some(0.5),
+                None,
+                None,
+                Some(0.5),
+                Some(0.5)
+            ]
+        );
+    }
+    const PEAK: [Option<f64>; 7] = [
+        Some(10.),
+        Some(5.),
+        Some(5.),
+        None,
+        Some(2.),
+        Some(2.),
+        Some(2.),
+    ];
+    #[test]
+    fn ulcer_discards_the_peak_outside_the_window() {
+        assert_eq!(
+            ulcer(&PEAK, 2),
+            [
+                None,
+                Some(1250.0_f64.sqrt()),
+                Some(0.),
+                None,
+                None,
+                Some(0.),
+                Some(0.)
+            ]
+        );
+    }
+
+    #[test]
+    fn ulcer_roll_retains_the_previous_peak_and_restarts_after_a_gap() {
+        assert_eq!(
+            ulcer_roll(&PEAK, 2),
+            [
+                None,
+                None,
+                Some(1250.0_f64.sqrt()),
+                None,
+                None,
+                None,
+                Some(0.)
+            ]
+        );
     }
 }

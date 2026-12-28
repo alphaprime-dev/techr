@@ -138,10 +138,9 @@ fn accumulate<O: From<f64> + Default + Copy>(
             continue;
         };
         count += 1;
-        if count >= period {
-            plus *= decay;
-            minus *= decay;
-        }
+        let factor = if count >= period { decay } else { 1. };
+        plus *= factor;
+        minus *= factor;
         let (up, down) = (h - ph, pl - l);
         let rising = (up > down) & (up > 0.0);
         let falling = (down > up) & (down > 0.0);
@@ -175,37 +174,45 @@ mod tests {
         assert_eq!(dx(&x, &x, &x, 2)[1199], Some(100.0));
     }
 
+    const HIGH: [Option<f64>; 7] = [
+        Some(3.),
+        Some(4.),
+        Some(5.),
+        None,
+        Some(3.),
+        Some(3.),
+        Some(3.),
+    ];
+    const LOW: [Option<f64>; 7] = [
+        Some(2.),
+        Some(1.),
+        Some(1.),
+        None,
+        Some(2.),
+        Some(1.),
+        Some(1.),
+    ];
     #[test]
-    fn equal_up_and_down_moves_cancel_and_a_gap_restarts_smoothing() {
-        let h = [
-            Some(3.0),
-            Some(4.0),
-            Some(5.0),
-            None,
-            Some(3.0),
-            Some(3.0),
-            Some(3.0),
-        ];
-        let l = [
-            Some(2.0),
-            Some(1.0),
-            Some(1.0),
-            None,
-            Some(2.0),
-            Some(1.0),
-            Some(1.0),
-        ];
+    fn plus_dm_cancels_tied_moves_and_restarts_wilder_smoothing() {
         assert_eq!(
-            plus_dm(&h, &l, 2),
-            [None, Some(0.0), Some(1.0), None, None, Some(0.0), Some(0.0)]
+            plus_dm(&HIGH, &LOW, 2),
+            [None, Some(0.), Some(1.), None, None, Some(0.), Some(0.)]
         );
+    }
+
+    #[test]
+    fn minus_dm_cancels_tied_moves_and_returns_positive_magnitudes() {
         assert_eq!(
-            minus_dm(&h, &l, 1),
-            [None, Some(0.0), Some(0.0), None, None, Some(1.0), Some(0.0)]
+            minus_dm(&HIGH, &LOW, 1),
+            [None, Some(0.), Some(0.), None, None, Some(1.), Some(0.)]
         );
+    }
+
+    #[test]
+    fn dx_requires_two_moves_after_a_gap() {
         assert_eq!(
-            dx(&h, &l, &h, 2),
-            [None, None, Some(100.0), None, None, None, Some(100.0)]
+            dx(&HIGH, &LOW, &HIGH, 2),
+            [None, None, Some(100.), None, None, None, Some(100.)]
         );
     }
 }

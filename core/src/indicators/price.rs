@@ -189,28 +189,85 @@ fn relative(
 mod tests {
     use super::*;
 
+    const H: [Option<f64>; 5] = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+    const L: [Option<f64>; 5] = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
     #[test]
-    fn price_transforms_preserve_missing_bars_and_true_range_includes_overnight_moves() {
-        let h = [Some(4.0), Some(9.0), None, Some(4.0)];
-        let l = [Some(2.0), Some(8.0), Some(2.0), Some(2.0)];
-        assert_eq!(trange(&h, &l, &l), [None, Some(7.0), None, Some(2.0)]);
-        assert_eq!(midprice(&h, &l, 2), [None, Some(5.5), None, None]);
-        for values in [
-            avgprice(&l, &h, &l, &l),
-            medprice(&h, &l),
-            typprice(&h, &l, &l),
-            wclprice(&h, &l, &l),
-        ] {
-            assert_eq!(values[2], None);
-            assert_eq!(values[0], values[3]);
-        }
+    fn avgprice_preserves_zero_and_skips_a_missing_high() {
+        assert_eq!(
+            avgprice(&L, &H, &L, &L),
+            [Some(2.5), Some(8.25), None, Some(2.5), Some(0.)]
+        );
     }
 
     #[test]
-    fn ratios_use_only_the_two_endpoints_and_return_zero_for_a_zero_base() {
-        let data = [Some(0.0), Some(2.0), None, Some(4.0), Some(3.0)];
-        assert_eq!(rocp(&data, 2), [None, None, None, Some(1.0), None]);
-        assert_eq!(rocr(&data, 1)[1], Some(0.0));
-        assert_eq!(rocr100(&data, 2)[3], Some(200.0));
+    fn medprice_preserves_zero_and_skips_a_missing_high() {
+        assert_eq!(
+            medprice(&H, &L),
+            [Some(3.), Some(8.5), None, Some(3.), Some(0.)]
+        );
+    }
+
+    #[test]
+    fn typprice_preserves_zero_and_skips_a_missing_high() {
+        assert_eq!(
+            typprice(&H, &L, &L),
+            [Some(8. / 3.), Some(25. / 3.), None, Some(8. / 3.), Some(0.)]
+        );
+    }
+
+    #[test]
+    fn wclprice_preserves_zero_and_skips_a_missing_high() {
+        assert_eq!(
+            wclprice(&H, &L, &L),
+            [Some(2.5), Some(8.25), None, Some(2.5), Some(0.)]
+        );
+    }
+
+    #[test]
+    fn trange_includes_overnight_moves_and_uses_the_previous_close() {
+        assert_eq!(
+            trange(&H, &L, &L),
+            [None, Some(7.), None, Some(2.), Some(2.)]
+        );
+    }
+
+    #[test]
+    fn midprice_requires_a_full_pair_of_bars_after_a_gap() {
+        assert_eq!(midprice(&H, &L, 2), [None, Some(5.5), None, None, Some(2.)]);
+    }
+
+    #[test]
+    fn midpoint_discards_expired_extremes_and_restarts_after_a_gap() {
+        let x = [Some(10.), Some(2.), Some(4.), None, Some(-2.), Some(2.)];
+        assert_eq!(
+            midpoint(&x, 2),
+            [None, Some(6.), Some(3.), None, None, Some(0.)]
+        );
+    }
+    const PRICES: [Option<f64>; 6] = [Some(0.), Some(2.), Some(3.), None, Some(6.), Some(8.)];
+
+    #[test]
+    fn rocp_uses_only_endpoints_and_returns_zero_for_a_zero_base() {
+        assert_eq!(
+            rocp(&PRICES, 2),
+            [None, None, Some(0.), None, Some(1.), None]
+        );
+    }
+
+    #[test]
+    fn rocr_uses_only_endpoints_and_returns_zero_for_a_zero_base() {
+        assert_eq!(
+            rocr(&PRICES, 2),
+            [None, None, Some(0.), None, Some(2.), None]
+        );
+    }
+
+    #[test]
+    fn rocr100_uses_only_endpoints_and_returns_zero_for_a_zero_base() {
+        assert_eq!(
+            rocr100(&PRICES, 2),
+            [None, None, Some(0.), None, Some(200.), None]
+        );
     }
 }
