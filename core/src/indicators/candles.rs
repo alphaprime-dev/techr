@@ -574,13 +574,34 @@ fn doji<O: From<f64> + Send>(
     )
 }
 
+// Let the calling thread score the first chunk while Rayon handles the rest.
+// Keep each boundary check separate so a failed check always forces a replay.
+fn parallel_chunks<O: Send>(
+    rows: &mut [O],
+    size: usize,
+    compute: impl Fn(usize, &mut [O]) -> Option<bool> + Sync,
+) -> Option<bool> {
+    let mut results = vec![None; rows.len().div_ceil(size)];
+    rayon::in_place_scope(|scope| {
+        let mut chunks = rows.chunks_mut(size).zip(&mut results);
+        let (first, result) = chunks.next().unwrap();
+        let compute = &compute;
+        for (i, (chunk, slot)) in chunks.enumerate() {
+            scope.spawn(move |_| *slot = compute((i + 1) * size, chunk));
+        }
+        *result = compute(0, first);
+    });
+    results
+        .into_iter()
+        .try_fold(true, |all, valid| Some(all & valid?))
+}
+
 fn fixed_window<O: From<f64> + Send>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
     classify: impl Fn(Bar, Bar, Bar) -> f64 + Sync,
 ) -> Option<usize> {
-    use rayon::prelude::*;
     if out.len() <= lookback {
         return Some(out.len());
     }
@@ -606,10 +627,7 @@ fn fixed_window<O: From<f64> + Send>(
         complete
     };
     let complete = if let Some(size) = crate::utils::parallel_chunk_size(rows.len(), lookback) {
-        rows.par_chunks_mut(size)
-            .enumerate()
-            .map(|(i, chunk)| compute(i * size, chunk))
-            .reduce(|| true, |a, b| a & b)
+        parallel_chunks(rows, size, |start, chunk| Some(compute(start, chunk)))?
     } else {
         compute(0, rows)
     };
@@ -624,7 +642,6 @@ fn scan<const N: usize, O: From<f64> + Send>(
     measures: impl Fn() -> [Measure; N] + Sync,
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64 + Sync,
 ) -> Option<usize> {
-    use rayon::prelude::*;
     if out.len() <= lookback {
         return Some(out.len());
     }
@@ -646,22 +663,17 @@ fn scan<const N: usize, O: From<f64> + Send>(
         // Small candle windows make finer-grained work sharing inexpensive.
         let size = size.div_ceil(2);
         let len = rows.len();
-        let status = rows
-            .par_chunks_mut(size)
-            .enumerate()
-            .map(|(i, chunk)| {
-                let start = i * size;
-                let last = start + chunk.len() == len;
-                scan_chunk(
-                    chunk,
-                    |j| read(start + j),
-                    lookback,
-                    measures(),
-                    &classify,
-                    !last,
-                )
-            })
-            .try_reduce(|| true, |a, b| Some(a & b));
+        let status = parallel_chunks(rows, size, |start, chunk| {
+            let last = start + chunk.len() == len;
+            scan_chunk(
+                chunk,
+                |j| read(start + j),
+                lookback,
+                measures(),
+                &classify,
+                !last,
+            )
+        });
         if let Some(complete) = status {
             return complete.then_some(lookback);
         }

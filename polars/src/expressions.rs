@@ -2284,13 +2284,10 @@ fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
     if let Some(warmup) = pattern.write_dense(cols, &mut scores) {
         return with_warmup(scores, warmup);
     }
-    let mut validity = polars::export::arrow::bitmap::MutableBitmap::from_len_set(scores.len());
-    for (i, score) in scores.iter().enumerate() {
-        if score.is_nan() {
-            validity.set(i, false);
-        }
-    }
-    Float64Chunked::from_vec_validity("".into(), scores, Some(validity.into())).into_series()
+    let validity = polars::export::arrow::bitmap::Bitmap::from_trusted_len_iter(
+        scores.iter().map(|score| !score.is_nan()),
+    );
+    Float64Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
 }
 
 fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {

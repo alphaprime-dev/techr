@@ -9,29 +9,7 @@ from .types import IntoExpr
 
 LIB = Path(__file__).resolve().parent
 
-__all__ = [
-    "ac",
-    "ad",
-    "adr",
-    "adx",
-    "adxr",
-    "alma",
-    "ao",
-    "apo",
-    "aroon_down",
-    "aroon_up",
-    "aroonosc",
-    "atr",
-    "avgdev",
-    "avgprice",
-    "bband_lower",
-    "bband_middle",
-    "bband_upper",
-    "bbw",
-    "beta",
-    "bop",
-    "cci",
-    "cci_line",
+_CANDLE_NAMES = (
     "cdl3outside",
     "cdlbelthold",
     "cdlclosingmarubozu",
@@ -62,6 +40,33 @@ __all__ = [
     "cdltakuri",
     "cdlthrusting",
     "cdlxsidegap3methods",
+)
+
+__all__ = [
+    "ac",
+    "ad",
+    "adr",
+    "adx",
+    "adxr",
+    "alma",
+    "ao",
+    "apo",
+    "aroon_down",
+    "aroon_up",
+    "aroonosc",
+    "atr",
+    "avgdev",
+    "avgprice",
+    "bband_lower",
+    "bband_middle",
+    "bband_upper",
+    "bbw",
+    "beta",
+    "bop",
+    "candle_patterns",
+    "cci",
+    "cci_line",
+    *_CANDLE_NAMES,
     "cci_signal",
     "cg",
     "chop",
@@ -496,6 +501,13 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
     for zero volume.
     """
     return _register("marketfi", [high, low, volume], {})
+
+
+def candle_patterns(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> list[pl.Expr]:
+    """Return all candlestick scores for one select, named by lowercase TA-Lib function."""
+    return [_candle(name, open, high, low, close).alias(name) for name in _CANDLE_NAMES]
 
 
 @lru_cache(maxsize=128)
