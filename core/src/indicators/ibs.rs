@@ -8,9 +8,7 @@ pub fn ibs(
     if highs.len() != lows.len() || highs.len() != closes.len() {
         return vec![None; highs.len()];
     }
-    (0..highs.len())
-        .map(|i| calc_ibs(highs[i]?, lows[i]?, closes[i]?))
-        .collect()
+    crate::utils::map_bars(highs.len(), |i| calc_ibs(highs[i]?, lows[i]?, closes[i]?))
 }
 
 /// Compute one [`ibs`] value.

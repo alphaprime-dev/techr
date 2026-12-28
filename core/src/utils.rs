@@ -1,5 +1,24 @@
 use std::collections::VecDeque;
 
+pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -> Vec<Option<f64>> {
+    use rayon::prelude::*;
+    const BLOCK: usize = 2048;
+    if len < 32_768 || rayon::current_thread_index().is_some() || rayon::current_num_threads() == 1
+    {
+        return (0..len).map(calc).collect();
+    }
+    let mut out = vec![None; len];
+    out.par_chunks_mut(BLOCK)
+        .enumerate()
+        .for_each(|(block, rows)| {
+            let start = block * BLOCK;
+            for (i, row) in rows.iter_mut().enumerate() {
+                *row = calc(start + i);
+            }
+        });
+    out
+}
+
 pub fn round_scalar(value: f64, decimal_places: u32) -> f64 {
     let factor = 10.0f64.powi(decimal_places as i32);
     (value * factor).round() / factor

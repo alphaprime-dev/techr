@@ -51,9 +51,13 @@ fn run(
         if i < period {
             continue;
         }
-        // Subtracting the last move can leave a residual on a flat window.
+        // A flat window has unit efficiency and no outgoing movement.
+        // Reset any rounding residual and skip the ratio and subtraction.
         if last_change <= i - period {
             volatility = 0.0;
+            previous = update(x[i], previous, 1., 0.);
+            emit(i, previous);
+            continue;
         }
         let delta = x[i] - x[i - period];
         let change = delta.abs();

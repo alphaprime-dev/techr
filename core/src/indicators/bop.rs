@@ -9,9 +9,9 @@ pub fn bop(
     if [highs, lows, closes].iter().any(|s| s.len() != opens.len()) {
         return vec![None; opens.len()];
     }
-    (0..opens.len())
-        .map(|i| calc_bop(opens[i]?, highs[i]?, lows[i]?, closes[i]?))
-        .collect()
+    crate::utils::map_bars(opens.len(), |i| {
+        calc_bop(opens[i]?, highs[i]?, lows[i]?, closes[i]?)
+    })
 }
 
 /// Compute one [`bop`] value.
