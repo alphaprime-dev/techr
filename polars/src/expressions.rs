@@ -1366,6 +1366,23 @@ fn dense_columns<const N: usize>(inputs: &[Series]) -> Option<[&[f64]; N]> {
     Some(cols)
 }
 
+fn dense_price<const N: usize>(
+    columns: [&[f64]; N],
+    calc: impl Fn([f64; N]) -> f64,
+) -> Option<Series> {
+    // Keep the arithmetic loop vectorizable, falling back for non-finite bars.
+    if !columns
+        .iter()
+        .all(|col| col.iter().fold(true, |ok, x| ok & x.is_finite()))
+    {
+        return None;
+    }
+    let values: Vec<f64> = (0..columns[0].len())
+        .map(|i| calc(columns.map(|col| col[i])))
+        .collect();
+    Some(Series::from_vec("".into(), values))
+}
+
 #[polars_expr(output_type=Float64)]
 fn bop(inputs: &[Series]) -> PolarsResult<Series> {
     if let Some([o, h, l, c]) = dense_columns(inputs) {
@@ -1424,6 +1441,15 @@ fn fama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn ao(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
     if let Some([h, l]) = dense_columns(inputs) {
+        if let (Some(high), Some(low)) = (core::FinitePrices::new(h), core::FinitePrices::new(l)) {
+            if let Some((values, warmup)) = high.ao(
+                &low,
+                kwargs.fast_period as usize,
+                kwargs.slow_period as usize,
+            ) {
+                return Ok(with_warmup(values, warmup));
+            }
+        }
         return Ok(option_vec_to_series(core::ao_slices(
             h,
             l,
@@ -1443,6 +1469,16 @@ fn ao(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn ac(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
     if let Some([h, l]) = dense_columns(inputs) {
+        if let (Some(high), Some(low)) = (core::FinitePrices::new(h), core::FinitePrices::new(l)) {
+            if let Some((values, warmup)) = high.ac(
+                &low,
+                kwargs.fast_period as usize,
+                kwargs.slow_period as usize,
+                kwargs.signal_period as usize,
+            ) {
+                return Ok(with_warmup(values, warmup));
+            }
+        }
         return Ok(option_vec_to_series(core::ac_slices(
             h,
             l,
@@ -1525,6 +1561,9 @@ fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn rvol(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([x]) = dense_columns(inputs) {
+        return Ok(core::rvol_iter(x, kwargs.period as usize).collect());
+    }
     Ok(option_vec_to_series(core::rvol(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1546,6 +1585,9 @@ fn pvt(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn ibs(inputs: &[Series]) -> PolarsResult<Series> {
     if let Some([h, l, c]) = dense_columns(inputs) {
+        if let Some(series) = dense_price([h, l, c], core::ibs_finite) {
+            return Ok(series);
+        }
         return Ok((0..h.len())
             .map(|i| core::calc_ibs(h[i], l[i], c[i]))
             .collect());
@@ -1632,6 +1674,14 @@ fn dpo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn tsi(inputs: &[Series], kwargs: TsiKwargs) -> PolarsResult<Series> {
+    if let Some([x]) = dense_columns(inputs) {
+        return Ok(core::tsi_iter(
+            x,
+            kwargs.first_period as usize,
+            kwargs.second_period as usize,
+        )
+        .collect());
+    }
     Ok(option_vec_to_series(core::tsi(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.first_period as usize,
@@ -1653,6 +1703,9 @@ fn cmou(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn marketfi(inputs: &[Series]) -> PolarsResult<Series> {
     if let Some([h, l, v]) = dense_columns(inputs) {
+        if let Some(series) = dense_price([h, l, v], core::marketfi_finite) {
+            return Ok(series);
+        }
         return Ok((0..h.len())
             .map(|i| core::calc_marketfi(h[i], l[i], v[i]))
             .collect());
