@@ -188,9 +188,21 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
 pub(crate) trait WindowValue:
     Copy + Sync + Send + Default + From<f64> + Into<Option<f64>>
 {
+    fn finite(self) -> Option<f64>;
 }
-impl WindowValue for f64 {}
-impl WindowValue for Option<f64> {}
+impl WindowValue for f64 {
+    // Dense callers validate the full input before computing overlapping windows.
+    #[inline]
+    fn finite(self) -> Option<f64> {
+        Some(self)
+    }
+}
+impl WindowValue for Option<f64> {
+    #[inline]
+    fn finite(self) -> Option<f64> {
+        self.filter(|x| x.is_finite())
+    }
+}
 
 pub(crate) fn finite_window(columns: &[&[f64]], period: usize) -> bool {
     period > 0

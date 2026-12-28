@@ -111,7 +111,9 @@ pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> V
 
 /// Compute [`midprice`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<f64>> {
-    (period >= 2 && crate::utils::finite_window(&[highs, lows], period))
+    let columns = [highs, lows];
+    let count = if std::ptr::eq(highs, lows) { 1 } else { 2 };
+    (period >= 2 && crate::utils::finite_window(&columns[..count], period))
         .then(|| midrange(highs, lows, period))
 }
 
@@ -124,12 +126,7 @@ fn midrange<T: crate::utils::WindowValue>(highs: &[T], lows: &[T], period: usize
         for_each_rolling_block(
             high.len(),
             period,
-            |i| {
-                Some((
-                    high[i].into().filter(|v| v.is_finite())?,
-                    low[i].into().filter(|v| v.is_finite())?,
-                ))
-            },
+            |i| Some((high[i].finite()?, low[i].finite()?)),
             |(a, b), (c, d)| (a.max(c), b.min(d)),
             |i, (h, l)| out[i + 1 - period] = T::from((h + l) * 0.5),
         );

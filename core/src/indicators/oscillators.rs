@@ -39,7 +39,7 @@ fn time_correlation<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         for_each_rolling_block(
             data.len(),
             period,
-            |i| Some((1.0, data[i].into().filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |i| Some((1.0, data[i].finite()?, 0.0, 0.0)),
             |(n, a, aa, at), (m, b, bb, bt)| {
                 let d = b - a;
                 (
@@ -119,8 +119,8 @@ fn high_low_ratio<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         data.len(),
         period,
         |i| {
-            let x = data[i].into().filter(|v| v.is_finite())?;
-            let prev = data[i.checked_sub(1)?].into().filter(|v| v.is_finite())?;
+            let x = data[i].finite()?;
+            let prev = data[i.checked_sub(1)?].finite()?;
             Some((x, x, (x - prev).abs()))
         },
         |(a, b, c), (d, e, f)| (a.max(d), b.min(e), c + f),

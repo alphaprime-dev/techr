@@ -19,7 +19,7 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         for_each_rolling_block(
             data.len(),
             period,
-            |i| Some((1.0, data[i].into().filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |i| Some((1.0, data[i].finite()?, 0.0, 0.0)),
             |(n, a, sum, squares), (m, b, other, other_squares)| {
                 let d = b - a;
                 (
@@ -127,11 +127,11 @@ fn paired<T: WindowValue>(first: &[T], second: &[T], period: usize, returns: boo
     }
     map_window_chunks(first, period, |start, data, out| {
         let read = |s: &[T], i: usize| {
-            let value = s[i].into().filter(|v| v.is_finite())?;
+            let value = s[i].finite()?;
             if !returns {
                 return Some(value);
             }
-            let prev = s[i.checked_sub(1)?].into().filter(|v| v.is_finite())?;
+            let prev = s[i.checked_sub(1)?].finite()?;
             Some(if prev == 0.0 {
                 0.0
             } else {
