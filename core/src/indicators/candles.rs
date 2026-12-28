@@ -592,24 +592,20 @@ fn fixed_window<O: From<f64> + Send>(
     }
     let rows = &mut out[lookback..];
     let compute = |start: usize, chunk: &mut [O]| {
-        let mut valid = 0;
-        let mut complete = true;
+        let mut ready_at = lookback;
         let (mut prev, mut older) = (Bar::default(), Bar::default());
         for i in 0..chunk.len() + lookback {
             let b = read(start + i);
-            if b.is_finite() {
-                if valid >= lookback {
-                    chunk[i - lookback] = O::from(classify(b, prev, older));
-                }
-                valid += 1;
-            } else {
-                valid = 0;
-                complete = false;
+            if !b.is_finite() {
+                ready_at = i + lookback + 1;
+            }
+            if i >= ready_at {
+                chunk[i - lookback] = O::from(classify(b, prev, older));
             }
             older = prev;
             prev = b;
         }
-        complete
+        ready_at == lookback
     };
     let complete = if let Some(size) = crate::utils::parallel_chunk_size(rows.len(), lookback) {
         parallel_chunks(rows, size, |start, chunk| Some(compute(start, chunk)))?
@@ -680,58 +676,58 @@ fn scan_chunk<const N: usize, O: From<f64>>(
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64,
     verify: bool,
 ) -> Option<bool> {
-    let mut complete = true;
+    let mut ready_at = lookback;
     const SIZE: usize = 16;
-    let mut bars = [Bar::default(); SIZE];
+    let mut values = [[0.; N]; SIZE];
     let mut sums = [0.; N];
-    let mut count = 0;
+
     let (mut prev, mut older) = (Bar::default(), Bar::default());
     let len = rows.len() + lookback;
     for i in 0..len {
         let b = read(i);
         if !b.is_finite() {
-            complete = false;
-            count = 0;
+            ready_at = i + lookback + 1;
             sums = [0.; N];
             continue;
         }
-        bars[i % SIZE] = b;
+        // Apply the lag once, so every rolling window ends at the same index.
+        let current = std::array::from_fn(|j| {
+            let m = measures[j];
+            m.value(match m.lag() {
+                0 => b,
+                1 => prev,
+                2 => older,
+                _ => unreachable!("candle measures use at most two prior bars"),
+            })
+        });
+        values[i % SIZE] = current;
         let (previous, second) = (prev, older);
         (prev, older) = (b, prev);
-        if count < lookback {
-            for (m, sum) in measures.iter().zip(&mut sums) {
-                let end = lookback - m.lag();
-                if (end - m.period()..end).contains(&count) {
-                    *sum += m.value(b);
+        if i < ready_at {
+            for (j, (m, sum)) in measures.iter().zip(&mut sums).enumerate() {
+                if i >= ready_at - m.period() {
+                    *sum += current[j];
                 }
             }
-            count += 1;
             continue;
         }
         let averages = std::array::from_fn(|j| sums[j] / measures[j].period() as f64);
         rows[i - lookback] = O::from(classify(b, previous, second, averages));
-        for (m, sum) in measures.iter().zip(&mut sums) {
-            let end = i - m.lag();
-            *sum += m.value(match m.lag() {
-                0 => b,
-                1 => previous,
-                2 => second,
-                _ => bars[end % SIZE],
-            }) - m.value(bars[(end - m.period()) % SIZE]);
+        for (j, (m, sum)) in measures.iter().zip(&mut sums).enumerate() {
+            *sum += current[j] - values[(i - m.period()) % SIZE][j];
         }
     }
     // Rebuild the next chunk's seed using its exact warm-up order. A gap in
     // the overlap resets both scans at the same bar, so no sum carries over.
-    if verify && count == lookback {
-        for (m, sum) in measures.iter().zip(sums) {
-            let end = len - m.lag();
-            let seed = (end - m.period()..end).fold(0., |s, i| s + m.value(bars[i % SIZE]));
+    if verify && len >= ready_at {
+        for (j, (m, sum)) in measures.iter().zip(sums).enumerate() {
+            let seed = (len - m.period()..len).fold(0., |s, i| s + values[i % SIZE][j]);
             if seed.to_bits() != sum.to_bits() {
                 return None;
             }
         }
     }
-    Some(complete)
+    Some(ready_at == lookback)
 }
 
 #[cfg(test)]
@@ -768,6 +764,21 @@ mod tests {
         assert_eq!(scores[29_999], Some(0.));
         assert_eq!(&scores[30_000..30_011], &[None; 11]);
         assert_eq!(scores[30_011], Some(100.));
+    }
+
+    #[test]
+    fn stick_sandwich_uses_only_the_five_ranges_before_the_pattern_after_a_gap() {
+        let open = [5., 5., 5., 5., 5., 5., 5., 5., 4., 5.].map(Some);
+        let close = [5., 5., 5., 5., 5., 5., 5., 3., 6., 3.1].map(Some);
+        let low = [4., 4., 4., 4., 4., 4., 4., 3., 4., 3.].map(Some);
+        let mut high = [100., 5., 5., 5., 5., 5., 5., 100., 6., 5.].map(Some);
+        high[1] = None;
+        let scores = cdlsticksandwich(&open, &high, &low, &close);
+        assert_eq!(scores[..9], [None; 9]);
+        assert_eq!(scores[9], Some(0.));
+
+        high[2] = Some(15.);
+        assert_eq!(cdlsticksandwich(&open, &high, &low, &close)[9], Some(100.));
     }
 
     #[test]
