@@ -210,25 +210,23 @@ impl CandlePattern {
                     )
                 },
             ),
-            Marubozu | ClosingMarubozu | BeltHold => scan(
-                out,
-                bars,
-                10,
-                || [Body(0), Range(0)],
-                |x, _, _, [body, r]| {
-                    let (opening, closing) = if x.white() {
-                        (x.lower(), x.upper())
-                    } else {
-                        (x.upper(), x.lower())
-                    };
-                    signal(
-                        (x.body() > body)
-                            & (matches!(self, ClosingMarubozu) || opening < 0.1 * r)
-                            & (matches!(self, BeltHold) || closing < 0.1 * r),
-                        x.sign() * 100.,
-                    )
-                },
-            ),
+            Marubozu => marubozu(out, bars, |x, limit| {
+                (x.upper() < limit) & (x.lower() < limit)
+            }),
+            ClosingMarubozu => marubozu(out, bars, |x, limit| {
+                if x.white() {
+                    x.upper() < limit
+                } else {
+                    x.lower() < limit
+                }
+            }),
+            BeltHold => marubozu(out, bars, |x, limit| {
+                if x.white() {
+                    x.lower() < limit
+                } else {
+                    x.upper() < limit
+                }
+            }),
             Hammer | HangingMan => scan(
                 out,
                 bars,
@@ -283,38 +281,30 @@ impl CandlePattern {
                     0.
                 }
             }),
-            Harami | HaramiCross | HomingPigeon => {
-                let second = if matches!(self, HaramiCross) {
-                    Range(0)
-                } else {
-                    Body(0)
-                };
-                scan(
-                    out,
-                    bars,
-                    11,
-                    || [Body(1), second],
-                    |x, p, _, [long, short]| {
-                        let limit = if matches!(self, HaramiCross) {
-                            0.1 * short
-                        } else {
-                            short
-                        };
-                        let valid = !((p.body() <= long) | (x.body() > limit));
-                        if matches!(self, HomingPigeon) {
-                            return signal(valid & !p.white() & !x.white() & x.inside(p), 100.);
-                        }
-                        if valid & x.inside(p) {
-                            -100. * p.sign()
-                        } else {
-                            signal(
-                                valid & (x.bottom() >= p.bottom()) & (x.top() <= p.top()),
-                                -80. * p.sign(),
-                            )
-                        }
-                    },
-                )
-            }
+            Harami => scan(
+                out,
+                bars,
+                11,
+                || [Body(1), Body(0)],
+                |x, p, _, [long, short]| harami(x, p, long, short),
+            ),
+            HaramiCross => scan(
+                out,
+                bars,
+                11,
+                || [Body(1), Range(0)],
+                |x, p, _, [long, range]| harami(x, p, long, 0.1 * range),
+            ),
+            HomingPigeon => scan(
+                out,
+                bars,
+                11,
+                || [Body(1), Body(0)],
+                |x, p, _, [long, short]| {
+                    let valid = !((p.body() <= long) | (x.body() > short));
+                    signal(valid & !p.white() & !x.white() & x.inside(p), 100.)
+                },
+            ),
             DojiStar => scan(
                 out,
                 bars,
@@ -379,24 +369,11 @@ impl CandlePattern {
                     )
                 },
             ),
-            OnNeck | InNeck | Thrusting => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Recent(1)],
-                |x, p, _, [long, r]| {
-                    let equal = 0.05 * r;
-                    let close = match self {
-                        OnNeck => (x.c >= p.l - equal) & (x.c <= p.l + equal),
-                        InNeck => (x.c >= p.c) & (x.c <= p.c + equal),
-                        _ => (x.c > p.c + equal) & (x.c <= p.c + p.body() / 2.),
-                    };
-                    signal(
-                        !p.white() & (p.body() > long) & x.white() & (x.o < p.l) & close,
-                        -100.,
-                    )
-                },
-            ),
+            OnNeck => neck(out, bars, |x, p, e| (x.c >= p.l - e) & (x.c <= p.l + e)),
+            InNeck => neck(out, bars, |x, p, e| (x.c >= p.c) & (x.c <= p.c + e)),
+            Thrusting => neck(out, bars, |x, p, e| {
+                (x.c > p.c + e) & (x.c <= p.c + p.body() / 2.)
+            }),
             ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
                 signal(
                     b.white() != p.white()
@@ -504,6 +481,51 @@ impl Measure {
             _ => b.h - b.l,
         }
     }
+}
+
+#[inline(always)]
+fn neck<O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    close: impl Fn(Bar, Bar, f64) -> bool + Sync,
+) -> Option<usize> {
+    scan(
+        out,
+        read,
+        11,
+        || [Measure::Body(1), Measure::Recent(1)],
+        |x, p, _, [long, r]| {
+            signal(
+                !p.white() & (p.body() > long) & x.white() & (x.o < p.l) & close(x, p, 0.05 * r),
+                -100.,
+            )
+        },
+    )
+}
+
+#[inline(always)]
+fn marubozu<O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    shadows: impl Fn(Bar, f64) -> bool + Sync,
+) -> Option<usize> {
+    scan(
+        out,
+        read,
+        10,
+        || [Measure::Body(0), Measure::Range(0)],
+        |x, _, _, [body, r]| signal((x.body() > body) & shadows(x, 0.1 * r), x.sign() * 100.),
+    )
+}
+
+#[inline]
+fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> f64 {
+    let valid = !((p.body() <= long) | (x.body() > limit));
+    let score = if x.inside(p) { -100. } else { -80. };
+    signal(
+        valid & (x.bottom() >= p.bottom()) & (x.top() <= p.top()),
+        score * p.sign(),
+    )
 }
 
 // Choose the shadow test once per scan so each bar only evaluates its own pattern.
