@@ -106,6 +106,16 @@ patterns! {
     cdlxsidegap3methods => SideGapThreeMethods,
 }
 
+trait Score: From<f64> + Send {
+    const DENSE: bool;
+}
+impl Score for f64 {
+    const DENSE: bool = true;
+}
+impl Score for Option<f64> {
+    const DENSE: bool = false;
+}
+
 impl CandlePattern {
     /// Evaluate contiguous OHLC columns. Missing or non-finite bars restart warm-up.
     pub fn evaluate_dense(self, columns: [&[f64]; 4]) -> Vec<Option<f64>> {
@@ -126,7 +136,7 @@ impl CandlePattern {
         out
     }
 
-    fn write<T: Copy + Into<Option<f64>> + Sync, O: From<f64> + Send>(
+    fn write<T: Copy + Into<Option<f64>> + Sync, O: Score>(
         self,
         columns: [&[T]; 4],
         out: &mut [O],
@@ -134,11 +144,17 @@ impl CandlePattern {
         if columns.iter().any(|x| x.len() != out.len()) {
             return None;
         }
-        let bars = |i: usize| Bar {
-            o: columns[0][i].into().unwrap_or(f64::NAN),
-            h: columns[1][i].into().unwrap_or(f64::NAN),
-            l: columns[2][i].into().unwrap_or(f64::NAN),
-            c: columns[3][i].into().unwrap_or(f64::NAN),
+        let bars = |i: usize| match (
+            columns[0][i].into(),
+            columns[1][i].into(),
+            columns[2][i].into(),
+            columns[3][i].into(),
+        ) {
+            (Some(o), Some(h), Some(l), Some(c)) => Bar { o, h, l, c },
+            _ => Bar {
+                o: f64::NAN,
+                ..Bar::default()
+            },
         };
         use CandlePattern::*;
         use Measure::*;
@@ -409,7 +425,7 @@ impl Measure {
 }
 
 #[inline(always)]
-fn spinning_top<const HIGH_WAVE: bool, O: From<f64> + Send>(
+fn spinning_top<const HIGH_WAVE: bool, O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
 ) -> Option<usize> {
@@ -429,7 +445,7 @@ fn spinning_top<const HIGH_WAVE: bool, O: From<f64> + Send>(
     )
 }
 
-fn line<const LONG: bool, O: From<f64> + Send>(
+fn line<const LONG: bool, O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
 ) -> Option<usize> {
@@ -453,7 +469,7 @@ fn line<const LONG: bool, O: From<f64> + Send>(
     )
 }
 
-fn hammer<const HAMMER: bool, O: From<f64> + Send>(
+fn hammer<const HAMMER: bool, O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
 ) -> Option<usize> {
@@ -477,7 +493,7 @@ fn hammer<const HAMMER: bool, O: From<f64> + Send>(
     )
 }
 
-fn star<const STAR: bool, O: From<f64> + Send>(
+fn star<const STAR: bool, O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
 ) -> Option<usize> {
@@ -501,7 +517,7 @@ fn star<const STAR: bool, O: From<f64> + Send>(
     )
 }
 
-fn neck<O: From<f64> + Send>(
+fn neck<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     close: impl Fn(Bar, Bar, f64) -> bool + Sync,
@@ -521,7 +537,7 @@ fn neck<O: From<f64> + Send>(
 }
 
 #[inline(always)]
-fn marubozu<O: From<f64> + Send>(
+fn marubozu<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     shadows: impl Fn(Bar, f64) -> bool + Sync,
@@ -547,7 +563,7 @@ fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> f64 {
 
 // Choose the shadow test once per scan so each bar only evaluates its own pattern.
 #[inline(always)]
-fn doji<O: From<f64> + Send>(
+fn doji<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     shadows: impl Fn(Bar, f64) -> bool + Sync,
@@ -588,7 +604,7 @@ fn parallel_chunks<O: Send>(
         .try_fold(true, |all, valid| Some(all & valid?))
 }
 
-fn fixed_window<O: From<f64> + Send>(
+fn fixed_window<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
@@ -623,7 +639,7 @@ fn fixed_window<O: From<f64> + Send>(
 }
 
 #[inline(always)]
-fn scan<const N: usize, O: From<f64> + Send>(
+fn scan<const N: usize, O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
@@ -675,7 +691,7 @@ fn scan<const N: usize, O: From<f64> + Send>(
 
 // Some reports whether every score was written. None requests a serial replay.
 #[inline(always)]
-fn scan_chunk<const N: usize, O: From<f64>>(
+fn scan_chunk<const N: usize, O: Score>(
     rows: &mut [O],
     read: impl Fn(usize) -> Bar,
     lookback: usize,
@@ -720,7 +736,14 @@ fn scan_chunk<const N: usize, O: From<f64>>(
         }
         let averages = std::array::from_fn(|j| sums[j] / measures[j].period() as f64);
         for (j, (m, sum)) in measures.iter().zip(&mut sums).enumerate() {
-            *sum += current[j] - values[(i - m.period()) % SIZE][j];
+            // Re-reading one dense range or body avoids carrying a ring buffer.
+            // Nullable inputs would need to check all four columns a second time.
+            let expired = if N == 1 && m.lag() == 0 && O::DENSE {
+                m.value(read(i - m.period()))
+            } else {
+                values[(i - m.period()) % SIZE][j]
+            };
+            *sum += current[j] - expired;
         }
         rows[i - lookback] = O::from(classify(b, previous, second, averages));
     }
