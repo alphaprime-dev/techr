@@ -5,7 +5,7 @@ pub fn stddev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
-pub(super) fn for_each_mean_stddev<T: Copy + Into<Option<f64>>>(
+pub(super) fn for_each_mean_stddev<T: crate::utils::WindowValue>(
     data: &[T],
     period: usize,
     mut write: impl FnMut(usize, f64, f64),
@@ -15,12 +15,7 @@ pub(super) fn for_each_mean_stddev<T: Copy + Into<Option<f64>>>(
     crate::utils::for_each_rolling_block(
         data.len(),
         period,
-        |i| {
-            data[i]
-                .into()
-                .filter(|v| v.is_finite())
-                .map(|v| (1.0, v, 0.0, v))
-        },
+        |i| data[i].finite().map(|v| (1.0, v, 0.0, v)),
         |(n, mean_a, ss_a, sum_a), (m, mean_b, ss_b, sum_b)| {
             let delta = mean_b - mean_a;
             let weight = m / (n + m);

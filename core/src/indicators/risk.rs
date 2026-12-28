@@ -38,13 +38,12 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
 
 /// Return Bollinger Band width as a percentage of the moving average, or zero for a zero mean.
 pub fn bbw(data: &[Option<f64>], period: usize, dev_up: f64, dev_down: f64) -> Vec<Option<f64>> {
-    bands(data, period, dev_up, dev_down, band_width)
+    bands(data, period, dev_up, dev_down, band_width, |_| true)
 }
 
 /// Compute [`bbw`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn bbw_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
-    (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
-        .then(|| bands(data, period, up, down, band_width))
+    bands_dense(data, period, up, down, band_width)
 }
 
 fn band_width(_: f64, mean: f64, width: f64) -> f64 {
@@ -62,13 +61,12 @@ pub fn percentb(
     dev_up: f64,
     dev_down: f64,
 ) -> Vec<Option<f64>> {
-    bands(data, period, dev_up, dev_down, band_position)
+    bands(data, period, dev_up, dev_down, band_position, |_| true)
 }
 
 /// Compute [`percentb`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn percentb_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
-    (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
-        .then(|| bands(data, period, up, down, band_position))
+    bands_dense(data, period, up, down, band_position)
 }
 
 fn band_position(distance: f64, _: f64, width: f64) -> f64 {
@@ -79,17 +77,43 @@ fn band_position(distance: f64, _: f64, width: f64) -> f64 {
     }
 }
 
+fn bands_dense(
+    data: &[f64],
+    period: usize,
+    up: f64,
+    down: f64,
+    project: impl Fn(f64, f64, f64) -> f64 + Sync,
+) -> Option<Vec<f64>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if period < 2 || period > data.len() || !up.is_finite() || !down.is_finite() {
+        return None;
+    }
+    let invalid = AtomicBool::new(false);
+    let values = bands(data, period, up, down, project, |chunk| {
+        let valid = finite_window(&[chunk], period);
+        if !valid {
+            invalid.store(true, Ordering::Relaxed);
+        }
+        valid
+    });
+    (!invalid.into_inner()).then_some(values)
+}
+
 fn bands<T: WindowValue>(
     data: &[T],
     period: usize,
     up: f64,
     down: f64,
     project: impl Fn(f64, f64, f64) -> f64 + Sync,
+    valid: impl Fn(&[T]) -> bool + Sync,
 ) -> Vec<T> {
     if period < 2 || !up.is_finite() || !down.is_finite() {
         return vec![T::default(); data.len()];
     }
     map_window_chunks(data, period, |_, data, out| {
+        if !valid(data) {
+            return;
+        }
         for_each_mean_stddev(data, period, |i, mean, dev| {
             out[i + 1 - period] = T::from(project(
                 data[i].into().unwrap() - mean + down * dev,
@@ -286,6 +310,19 @@ mod tests {
             var(&X, 2),
             [None, Some(0.25), Some(0.), None, None, Some(0.), Some(0.)]
         );
+    }
+
+    #[test]
+    fn dense_bands_reject_a_nonfinite_price_at_the_end_of_a_long_series() {
+        let mut prices = vec![2.; 40_013];
+        assert_eq!(bbw_dense(&prices, 20, 2., 2.).unwrap().last(), Some(&0.));
+        assert_eq!(
+            percentb_dense(&prices, 20, 2., 2.).unwrap().last(),
+            Some(&0.5)
+        );
+        *prices.last_mut().unwrap() = f64::INFINITY;
+        assert!(bbw_dense(&prices, 20, 2., 2.).is_none());
+        assert!(percentb_dense(&prices, 20, 2., 2.).is_none());
     }
 
     #[test]

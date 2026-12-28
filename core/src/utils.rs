@@ -267,17 +267,18 @@ pub(crate) fn for_each_rolling_block<T: Copy>(
         if let Some(value) = suffix {
             write(end, value);
         }
+        let count = period.min(len - end);
         let mut prefix = None;
-        for j in 1..period.min(len - end) {
-            let next = value(end + j);
-            prefix = if j == 1 {
-                next
-            } else {
-                prefix.zip(next).map(|(a, b)| combine(a, b))
+        for (j, &suffix) in suffixes[..count].iter().enumerate().skip(1) {
+            // Every remaining window includes this row.
+            let Some(next) = value(end + j) else {
+                break;
             };
-            if let (Some(a), Some(b)) = (suffixes[j], prefix) {
-                write(end + j, combine(a, b));
+            let current = prefix.map_or(next, |prev| combine(prev, next));
+            if let Some(left) = suffix {
+                write(end + j, combine(left, current));
             }
+            prefix = Some(current);
         }
     }
 }
