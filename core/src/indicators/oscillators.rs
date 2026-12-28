@@ -151,29 +151,37 @@ pub fn coppock(
 
 /// Return the Variable Index Dynamic Average with smoothing scaled by absolute price efficiency.
 pub fn vidya(data: &[Option<f64>], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
-    let prices: Vec<_> = data.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    vidya_dense(&prices, period, cmo_period)
+    vidya_values(data, period, cmo_period)
 }
 
 /// Compute [`vidya`] on contiguous inputs.
 pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
+    vidya_values(data, period, cmo_period)
+}
+
+fn vidya_values<T: Copy + Into<Option<f64>>>(
+    data: &[T],
+    period: usize,
+    cmo_period: usize,
+) -> Vec<Option<f64>> {
     if period == 1 && cmo_period >= 2 {
-        return data.iter().map(|&x| x.is_finite().then_some(x)).collect();
+        return data
+            .iter()
+            .map(|&x| x.into().filter(|v| v.is_finite()))
+            .collect();
     }
     let mut out = vec![None; data.len()];
     if period == 0 || cmo_period < 2 || cmo_period >= data.len() {
         return out;
     }
-    let alpha = 2.0 / (period as f64 + 1.0);
-    let mut offset = 0;
-    for x in data.split(|v| !v.is_finite()) {
-        let start = offset;
-        offset += x.len() + 1;
-        if x.len() <= cmo_period {
-            continue;
-        }
-        vidya_run(x, cmo_period, alpha, |i, v| out[start + i] = Some(v));
-    }
+    let alpha = 2. / (period as f64 + 1.);
+    vidya_run(
+        data,
+        cmo_period,
+        alpha,
+        |v| v.into().filter(|x| x.is_finite()),
+        |i, v| out[i] = Some(v),
+    );
     out
 }
 
@@ -259,34 +267,55 @@ impl super::FinitePrices<'_> {
             return None;
         }
         let mut out = vec![0.; self.0.len()];
-        vidya_run(self.0, cmo_period, 2.0 / (period as f64 + 1.0), |i, v| {
-            out[i] = v
-        });
+        vidya_run(
+            self.0,
+            cmo_period,
+            2.0 / (period as f64 + 1.0),
+            Some,
+            |i, v| out[i] = v,
+        );
         Some((out, cmo_period))
     }
 }
 
-fn vidya_run(x: &[f64], cmo_period: usize, alpha: f64, mut emit: impl FnMut(usize, f64)) {
-    let mut avg = x[0];
-    let mut total = 0.0;
-    let mut last_change = 0;
-    for i in 1..x.len() {
-        let change = (x[i] - x[i - 1]).abs();
-        if change != 0.0 {
+fn vidya_run<T: Copy + Into<Option<f64>>>(
+    data: &[T],
+    cmo_period: usize,
+    alpha: f64,
+    price: impl Fn(T) -> Option<f64>,
+    mut emit: impl FnMut(usize, f64),
+) {
+    let (mut avg, mut total, mut prev) = (0., 0., 0.);
+    let (mut start, mut last_change) = (0, 0);
+    for (i, &value) in data.iter().enumerate() {
+        let Some(x) = price(value) else {
+            start = i + 1;
+            continue;
+        };
+        if i == start {
+            avg = x;
+            total = 0.;
+            prev = x;
+            continue;
+        }
+        let change = (x - prev).abs();
+        prev = x;
+        if change != 0. {
             last_change = i;
         }
-        let base = i.saturating_sub(cmo_period);
+        let base = i.saturating_sub(cmo_period).max(start);
         total += change;
         if last_change <= base {
-            total = 0.0;
+            total = 0.;
         }
-        if total > 0.0 {
-            let weight = alpha * ((x[i] - x[base]).abs() / total).min(1.0);
-            avg += weight * (x[i] - avg);
+        let old = data[base].into().unwrap();
+        if total > 0. {
+            let weight = alpha * ((x - old).abs() / total).min(1.);
+            avg += weight * (x - avg);
         }
-        if i >= cmo_period {
+        if i - start >= cmo_period {
             emit(i, avg);
-            total -= (x[base + 1] - x[base]).abs();
+            total -= (data[base + 1].into().unwrap() - old).abs();
         }
     }
 }

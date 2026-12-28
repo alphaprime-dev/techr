@@ -1,4 +1,4 @@
-use crate::utils::{for_each_rolling_block, map_window_chunks};
+use crate::utils::{for_each_rolling_block, map_window_chunks, WindowValue};
 
 /// Return the arithmetic mean of open, high, low and close for each bar.
 pub fn avgprice(
@@ -106,7 +106,19 @@ pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 /// Return the midpoint between the highest high and lowest low in each window.
 pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    midrange(highs, lows, period, |_, _| true)
+    if highs.len() != lows.len() || period < 2 {
+        return vec![None; highs.len()];
+    }
+    map_window_chunks(highs, period, |start, high, out| {
+        let low = &lows[start..start + high.len()];
+        for_each_rolling_block(
+            high.len(),
+            period,
+            |i| Some((high[i].finite()?, low[i].finite()?)),
+            |(a, b), (c, d)| (a.max(c), b.min(d)),
+            |i, (h, l)| out[i + 1 - period] = Some((h + l) * 0.5),
+        );
+    })
 }
 
 /// Compute [`midprice`] on contiguous inputs. Mask the first `period - 1` slots.
@@ -118,39 +130,36 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<
     // Validate each overlapping chunk on its worker while the data is hot.
     let invalid = AtomicBool::new(false);
     let count = if std::ptr::eq(highs, lows) { 1 } else { 2 };
-    let result = midrange(highs, lows, period, |high, low| {
-        if crate::utils::finite_window(&[high, low][..count], period) {
-            true
-        } else {
+    let result = map_window_chunks(highs, period, |offset, high, out| {
+        let low = &lows[offset..offset + high.len()];
+        if !crate::utils::finite_window(&[high, low][..count], period) {
             invalid.store(true, Ordering::Relaxed);
-            false
+            return;
+        }
+        // Each rolling window combines the suffix of one block and prefix of the next.
+        let mut suffixes = vec![(0., 0.); period];
+        for (block, rows) in out.chunks_mut(period).enumerate() {
+            let start = block * period;
+            let end = start + period - 1;
+            let (mut h, mut l) = (high[end], low[end]);
+            suffixes[period - 1] = (h, l);
+            for j in (0..period - 1).rev() {
+                h = high[start + j].max(h);
+                l = low[start + j].min(l);
+                suffixes[j] = (h, l);
+            }
+            rows[0] = (h + l) * 0.5;
+            h = f64::NEG_INFINITY;
+            l = f64::INFINITY;
+            for (j, row) in rows.iter_mut().enumerate().skip(1) {
+                h = h.max(high[end + j]);
+                l = l.min(low[end + j]);
+                let (ph, pl) = suffixes[j];
+                *row = (ph.max(h) + pl.min(l)) * 0.5;
+            }
         }
     });
     (!invalid.into_inner()).then_some(result)
-}
-
-fn midrange<T: crate::utils::WindowValue>(
-    highs: &[T],
-    lows: &[T],
-    period: usize,
-    valid: impl Fn(&[T], &[T]) -> bool + Sync,
-) -> Vec<T> {
-    if highs.len() != lows.len() || period < 2 {
-        return vec![T::default(); highs.len()];
-    }
-    map_window_chunks(highs, period, |start, high, out| {
-        let low = &lows[start..start + high.len()];
-        if !valid(high, low) {
-            return;
-        }
-        for_each_rolling_block(
-            high.len(),
-            period,
-            |i| Some((high[i].finite()?, low[i].finite()?)),
-            |(a, b), (c, d)| (a.max(c), b.min(d)),
-            |i, (h, l)| out[i + 1 - period] = T::from((h + l) * 0.5),
-        );
-    })
 }
 
 /// Return the fractional change from the price one period ago, or zero if that price was zero.

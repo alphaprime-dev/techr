@@ -1063,6 +1063,18 @@ def test_asymmetric_bands_and_percentiles_use_custom_parameters() -> None:
     assert result["mid"].to_list() == [None, 1.0, 1.5, 2.0]
 
 
+def test_price_averages_distinguish_finite_overflow_from_invalid_inputs() -> None:
+    prices = pl.DataFrame({"x": [1e308, float("inf"), float("nan"), 2.0]})
+    result = prices.select(
+        ta.avgprice("x", "x", "x", "x").alias("average"),
+        ta.medprice("x", "x").alias("median"),
+        ta.typprice("x", "x", "x").alias("typical"),
+        ta.wclprice("x", "x", "x").alias("weighted"),
+    )
+    for column in result:
+        assert column.to_list() == [float("inf"), None, None, 2.0]
+
+
 def test_price_transforms_preserve_lags_and_zero_bases_on_dense_columns() -> None:
     prices = pl.DataFrame({"x": [0.0, 4.0, 2.0, 8.0]})
     result = prices.select(

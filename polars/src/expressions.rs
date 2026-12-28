@@ -1762,11 +1762,27 @@ fn prepend_nulls(values: Series, period: usize) -> PolarsResult<Series> {
     Ok(result)
 }
 
+// For these four weighted means, a finite result guarantees finite inputs.
+// Recheck individual inputs through the nullable path on arithmetic overflow.
+fn dense_average<const N: usize>(
+    inputs: &[Series],
+    calc: impl Fn([f64; N]) -> f64,
+) -> Option<Series> {
+    let columns = dense_columns::<N>(inputs)?;
+    let mut finite = true;
+    let values = (0..columns[0].len())
+        .map(|i| {
+            let average = calc(columns.map(|col| col[i]));
+            finite &= average.is_finite();
+            average
+        })
+        .collect::<Vec<_>>();
+    finite.then(|| Series::from_vec("".into(), values))
+}
+
 #[polars_expr(output_type=Float64)]
 fn avgprice(inputs: &[Series]) -> PolarsResult<Series> {
-    if let Some(values) =
-        dense_columns(inputs).and_then(|cols| dense_price(cols, core::calc_avgprice))
-    {
+    if let Some(values) = dense_average(inputs, core::calc_avgprice) {
         return Ok(values);
     }
     let column = broadcast_columns(inputs);
@@ -1780,9 +1796,7 @@ fn avgprice(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn medprice(inputs: &[Series]) -> PolarsResult<Series> {
-    if let Some(values) =
-        dense_columns(inputs).and_then(|cols| dense_price(cols, core::calc_medprice))
-    {
+    if let Some(values) = dense_average(inputs, core::calc_medprice) {
         return Ok(values);
     }
     let column = broadcast_columns(inputs);
@@ -1794,9 +1808,7 @@ fn medprice(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn typprice(inputs: &[Series]) -> PolarsResult<Series> {
-    if let Some(values) =
-        dense_columns(inputs).and_then(|cols| dense_price(cols, core::calc_typprice))
-    {
+    if let Some(values) = dense_average(inputs, core::calc_typprice) {
         return Ok(values);
     }
     let column = broadcast_columns(inputs);
@@ -1809,9 +1821,7 @@ fn typprice(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn wclprice(inputs: &[Series]) -> PolarsResult<Series> {
-    if let Some(values) =
-        dense_columns(inputs).and_then(|cols| dense_price(cols, core::calc_wclprice))
-    {
+    if let Some(values) = dense_average(inputs, core::calc_wclprice) {
         return Ok(values);
     }
     let column = broadcast_columns(inputs);
