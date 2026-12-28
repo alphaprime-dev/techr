@@ -975,6 +975,19 @@ def test_gaps_keep_indicator_specific_recovery(
     assert frame.select(expression).to_series().to_list() == pytest.approx(expected)
 
 
+def test_bop_keeps_overflowing_ratios_and_masks_invalid_price_differences() -> None:
+    df = pl.DataFrame(
+        {
+            "open": [0.0, -1e308, 0.0, 0.0],
+            "high": [1e-308, 1.0, 1e308, 1.0],
+            "low": [0.0, 0.0, -1e308, 1.0],
+            "close": [10.0, 1e308, 1.0, 2.0],
+        }
+    )
+    result = df.select(ta.bop("open", "high", "low", "close"))
+    assert result.to_series().to_list() == [float("inf"), None, None, 0.0]
+
+
 def test_bop_broadcasts_integer_prices_and_preserves_missing_bars() -> None:
     df = pl.DataFrame({"open": [2, 3, None], "close": [3, 1, 3]})
     result = df.select(ta.bop("open", pl.lit(4), pl.lit(0), "close"))

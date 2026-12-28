@@ -1393,24 +1393,35 @@ fn dense_price<const N: usize>(
     columns: [&[f64]; N],
     calc: impl Fn([f64; N]) -> f64,
 ) -> Option<Series> {
-    // Keep the arithmetic loop vectorizable, falling back for non-finite bars.
-    if !columns
-        .iter()
-        .all(|col| col.iter().fold(true, |ok, x| ok & x.is_finite()))
-    {
-        return None;
-    }
-    let values: Vec<f64> = (0..columns[0].len())
-        .map(|i| calc(columns.map(|col| col[i])))
-        .collect();
-    Some(Series::from_vec("".into(), values))
+    let mut finite = true;
+    let values = (0..columns[0].len())
+        .map(|i| {
+            let row = columns.map(|col| col[i]);
+            finite &= row.iter().fold(true, |ok, x| ok & x.is_finite());
+            calc(row)
+        })
+        .collect::<Vec<_>>();
+    finite.then(|| Series::from_vec("".into(), values))
 }
 
 #[polars_expr(output_type=Float64)]
 fn bop(inputs: &[Series]) -> PolarsResult<Series> {
     if let Some([o, h, l, c]) = dense_columns(inputs) {
-        return Ok((0..o.len())
-            .map(|i| core::calc_bop(o[i], h[i], l[i], c[i]))
+        let mut valid = true;
+        let values = (0..o.len())
+            .map(|i| {
+                let value = core::calc_bop(o[i], h[i], l[i], c[i]);
+                valid &= value.is_some();
+                value.unwrap_or(f64::NAN)
+            })
+            .collect::<Vec<_>>();
+        if valid {
+            return Ok(Series::from_vec("".into(), values));
+        }
+        // A finite body divided by a positive finite range cannot produce NaN.
+        return Ok(values
+            .into_iter()
+            .map(|v| (!v.is_nan()).then_some(v))
             .collect());
     }
     let column = broadcast_columns(inputs);

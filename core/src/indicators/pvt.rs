@@ -12,14 +12,14 @@ pub fn pvt_iter<'a, T: Copy + Into<Option<f64>>>(
     volumes: &'a [T],
 ) -> impl Iterator<Item = Option<f64>> + 'a {
     let mut total = 0.0;
-    let mut previous = None;
-    (0..closes.len().min(volumes.len())).map(move |i| {
-        let current = closes[i].into().filter(|x| x.is_finite());
-        let before = previous;
-        previous = current;
+    let mut previous = 0.0;
+    closes.iter().zip(volumes).map(move |(&c, &v)| {
+        let current = c.into().filter(|x| x.is_finite());
+        // Missing and zero closes both skip the next return.
+        let prev = std::mem::replace(&mut previous, current.unwrap_or(0.0));
         let close = current?;
-        let volume = volumes[i].into().filter(|x| x.is_finite())?;
-        if let Some(prev) = before.filter(|p| *p != 0.0) {
+        let volume = v.into().filter(|x| x.is_finite())?;
+        if prev != 0.0 {
             total += ((close - prev) / prev) * volume;
         }
         Some(total)

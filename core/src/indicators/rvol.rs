@@ -8,6 +8,7 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
     volumes: &[T],
     period: usize,
 ) -> impl Iterator<Item = Option<f64>> + '_ {
+    let warmup = if period == 0 { volumes.len() } else { period };
     let (mut sum, mut count) = (0.0, 0);
     volumes.iter().enumerate().map(move |(i, &v)| {
         let Some(volume) = v.into().filter(|v| v.is_finite()) else {
@@ -15,7 +16,7 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
             return None;
         };
         let mut value = None;
-        if period > 0 && count >= period {
+        if count >= warmup {
             if sum != 0.0 {
                 value = Some(volume / (sum / period as f64));
             }
