@@ -1,3 +1,5 @@
+/// Return Internal Bar Strength as the close's position in the high-low range, or 0.5 for a flat
+/// bar.
 pub fn ibs(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -11,6 +13,7 @@ pub fn ibs(
         .collect()
 }
 
+/// Compute one [`ibs`] value.
 #[inline]
 pub fn calc_ibs(high: f64, low: f64, close: f64) -> Option<f64> {
     if !(high.is_finite() & low.is_finite() & close.is_finite()) {

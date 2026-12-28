@@ -1,3 +1,5 @@
+/// Return Williams Accumulation/Distribution by accumulating signed moves from the true low or
+/// high.
 pub fn wad(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -9,6 +11,7 @@ pub fn wad(
     wad_iter(highs, lows, closes).collect()
 }
 
+/// Yield [`wad`] values up to the shortest input length.
 pub fn wad_iter<'a, T: Copy + Into<Option<f64>>>(
     highs: &'a [T],
     lows: &'a [T],

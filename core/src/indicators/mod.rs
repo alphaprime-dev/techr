@@ -158,10 +158,11 @@ pub use wad::*;
 pub use willr::*;
 pub use wma::*;
 
-// Dense filters only need a leading null mask. Reject gaps before dispatch.
+/// A gap-free price slice. Filter methods return values and the number of leading slots to mask.
 pub struct FinitePrices<'a>(&'a [f64]);
 
 impl<'a> FinitePrices<'a> {
+    /// Borrow a price series only when every value is finite.
     pub fn new(data: &'a [f64]) -> Option<Self> {
         data.iter()
             .fold(true, |ok, x| ok & x.is_finite())

@@ -1,11 +1,15 @@
+/// Return positive directional movement with Wilder smoothing.
 pub fn plus_dm(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     movement(highs, lows, None, period, |plus, _| plus)
 }
 
+/// Return negative directional movement as a nonnegative magnitude with Wilder smoothing.
 pub fn minus_dm(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     movement(highs, lows, None, period, |_, minus| minus)
 }
 
+/// Return the Directional Movement Index as the absolute spread of the directional indicators
+/// divided by their sum, in percent.
 pub fn dx(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -15,14 +19,17 @@ pub fn dx(
     movement(highs, lows, Some(closes), period, dx_value)
 }
 
+/// Compute [`plus_dm`] on contiguous inputs.
 pub fn plus_dm_dense(highs: &[f64], lows: &[f64], period: usize) -> Vec<Option<f64>> {
     movement(highs, lows, None, period, |plus, _| plus)
 }
 
+/// Compute [`minus_dm`] on contiguous inputs.
 pub fn minus_dm_dense(highs: &[f64], lows: &[f64], period: usize) -> Vec<Option<f64>> {
     movement(highs, lows, None, period, |_, minus| minus)
 }
 
+/// Compute [`dx`] on contiguous inputs.
 pub fn dx_dense(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Vec<Option<f64>> {
     movement(highs, lows, Some(closes), period, dx_value)
 }
@@ -37,12 +44,15 @@ fn dx_value(plus: f64, minus: f64) -> f64 {
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`plus_dm`].
     pub fn plus_dm(&self, lows: &Self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.directional(lows, None, period, |plus, _| plus)
     }
+    /// Return the values and warm-up length for [`minus_dm`].
     pub fn minus_dm(&self, lows: &Self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.directional(lows, None, period, |_, minus| minus)
     }
+    /// Return the values and warm-up length for [`dx`].
     pub fn dx(&self, lows: &Self, closes: &Self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.directional(lows, Some(closes.0), period, dx_value)
     }

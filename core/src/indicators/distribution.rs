@@ -1,9 +1,11 @@
 use crate::utils::{finite_window, for_each_finite_run, map_window_chunks, WindowValue};
 
+/// Return the mean absolute deviation from the arithmetic mean of each window.
 pub fn avgdev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     mean_deviation(data, period)
 }
 
+/// Compute [`avgdev`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn avgdev_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
     (period >= 2 && finite_window(&[data], period)).then(|| mean_deviation(data, period))
 }
@@ -17,19 +19,22 @@ fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+/// Return the rolling median, averaging the two middle values for even windows.
 pub fn median(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     quantile(data, period, None)
 }
 
-/// Nearest-rank percentile on a scale from 0 to 100.0
+/// Return the rolling nearest-rank percentile on a scale from 0 to 100.
 pub fn percentile(data: &[Option<f64>], period: usize, percentile: f64) -> Vec<Option<f64>> {
     quantile(data, period, Some(percentile))
 }
 
+/// Compute [`median`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn median_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
     (period >= 2 && finite_window(&[data], period)).then(|| quantile(data, period, None))
 }
 
+/// Compute [`percentile`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<Vec<f64>> {
     (period >= 2 && (0.0..=100.0).contains(&p) && finite_window(&[data], period))
         .then(|| quantile(data, period, Some(p)))
@@ -72,11 +77,12 @@ fn quantile<T: Samples>(data: &[T], period: usize, p: Option<f64>) -> Vec<T> {
     })
 }
 
-/// Share of the preceding prices strictly below the current price, in percent.
+/// Return the percentage of preceding values in the window strictly below the current value.
 pub fn percentrank(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     rank(data, period)
 }
 
+/// Compute [`percentrank`] on contiguous inputs. Mask the first `period` slots.
 pub fn percentrank_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
     (period >= 2 && period < data.len() && finite_window(&[data], period))
         .then(|| rank(data, period))

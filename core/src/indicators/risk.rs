@@ -3,10 +3,12 @@ use crate::utils::{
     finite_window, for_each_finite_run, for_each_rolling_block, map_window_chunks, WindowValue,
 };
 
+/// Return the rolling population variance using the full window size as the divisor.
 pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     variance(data, period)
 }
 
+/// Compute [`var`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn var_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
     finite_window(&[data], period).then(|| variance(data, period))
 }
@@ -34,11 +36,12 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
-/// Band width as a percentage of the simple moving average.
+/// Return Bollinger Band width as a percentage of the moving average, or zero for a zero mean.
 pub fn bbw(data: &[Option<f64>], period: usize, dev_up: f64, dev_down: f64) -> Vec<Option<f64>> {
     bands(data, period, dev_up, dev_down, band_width)
 }
 
+/// Compute [`bbw`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn bbw_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
     (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
         .then(|| bands(data, period, up, down, band_width))
@@ -52,6 +55,7 @@ fn band_width(_: f64, mean: f64, width: f64) -> f64 {
     }
 }
 
+/// Return the price's fractional position between the Bollinger Bands, or 0.5 when they coincide.
 pub fn percentb(
     data: &[Option<f64>],
     period: usize,
@@ -61,6 +65,7 @@ pub fn percentb(
     bands(data, period, dev_up, dev_down, band_position)
 }
 
+/// Compute [`percentb`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn percentb_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
     (period >= 2 && up.is_finite() && down.is_finite() && finite_window(&[data], period))
         .then(|| bands(data, period, up, down, band_position))
@@ -95,19 +100,23 @@ fn bands<T: WindowValue>(
     })
 }
 
+/// Return the rolling Pearson correlation of two series, or zero when either has zero variance.
 pub fn correl(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     paired(first, second, period, false)
 }
 
-/// Regression slope of the second series' returns against the first.
+/// Return the regression slope of the second series' fractional returns against the first series'
+/// returns.
 pub fn beta(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     paired(first, second, period, true)
 }
 
+/// Compute [`correl`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
     finite_window(&[first, second], period).then(|| paired(first, second, period, false))
 }
 
+/// Compute [`beta`] on contiguous inputs. Mask the first `period` slots.
 pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
     finite_window(&[first, second], period).then(|| paired(first, second, period, true))
 }
@@ -164,7 +173,7 @@ fn paired<T: WindowValue>(first: &[T], second: &[T], period: usize, returns: boo
     })
 }
 
-/// Ulcer index with a fresh running peak for each window.
+/// Return the Ulcer Index using drawdowns from a running peak restarted in each window.
 pub fn ulcer(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period < 2 {
         return vec![None; data.len()];
@@ -184,7 +193,7 @@ pub fn ulcer(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     })
 }
 
-/// Root mean square of drawdowns from each bar's trailing peak.
+/// Return the root mean square of percentage drawdowns from each bar's trailing peak.
 pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period < 2 || period > data.len() {
         return vec![None; data.len()];

@@ -11,7 +11,7 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     )
 }
 
-/// Wilder's moving average seeded by the first period of valid prices.
+/// Return Wilder's moving average seeded with the first full period of valid prices.
 pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     smooth(
         data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
@@ -20,7 +20,7 @@ pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     )
 }
 
-/// EMA of prices adjusted by the change over the lag interval.
+/// Return the zero-lag EMA of prices adjusted by their change over the lag interval.
 pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period <= 2 {
         return ema(data, period);
@@ -34,6 +34,7 @@ pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`rma`].
     pub fn rma(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 2 || period > self.0.len() {
             return None;
@@ -43,6 +44,7 @@ impl super::FinitePrices<'_> {
             period - 1,
         ))
     }
+    /// Return the values and warm-up length for [`zlema`].
     pub fn zlema(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 3 || period > self.0.len() {
             return None;

@@ -1,8 +1,9 @@
-/// Fast minus slow exponential moving average.
+/// Return the Absolute Price Oscillator as the shorter EMA minus the longer EMA.
 pub fn apo(data: &[Option<f64>], fast_period: usize, slow_period: usize) -> Vec<Option<f64>> {
     apo_from_iter(data.iter().copied(), fast_period, slow_period)
 }
 
+/// Compute [`apo`] from a stream of nullable prices.
 pub fn apo_from_iter(
     rows: impl ExactSizeIterator<Item = Option<f64>>,
     fast_period: usize,
@@ -16,6 +17,7 @@ pub fn apo_from_iter(
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`apo`].
     pub fn apo(&self, fast_period: usize, slow_period: usize) -> Option<(Vec<f64>, usize)> {
         if !(fast_period.min(slow_period) >= 2 && fast_period.max(slow_period) <= self.0.len()) {
             return None;

@@ -1,4 +1,4 @@
-/// Volume relative to the preceding period, excluding the current bar.
+/// Return volume divided by the preceding window's mean volume, excluding the current bar.
 pub fn rvol(volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut out = vec![None; volumes.len()];
     if period == 0 || period >= volumes.len() {

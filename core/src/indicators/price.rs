@@ -1,5 +1,6 @@
 use crate::utils::{for_each_rolling_block, map_window_chunks};
 
+/// Return the arithmetic mean of open, high, low and close for each bar.
 pub fn avgprice(
     opens: &[Option<f64>],
     highs: &[Option<f64>],
@@ -9,20 +10,24 @@ pub fn avgprice(
     transform([opens, highs, lows, closes], 0, calc_avgprice)
 }
 
+/// Compute [`avgprice`] from `[open, high, low, close]`.
 #[inline]
 pub fn calc_avgprice([o, h, l, c]: [f64; 4]) -> f64 {
     (o + h + l + c) / 4.0
 }
 
+/// Return the midpoint of each bar's high and low.
 pub fn medprice(highs: &[Option<f64>], lows: &[Option<f64>]) -> Vec<Option<f64>> {
     transform([highs, lows], 0, calc_medprice)
 }
 
+/// Compute [`medprice`] from `[high, low]`.
 #[inline]
 pub fn calc_medprice([h, l]: [f64; 2]) -> f64 {
     (h + l) / 2.0
 }
 
+/// Return the typical price as the mean of high, low and close.
 pub fn typprice(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -31,11 +36,13 @@ pub fn typprice(
     transform([highs, lows, closes], 0, calc_typprice)
 }
 
+/// Compute [`typprice`] from `[high, low, close]`.
 #[inline]
 pub fn calc_typprice([h, l, c]: [f64; 3]) -> f64 {
     (h + l + c) / 3.0
 }
 
+/// Return the weighted close, giving the close twice the weight of the high or low.
 pub fn wclprice(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -44,6 +51,7 @@ pub fn wclprice(
     transform([highs, lows, closes], 0, calc_wclprice)
 }
 
+/// Compute [`wclprice`] from `[high, low, close]`.
 #[inline]
 pub fn calc_wclprice([h, l, c]: [f64; 3]) -> f64 {
     (h + l + 2.0 * c) / 4.0
@@ -76,6 +84,7 @@ fn transform<const N: usize>(
     })
 }
 
+/// Return the true range spanning the current high, low and previous close.
 pub fn trange(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -84,19 +93,23 @@ pub fn trange(
     transform([highs, lows, closes], 1, calc_trange)
 }
 
+/// Compute [`trange`] from `[high, low, previous close]`.
 #[inline]
 pub fn calc_trange([h, l, c]: [f64; 3]) -> f64 {
     h.max(c) - l.min(c)
 }
 
+/// Return the midpoint between the highest and lowest values in each window.
 pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     midprice(data, data, period)
 }
 
+/// Return the midpoint between the highest high and lowest low in each window.
 pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     midrange(highs, lows, period)
 }
 
+/// Compute [`midprice`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<f64>> {
     (period >= 2 && crate::utils::finite_window(&[highs, lows], period))
         .then(|| midrange(highs, lows, period))
@@ -123,10 +136,12 @@ fn midrange<T: crate::utils::WindowValue>(highs: &[T], lows: &[T], period: usize
     })
 }
 
+/// Return the fractional change from the price one period ago, or zero if that price was zero.
 pub fn rocp(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     relative(data, period, calc_rocp)
 }
 
+/// Compute [`rocp`] from `[current price, lagged price]`.
 #[inline]
 pub fn calc_rocp([x, y]: [f64; 2]) -> f64 {
     if y == 0.0 {
@@ -136,10 +151,12 @@ pub fn calc_rocp([x, y]: [f64; 2]) -> f64 {
     }
 }
 
+/// Return the current price divided by the price one period ago, or zero for a zero denominator.
 pub fn rocr(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     relative(data, period, calc_rocr)
 }
 
+/// Compute [`rocr`] from `[current price, lagged price]`.
 #[inline]
 pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
     if y == 0.0 {
@@ -149,10 +166,12 @@ pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
     }
 }
 
+/// Return the price ratio scaled to a base of 100, or zero for a zero denominator.
 pub fn rocr100(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     relative(data, period, calc_rocr100)
 }
 
+/// Compute [`rocr100`] from `[current price, lagged price]`.
 #[inline]
 pub fn calc_rocr100(prices: [f64; 2]) -> f64 {
     calc_rocr(prices) * 100.0

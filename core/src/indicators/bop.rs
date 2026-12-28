@@ -1,3 +1,5 @@
+/// Return Balance of Power as the signed candle body divided by its range, or zero for a
+/// nonpositive range.
 pub fn bop(
     opens: &[Option<f64>],
     highs: &[Option<f64>],
@@ -12,6 +14,7 @@ pub fn bop(
         .collect()
 }
 
+/// Compute one [`bop`] value.
 #[inline]
 pub fn calc_bop(open: f64, high: f64, low: f64, close: f64) -> Option<f64> {
     let range = high - low;

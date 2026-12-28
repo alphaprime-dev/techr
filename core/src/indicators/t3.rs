@@ -1,7 +1,9 @@
+/// Return Tillson's T3 moving average using six EMA stages and the supplied volume factor.
 pub fn t3(data: &[Option<f64>], period: usize, vfactor: f64) -> Vec<Option<f64>> {
     t3_from_iter(data.iter().copied(), period, vfactor)
 }
 
+/// Compute [`t3`] from a stream of nullable prices.
 pub fn t3_from_iter(
     rows: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
@@ -11,6 +13,7 @@ pub fn t3_from_iter(
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`t3`].
     pub fn t3(&self, period: usize, vfactor: f64) -> Option<(Vec<f64>, usize)> {
         if !(period >= 2
             && (0.0..=1.0).contains(&vfactor)

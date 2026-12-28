@@ -1,7 +1,9 @@
+/// Return the Intraday Momentum Index as the percentage of total body length from rising candles.
 pub fn imi(opens: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     imi_slices(opens, closes, period)
 }
 
+/// Compute [`imi`] on dense or nullable price slices.
 pub fn imi_slices<T: Copy + Into<Option<f64>>>(
     opens: &[T],
     closes: &[T],

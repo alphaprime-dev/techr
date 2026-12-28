@@ -1,6 +1,8 @@
 use super::distribution::{distribution, Samples};
 use crate::utils::{for_each_rolling_block, map_window_chunks, parallel_chunk_size, WindowValue};
 
+/// Return the Center of Gravity oscillator using negative price-weighted bar positions, counting
+/// the newest as one.
 pub fn cg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     center_gravity(data, period)
 }
@@ -22,7 +24,7 @@ fn center_gravity<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
-/// Pearson correlation with time within each window.
+/// Return the Correlation Trend Indicator as the rolling Pearson correlation of price with time.
 pub fn cti(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     time_correlation(data, period)
 }
@@ -58,6 +60,8 @@ fn time_correlation<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+/// Return the Forecast Oscillator as the current price minus the prior forecast, in percent of the
+/// current price.
 pub fn fosc(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     use rayon::prelude::*;
 
@@ -100,6 +104,8 @@ fn forecast_percent(x: f64, f: f64) -> f64 {
     }
 }
 
+/// Return the Vertical Horizontal Filter as the window's price range divided by total absolute
+/// movement.
 pub fn vhf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     high_low_ratio(data, period)
 }
@@ -123,6 +129,7 @@ fn high_low_ratio<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     out
 }
 
+/// Return the Coppock Curve as a weighted moving average of two summed percentage rates of change.
 pub fn coppock(
     data: &[Option<f64>],
     wma_period: usize,
@@ -142,11 +149,13 @@ pub fn coppock(
     })
 }
 
+/// Return the Variable Index Dynamic Average with smoothing scaled by absolute price efficiency.
 pub fn vidya(data: &[Option<f64>], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
     let prices: Vec<_> = data.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
     vidya_dense(&prices, period, cmo_period)
 }
 
+/// Compute [`vidya`] on contiguous inputs.
 pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
     if period == 1 && cmo_period >= 2 {
         return data.iter().map(|&x| x.is_finite().then_some(x)).collect();
@@ -169,20 +178,24 @@ pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`cg`].
     pub fn cg(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         (period >= 2 && period <= self.0.len())
             .then(|| (center_gravity(self.0, period), period - 1))
     }
 
+    /// Return the values and warm-up length for [`cti`].
     pub fn cti(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         (period >= 2 && period <= self.0.len())
             .then(|| (time_correlation(self.0, period), period - 1))
     }
 
+    /// Return the values and warm-up length for [`vhf`].
     pub fn vhf(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         (period >= 2 && period < self.0.len()).then(|| (high_low_ratio(self.0, period), period))
     }
 
+    /// Return the values and warm-up length for [`fosc`].
     pub fn fosc(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 2 || period >= self.0.len() {
             return None;
@@ -200,6 +213,7 @@ impl super::FinitePrices<'_> {
         Some((out, period))
     }
 
+    /// Return the values and warm-up length for [`vidya`].
     pub fn vidya(&self, period: usize, cmo_period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 2 || cmo_period < 2 || cmo_period >= self.0.len() {
             return None;

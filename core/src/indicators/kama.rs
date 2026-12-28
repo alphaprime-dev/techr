@@ -1,5 +1,6 @@
 use crate::utils::for_each_finite_run;
 
+/// Return Kaufman's adaptive moving average, with smoothing driven by price efficiency.
 pub fn kama(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period == 1 {
         return crate::ema(data, 1);
@@ -7,12 +8,12 @@ pub fn kama(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     with_efficiency(data, period, kama_step)
 }
 
-/// Kaufman's efficiency ratio.
+/// Return Kaufman's efficiency ratio of absolute net movement to total price movement.
 pub fn er(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     with_efficiency(data, period, er_step)
 }
 
-/// Unsmoothed Chande momentum oscillator.
+/// Return the unsmoothed Chande Momentum Oscillator using gains and losses over the current window.
 pub fn cmou(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     with_efficiency(data, period, cmou_step)
 }
@@ -86,14 +87,17 @@ fn cmou_step(_: f64, _: f64, ratio: f64, change: f64) -> f64 {
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`kama`].
     pub fn kama(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.efficiency(period, kama_step)
     }
 
+    /// Return the values and warm-up length for [`er`].
     pub fn er(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.efficiency(period, er_step)
     }
 
+    /// Return the values and warm-up length for [`cmou`].
     pub fn cmou(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         self.efficiency(period, cmou_step)
     }

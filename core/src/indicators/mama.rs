@@ -1,5 +1,7 @@
 use crate::utils::for_each_finite_run;
 
+/// Return the MESA Adaptive Moving Average (MAMA) and its Following Adaptive Moving Average (FAMA),
+/// in that order.
 pub fn mama(
     data: &[Option<f64>],
     fast_limit: f64,
@@ -20,6 +22,7 @@ pub fn mama(
 }
 
 impl super::FinitePrices<'_> {
+    /// Return FAMA when `following` is true and MAMA otherwise, together with the warm-up length.
     pub fn mama(&self, fast: f64, slow: f64, following: bool) -> Option<(Vec<f64>, usize)> {
         if self.0.len() < 33 || !(0.01..=0.99).contains(&fast) || !(0.01..=0.99).contains(&slow) {
             return None;
