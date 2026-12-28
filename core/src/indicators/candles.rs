@@ -712,10 +712,10 @@ fn scan_chunk<const N: usize, O: From<f64>>(
             continue;
         }
         let averages = std::array::from_fn(|j| sums[j] / measures[j].period() as f64);
-        rows[i - lookback] = O::from(classify(b, previous, second, averages));
         for (j, (m, sum)) in measures.iter().zip(&mut sums).enumerate() {
             *sum += current[j] - values[(i - m.period()) % SIZE][j];
         }
+        rows[i - lookback] = O::from(classify(b, previous, second, averages));
     }
     // Rebuild the next chunk's seed using its exact warm-up order. A gap in
     // the overlap resets both scans at the same bar, so no sum carries over.
