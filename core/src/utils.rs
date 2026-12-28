@@ -31,6 +31,57 @@ pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize>
     Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
 }
 
+// Accept independently seeded chunks only when each running sum matches the
+// next seed bit for bit. Callers replay in input order on a mismatch.
+pub(crate) fn verified_chunks(
+    len: usize,
+    period: usize,
+    warmup: usize,
+    seed: impl Fn(usize) -> f64 + Sync,
+    compute: impl Fn(usize, &mut [f64]) -> Option<f64> + Sync,
+) -> Option<Vec<f64>> {
+    use rayon::prelude::*;
+    let rows = len.checked_sub(warmup)?;
+    let chunk = parallel_chunk_size(rows, period)?;
+    let checked = |start, out: &mut [f64]| {
+        let carry = compute(start, out)?;
+        let end = start + out.len();
+        (end == rows || carry.to_bits() == seed(end).to_bits()).then_some(())
+    };
+    // Avoid a full parallel pass when rounding drift is already visible.
+    let mut probe = [0.; 32];
+    checked(0, &mut probe[..rows.min(32)])?;
+    let mut out = vec![0.; len];
+    out[warmup..]
+        .par_chunks_mut(chunk)
+        .enumerate()
+        .try_for_each(|(i, dst)| checked(i * chunk, dst))?;
+    Some(out)
+}
+
+pub(crate) fn parallel_rolling_sum(
+    len: usize,
+    period: usize,
+    warmup: usize,
+    value: impl Fn(usize) -> f64 + Sync,
+    project: impl Fn(usize, f64) -> Option<f64> + Sync,
+) -> Option<Vec<f64>> {
+    let seed = |start: usize| (start..start + period - 1).fold(0., |sum, i| sum + value(i));
+    verified_chunks(len, period, warmup, seed, |start, out| {
+        let mut sum = seed(start);
+        for (j, slot) in out.iter_mut().enumerate() {
+            let i = start + j;
+            sum += value(i + period - 1);
+            if !sum.is_finite() {
+                return None;
+            }
+            *slot = project(i + warmup, sum)?;
+            sum -= value(i);
+        }
+        Some(sum)
+    })
+}
+
 pub fn round_scalar(value: f64, decimal_places: u32) -> f64 {
     let factor = 10.0f64.powi(decimal_places as i32);
     (value * factor).round() / factor

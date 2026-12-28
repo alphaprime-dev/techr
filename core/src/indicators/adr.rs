@@ -49,3 +49,18 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
         Some(mean)
     })
 }
+
+/// Compute a dense rolling mean of differences when chunk sums agree exactly.
+/// Mask the first `period - 1` rows. Use [`average_difference_iter`] on `None`.
+pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<Vec<f64>> {
+    if a.len() != b.len() || period == 0 {
+        return None;
+    }
+    crate::utils::parallel_rolling_sum(
+        a.len(),
+        period,
+        period - 1,
+        |i| a[i] - b[i],
+        |_, sum| Some(sum / period as f64),
+    )
+}

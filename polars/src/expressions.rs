@@ -1539,7 +1539,11 @@ fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([o, c]) = dense_columns(inputs) {
-        return Ok(core::average_difference_iter(c, o, kwargs.period as usize).collect());
+        let period = kwargs.period as usize;
+        if let Some(values) = core::average_difference_dense(c, o, period) {
+            return Ok(with_warmup(values, period - 1));
+        }
+        return Ok(core::average_difference_iter(c, o, period).collect());
     }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::qstick(
@@ -1552,7 +1556,11 @@ fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([h, l]) = dense_columns(inputs) {
-        return Ok(core::average_difference_iter(h, l, kwargs.period as usize).collect());
+        let period = kwargs.period as usize;
+        if let Some(values) = core::average_difference_dense(h, l, period) {
+            return Ok(with_warmup(values, period - 1));
+        }
+        return Ok(core::average_difference_iter(h, l, period).collect());
     }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::adr(
@@ -1565,7 +1573,11 @@ fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn rvol(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([x]) = dense_columns(inputs) {
-        return Ok(core::rvol_iter(x, kwargs.period as usize).collect());
+        let period = kwargs.period as usize;
+        if let Some(values) = core::rvol_dense(x, period) {
+            return Ok(with_warmup(values, period));
+        }
+        return Ok(core::rvol_iter(x, period).collect());
     }
     Ok(option_vec_to_series(core::rvol(
         &series_to_f64_vec(&inputs[0])?,

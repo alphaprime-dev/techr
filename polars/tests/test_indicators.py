@@ -945,6 +945,23 @@ def test_gaps_keep_indicator_specific_recovery(
     assert frame.select(expression).to_series().to_list() == pytest.approx(expected)
 
 
+def test_rolling_means_keep_serial_rounding_after_a_large_observation_expires() -> None:
+    prices = [1.0] * 40_000
+    prices[100] = 1e30
+    df = pl.DataFrame({"x": prices, "zero": [0.0] * len(prices)})
+
+    result = df.select(
+        ta.adr("x", "zero", period=4).alias("adr"),
+        ta.qstick("zero", "x", period=4).alias("qstick"),
+        ta.rvol("x", period=4).alias("rvol"),
+    )
+
+    # The large term absorbs smaller additions. Re-seeding would restore 1.0.
+    assert result.row(99) == (1.0, 1.0, 1.0)
+    assert result.row(105) == (0.25, 0.25, 4.0)
+    assert result.row(-1) == (0.25, 0.25, 4.0)
+
+
 def test_bop_keeps_overflowing_ratios_and_masks_invalid_price_differences() -> None:
     df = pl.DataFrame(
         {
