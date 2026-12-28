@@ -1551,11 +1551,7 @@ fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([o, c]) = dense_columns(inputs) {
-        return Ok(option_vec_to_series(core::average_difference(
-            c,
-            o,
-            kwargs.period as usize,
-        )));
+        return Ok(core::average_difference_iter(c, o, kwargs.period as usize).collect());
     }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::qstick(
@@ -1568,11 +1564,7 @@ fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([h, l]) = dense_columns(inputs) {
-        return Ok(option_vec_to_series(core::average_difference(
-            h,
-            l,
-            kwargs.period as usize,
-        )));
+        return Ok(core::average_difference_iter(h, l, kwargs.period as usize).collect());
     }
     let column = broadcast_columns(inputs);
     Ok(option_vec_to_series(core::adr(

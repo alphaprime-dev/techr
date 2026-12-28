@@ -14,12 +14,21 @@ pub fn average_difference<T: Copy + Into<Option<f64>>>(
     b: &[T],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let mut out = vec![None; a.len()];
-    if a.len() != b.len() || period == 0 || period > a.len() {
-        return out;
-    }
+    average_difference_iter(a, b, period).collect()
+}
+
+/// Stream the rolling difference mean, restarting on missing or non-finite differences.
+pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
+    a: &'a [T],
+    b: &'a [T],
+    period: usize,
+) -> impl Iterator<Item = Option<f64>> + 'a {
+    let valid = a.len() == b.len() && (1..=a.len()).contains(&period);
     let (mut sum, mut count) = (0.0, 0);
-    for (i, result) in out.iter_mut().enumerate() {
+    (0..a.len()).map(move |i| {
+        if !valid {
+            return None;
+        }
         let Some(diff) = a[i]
             .into()
             .zip(b[i].into())
@@ -27,15 +36,16 @@ pub fn average_difference<T: Copy + Into<Option<f64>>>(
             .filter(|x| x.is_finite())
         else {
             (sum, count) = (0.0, 0);
-            continue;
+            return None;
         };
         sum += diff;
         count += 1;
-        if count >= period {
-            *result = Some(sum / period as f64);
-            let start = i + 1 - period;
-            sum -= a[start].into().unwrap() - b[start].into().unwrap();
+        if count < period {
+            return None;
         }
-    }
-    out
+        let mean = sum / period as f64;
+        let start = i + 1 - period;
+        sum -= a[start].into().unwrap() - b[start].into().unwrap();
+        Some(mean)
+    })
 }
