@@ -233,7 +233,7 @@ impl CandlePattern {
                 || [Body(1), Body(0)],
                 |x, p, _, [long, short]| {
                     let valid = !((p.body() <= long) | (x.body() > short));
-                    signal(valid & !p.white() & !x.white() & x.inside(p), 100.)
+                    signal(valid & (p.c < x.c) & (x.c < x.o) & (x.o < p.o), 100.)
                 },
             ),
             DojiStar => scan(
@@ -804,4 +804,85 @@ mod tests {
             [None, None, Some(80.), Some(-100.), Some(0.)]
         );
     }
+}
+
+#[cfg(test)]
+mod first_signal_after_gap {
+    macro_rules! pattern {
+        ($name:ident, $lookback:literal, $score:expr, $($bar:expr),+) => {
+            #[test]
+            fn $name() {
+                // A neutral window, one missing close, then the shortest window that can signal.
+                const WINDOW: usize = $lookback + 1;
+                let mut bars = [[8, 15, 5, 12]; 2 * WINDOW + 1];
+                let ending = [$($bar),+];
+                let start = bars.len() - ending.len();
+                bars[start..].copy_from_slice(&ending);
+                let [open, high, low, mut close] = [0, 1, 2, 3].map(|i| {
+                    bars.map(|bar| Some(f64::from(bar[i])))
+                });
+                close[WINDOW] = None;
+
+                let scores = super::$name(&open, &high, &low, &close);
+
+                let mut expected = [None; 2 * WINDOW + 1];
+                expected[$lookback] = Some(0.);
+                expected[2 * WINDOW] = Some(f64::from($score));
+                assert_eq!(scores, expected);
+            }
+        };
+    }
+
+    // Pattern, lookback, expected score, final OHLC bars in chronological order.
+    pattern!(cdldoji, 10, 100, [9, 12, 8, 10]);
+    pattern!(cdldragonflydoji, 10, 100, [9, 10, 7, 10]);
+    pattern!(cdlgravestonedoji, 10, 100, [9, 12, 9, 10]);
+    pattern!(cdllongleggeddoji, 10, 100, [9, 12, 9, 10]);
+    pattern!(cdltakuri, 10, 100, [9, 10, 6, 10]);
+    pattern!(cdlrickshawman, 10, 100, [9, 12, 7, 10]);
+    pattern!(cdlhighwave, 10, -100, [10, 13, 6, 9]);
+    pattern!(cdlspinningtop, 10, 100, [9, 12, 7, 10]);
+    pattern!(cdllongline, 10, -100, [13, 15, 6, 8]);
+    pattern!(cdlshortline, 10, 100, [9, 14, 7, 12]);
+    pattern!(cdlmarubozu, 10, -100, [13, 13, 8, 8]);
+    pattern!(cdlclosingmarubozu, 10, 100, [8, 13, 6, 13]);
+    pattern!(cdlbelthold, 10, -100, [13, 13, 6, 8]);
+    pattern!(cdlhammer, 11, 100, [7, 8, 5, 8]);
+    pattern!(cdlhangingman, 11, -100, [14, 14, 11, 13]);
+    pattern!(cdlshootingstar, 11, -100, [14, 16, 13, 13]);
+    pattern!(cdlinvertedhammer, 11, 100, [6, 9, 6, 7]);
+    pattern!(cdlengulfing, 2, -80, [8, 15, 5, 12], [12, 13, 6, 7]);
+    pattern!(cdlharami, 11, -80, [6, 15, 5, 14], [9, 10, 6, 6]);
+    pattern!(cdlharamicross, 11, 100, [14, 15, 5, 6], [9, 11, 8, 10]);
+    pattern!(cdlhomingpigeon, 11, 100, [14, 15, 5, 6], [12, 13, 7, 8]);
+    pattern!(cdldojistar, 11, -100, [6, 15, 5, 14], [15, 17, 14, 16]);
+    pattern!(cdlmatchinglow, 6, 100, [14, 15, 5, 6], [12, 13, 5, 6]);
+    pattern!(
+        cdlsticksandwich,
+        7,
+        100,
+        [14, 15, 5, 6],
+        [7, 12, 7, 11],
+        [12, 13, 5, 6]
+    );
+    pattern!(cdlpiercing, 11, 100, [14, 15, 5, 6], [4, 12, 3, 11]);
+    pattern!(cdlonneck, 11, -100, [14, 15, 5, 6], [4, 6, 3, 5]);
+    pattern!(cdlinneck, 11, -100, [14, 15, 5, 6], [4, 7, 3, 6]);
+    pattern!(cdlthrusting, 11, -100, [14, 15, 5, 6], [4, 11, 3, 10]);
+    pattern!(
+        cdl3outside,
+        3,
+        100,
+        [12, 13, 7, 8],
+        [7, 14, 6, 13],
+        [13, 15, 12, 14]
+    );
+    pattern!(
+        cdlxsidegap3methods,
+        2,
+        -100,
+        [15, 16, 10, 11],
+        [10, 11, 5, 6],
+        [8, 14, 7, 13]
+    );
 }
