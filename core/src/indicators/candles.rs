@@ -338,7 +338,10 @@ struct Bar {
 }
 impl Bar {
     fn is_finite(self) -> bool {
-        // Keep the four comparisons in floating-point registers. NaNs also fail <=.
+        // A finite sum guarantees four finite inputs. Check each price on overflow.
+        if ((self.o + self.h) + (self.l + self.c)).is_finite() {
+            return true;
+        }
         (self.o.abs() <= f64::MAX)
             & (self.h.abs() <= f64::MAX)
             & (self.l.abs() <= f64::MAX)
@@ -737,6 +740,13 @@ fn scan_chunk<const N: usize, O: From<f64>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doji_accepts_finite_prices_even_when_their_sum_overflows() {
+        let prices = [Some(f64::MAX); 11];
+        let scores = cdldoji(&prices, &prices, &prices, &prices);
+        assert_eq!(scores[10], Some(100.));
+    }
 
     #[test]
     fn doji_uses_ten_previous_ranges_and_restarts_after_missing_bars() {
