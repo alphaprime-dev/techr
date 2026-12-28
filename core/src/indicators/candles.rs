@@ -338,7 +338,11 @@ struct Bar {
 }
 impl Bar {
     fn is_finite(self) -> bool {
-        self.o.is_finite() & self.h.is_finite() & self.l.is_finite() & self.c.is_finite()
+        // Keep the four comparisons in floating-point registers. NaNs also fail <=.
+        (self.o.abs() <= f64::MAX)
+            & (self.h.abs() <= f64::MAX)
+            & (self.l.abs() <= f64::MAX)
+            & (self.c.abs() <= f64::MAX)
     }
 
     fn white(self) -> bool {
