@@ -48,9 +48,13 @@ pub(crate) fn verified_chunks(
         let end = start + out.len();
         (end == rows || carry.to_bits() == seed(end).to_bits()).then_some(())
     };
-    // Avoid a full parallel pass when rounding drift is already visible.
+    // Sample across the input before scheduling work. A flat prefix can
+    // hide rounding drift, so every actual chunk boundary is still checked.
     let mut probe = [0.; 32];
-    checked(0, &mut probe[..rows.min(32)])?;
+    let last = rows.checked_sub(probe.len() + 1)?;
+    for start in [0, last / 3, last * 2 / 3, last] {
+        checked(start, &mut probe)?;
+    }
     let mut out = vec![0.; len];
     out[warmup..]
         .par_chunks_mut(chunk)
