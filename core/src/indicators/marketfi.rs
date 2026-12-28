@@ -8,9 +8,9 @@ pub fn marketfi(
     if highs.len() != lows.len() || highs.len() != volumes.len() {
         return vec![None; highs.len()];
     }
-    (0..highs.len())
-        .map(|i| calc_marketfi(highs[i]?, lows[i]?, volumes[i]?))
-        .collect()
+    crate::utils::map_bars(highs.len(), |i| {
+        calc_marketfi(highs[i]?, lows[i]?, volumes[i]?)
+    })
 }
 
 /// Compute one [`marketfi`] value.
