@@ -124,16 +124,21 @@ fn scan(
             (fast, slow, count) = (0., 0., 0);
             continue;
         };
-        if count >= fast_period {
+        if count >= longest {
             fast -= expired(i - fast_period);
-        }
-        if count >= slow_period {
             slow -= expired(i - slow_period);
+        } else {
+            if count >= fast_period {
+                fast -= expired(i - fast_period);
+            }
+            if count >= slow_period {
+                slow -= expired(i - slow_period);
+            }
+            count += 1;
         }
         fast += price;
         slow += price;
-        count += 1;
-        if count >= longest {
+        if count == longest {
             emit(i, fast / fast_period as f64 - slow / slow_period as f64);
         }
     }
