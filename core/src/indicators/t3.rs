@@ -3,17 +3,40 @@ pub fn t3(data: &[Option<f64>], period: usize, vfactor: f64) -> Vec<Option<f64>>
 }
 
 pub fn t3_from_iter(
-    mut rows: impl ExactSizeIterator<Item = Option<f64>>,
+    rows: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
     vfactor: f64,
 ) -> Vec<Option<f64>> {
+    compute(rows.map(|v| v.filter(|x| x.is_finite())), period, vfactor)
+}
+
+impl super::FinitePrices<'_> {
+    pub fn t3(&self, period: usize, vfactor: f64) -> Option<(Vec<f64>, usize)> {
+        if !(period >= 2
+            && (0.0..=1.0).contains(&vfactor)
+            && period - 1 <= self.0.len().saturating_sub(1) / 6)
+        {
+            return None;
+        }
+        Some((
+            compute(self.0.iter().copied().map(Some), period, vfactor),
+            6 * (period - 1),
+        ))
+    }
+}
+
+fn compute<O: From<f64> + Default + Clone>(
+    mut rows: impl ExactSizeIterator<Item = Option<f64>>,
+    period: usize,
+    vfactor: f64,
+) -> Vec<O> {
     let len = rows.len();
     let mut consumed = 0;
     if period == 0 || period > len || !(0.0..=1.0).contains(&vfactor) {
-        return vec![None; len];
+        return vec![O::default(); len];
     }
     if period == 1 {
-        return rows.map(|v| v.filter(|x| x.is_finite())).collect();
+        return rows.map(|v| v.map(O::from).unwrap_or_default()).collect();
     }
 
     let k = 2.0 / (period as f64 + 1.0);
@@ -30,9 +53,9 @@ pub fn t3_from_iter(
         for _ in usize::from(stage > 0)..period {
             let Some(mut value) = rows.find_map(|v| {
                 consumed += 1;
-                v.filter(|x| x.is_finite())
+                v
             }) else {
-                return vec![None; len];
+                return vec![O::default(); len];
             };
             for ema in &mut stages[..stage] {
                 *ema = k.mul_add(value, (1.0 - k) * *ema);
@@ -46,17 +69,17 @@ pub fn t3_from_iter(
         }
     }
     let combine = |s: &[f64; 6]| c1 * s[5] + c2 * s[4] + c3 * s[3] + c4 * s[2];
-    let mut out = vec![None; len];
-    out[consumed - 1] = Some(combine(&stages));
+    let mut out = vec![O::default(); len];
+    out[consumed - 1] = O::from(combine(&stages));
     for (v, result) in rows.zip(&mut out[consumed..]) {
-        let Some(mut value) = v.filter(|x| x.is_finite()) else {
+        let Some(mut value) = v else {
             continue;
         };
         for ema in &mut stages {
             *ema = k.mul_add(value, (1.0 - k) * *ema);
             value = *ema;
         }
-        *result = Some(combine(&stages));
+        *result = O::from(combine(&stages));
     }
     out
 }

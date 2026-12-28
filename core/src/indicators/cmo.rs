@@ -1,5 +1,18 @@
 pub fn cmo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
+    compute(data, period)
+}
+
+impl super::FinitePrices<'_> {
+    pub fn cmo(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || period >= self.0.len() {
+            return None;
+        }
+        Some((compute(self.0, period), period))
+    }
+}
+
+fn compute<T: Copy + Default + From<f64> + Into<Option<f64>>>(data: &[T], period: usize) -> Vec<T> {
+    let mut out = vec![T::default(); data.len()];
     if period < 2 || period >= data.len() {
         return out;
     }
@@ -8,8 +21,8 @@ pub fn cmo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let (mut up, mut down, mut count) = (0.0, 0.0, 0);
     for (pair, value) in data.windows(2).zip(&mut out[1..]) {
         let (Some(a), Some(b)) = (
-            pair[0].filter(|v| v.is_finite()),
-            pair[1].filter(|v| v.is_finite()),
+            pair[0].into().filter(|v| v.is_finite()),
+            pair[1].into().filter(|v| v.is_finite()),
         ) else {
             (up, down, count) = (0.0, 0.0, 0);
             continue;
@@ -26,7 +39,7 @@ pub fn cmo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         if count == period {
             up *= inv;
             down *= inv;
-            *value = Some(if up + down == 0.0 {
+            *value = T::from(if up + down == 0.0 {
                 0.0
             } else {
                 100.0 * ((up - down) / (up + down))

@@ -4,12 +4,20 @@
 /// until `period` valid observations have been observed. Gaps emit `None`
 /// without resetting the seed or EMA state.
 pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    smooth(data.iter().copied(), period, 2.0 / (period as f64 + 1.0))
+    smooth(
+        data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
+        period,
+        2.0 / (period as f64 + 1.0),
+    )
 }
 
 /// Wilder's moving average seeded by the first period of valid prices.
 pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    smooth(data.iter().copied(), period, 1.0 / period as f64)
+    smooth(
+        data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
+        period,
+        1.0 / period as f64,
+    )
 }
 
 /// EMA of prices adjusted by the change over the lag interval.
@@ -20,48 +28,71 @@ pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let lag = (period - 1) / 2;
     let adjusted = data.iter().enumerate().map(|(i, &price)| {
         let old = data[i.checked_sub(lag)?]?;
-        Some(2.0 * price? - old)
+        Some(2.0 * price? - old).filter(|x| x.is_finite())
     });
     smooth(adjusted, period, 2.0 / (period as f64 + 1.0))
 }
 
-fn smooth(
+impl super::FinitePrices<'_> {
+    pub fn rma(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || period > self.0.len() {
+            return None;
+        }
+        Some((
+            smooth(self.0.iter().copied().map(Some), period, 1. / period as f64),
+            period - 1,
+        ))
+    }
+    pub fn zlema(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 3 || period > self.0.len() {
+            return None;
+        }
+        let lag = (period - 1) / 2;
+        if lag > self.0.len() - period {
+            return None;
+        }
+        let adjusted = |i: usize| 2. * self.0[i] - self.0[i - lag];
+        // Overflow in the adjustment must skip an observation, just like a gap.
+        if !(lag..self.0.len()).fold(true, |ok, i| ok & adjusted(i).is_finite()) {
+            return None;
+        }
+        let values = (0..self.0.len()).map(|i| (i >= lag).then(|| adjusted(i)));
+        Some((
+            smooth(values, period, 2. / (period as f64 + 1.)),
+            lag + period - 1,
+        ))
+    }
+}
+
+fn smooth<O: Default + From<f64> + Clone>(
     data: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
     alpha: f64,
-) -> Vec<Option<f64>> {
+) -> Vec<O> {
     if period == 1 {
-        return data.map(|v| v.filter(|x| x.is_finite())).collect();
+        return data.map(|v| v.map(O::from).unwrap_or_default()).collect();
     }
-    let mut result = vec![None; data.len()];
-    if data.len() < period || period == 0 {
+    let mut result = vec![O::default(); data.len()];
+    if period == 0 || period > data.len() {
         return result;
     }
-    let mut seeded_count = 0usize;
-    let mut seed_sum = 0.0;
-    let mut ema = None;
-
-    for (idx, item) in data.enumerate() {
-        let Some(value) = item.filter(|value| value.is_finite()) else {
-            continue;
+    let mut rows = data.enumerate().filter_map(|(i, v)| Some((i, v?)));
+    let mut sum = 0.;
+    for _ in 1..period {
+        let Some((_, price)) = rows.next() else {
+            return result;
         };
-
-        if let Some(current_ema) = ema {
-            let next_ema = value * alpha + current_ema * (1.0 - alpha);
-            ema = Some(next_ema);
-            result[idx] = Some(next_ema);
-            continue;
-        }
-
-        seed_sum += value;
-        seeded_count += 1;
-        if seeded_count == period {
-            let initial_ema = seed_sum / period as f64;
-            ema = Some(initial_ema);
-            result[idx] = Some(initial_ema);
-        }
+        sum += price;
     }
-
+    let Some((i, price)) = rows.next() else {
+        return result;
+    };
+    let mut ema = (sum + price) / period as f64;
+    result[i] = O::from(ema);
+    for (i, price) in rows {
+        ema = price * alpha + ema * (1. - alpha);
+        result[i] = O::from(ema);
+    }
     result
 }
 #[cfg(test)]
