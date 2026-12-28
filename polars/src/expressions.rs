@@ -2175,6 +2175,15 @@ fn ulcer_roll(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn coppock(inputs: &[Series], kwargs: CoppockKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| {
+        x.coppock(
+            kwargs.wma_period as usize,
+            kwargs.roc1_period as usize,
+            kwargs.roc2_period as usize,
+        )
+    }) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::coppock(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.wma_period as usize,
