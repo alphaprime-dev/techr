@@ -1,5 +1,3 @@
-use crate::utils::for_each_finite_run;
-
 /// Return Kaufman's adaptive moving average, with smoothing driven by price efficiency.
 pub fn kama(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period == 1 {
@@ -27,48 +25,60 @@ fn with_efficiency(
     if period < 2 || period >= data.len() {
         return out;
     }
-    for_each_finite_run(data, period + 1, |offset, x| {
-        run(x, period, &update, |i, v| out[offset + i] = Some(v));
-    });
+    run(data, period, &update, |i, v| out[i] = Some(v));
     out
 }
 
-fn run(
-    x: &[f64],
+fn run<T: Copy + Into<Option<f64>>>(
+    x: &[T],
     period: usize,
     update: impl Fn(f64, f64, f64, f64) -> f64,
     mut emit: impl FnMut(usize, f64),
 ) {
-    let mut previous = x[period - 1];
-    let mut volatility = 0.0;
+    let mut previous = 0.;
+    let mut prev_price = 0.;
+    let mut volatility = 0.;
     let mut last_change = 0;
-    for i in 1..x.len() {
-        let movement = (x[i] - x[i - 1]).abs();
+    let mut count = 0;
+    for (i, &value) in x.iter().enumerate() {
+        let Some(price) = value.into().filter(|x| x.is_finite()) else {
+            count = 0;
+            volatility = 0.;
+            continue;
+        };
+        let old = std::mem::replace(&mut prev_price, price);
+        count += 1;
+        if count == 1 {
+            continue;
+        }
+        let movement = (price - old).abs();
         if movement != 0.0 {
             last_change = i;
         }
         volatility += movement;
-        if i < period {
+        if count <= period {
+            previous = price;
             continue;
         }
         // A flat window has unit efficiency and no outgoing movement.
         // Reset any rounding residual and skip the ratio and subtraction.
         if last_change <= i - period {
             volatility = 0.0;
-            previous = update(x[i], previous, 1., 0.);
+            previous = update(price, previous, 1., 0.);
             emit(i, previous);
             continue;
         }
-        let delta = x[i] - x[i - period];
+        let first = x[i - period].into().unwrap();
+        let delta = price - first;
         let change = delta.abs();
         let efficiency = if change >= volatility {
             1.0
         } else {
             change / volatility
         };
-        previous = update(x[i], previous, efficiency, delta);
+        previous = update(price, previous, efficiency, delta);
         emit(i, previous);
-        volatility -= (x[i - period + 1] - x[i - period]).abs();
+        volatility -= (x[i - period + 1].into().unwrap() - first).abs();
     }
 }
 
