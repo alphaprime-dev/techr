@@ -9,17 +9,41 @@ pub fn cg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 fn center_gravity<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     distribution(data, period, |x, out| {
-        for (i, w) in x.windows(period).enumerate() {
+        const LANES: usize = 8;
+        let project = |weighted: f64, sum: f64| {
+            T::from(if sum == 0.0 {
+                -(period as f64 + 1.0) / 2.0
+            } else {
+                -weighted / sum
+            })
+        };
+        // Sum adjacent windows together, newest price first in every window.
+        let full = out.len() / LANES * LANES;
+        for (i, batch) in out[..full].chunks_exact_mut(LANES).enumerate() {
+            let start = i * LANES;
+            let mut sums = [0.; LANES];
+            let mut weights = [0.; LANES];
+            for (j, prices) in x[start..start + period - 1 + LANES]
+                .windows(LANES)
+                .rev()
+                .enumerate()
+            {
+                for (k, &v) in prices.first_chunk::<LANES>().unwrap().iter().enumerate() {
+                    sums[k] += v;
+                    weights[k] += v * (j + 1) as f64;
+                }
+            }
+            for (k, row) in batch.iter_mut().enumerate() {
+                *row = project(weights[k], sums[k]);
+            }
+        }
+        for (row, w) in out[full..].iter_mut().zip(x[full..].windows(period)) {
             let (mut weighted, mut sum) = (0.0, 0.0);
             for (j, &v) in w.iter().rev().enumerate() {
                 sum += v;
                 weighted += v * (j + 1) as f64;
             }
-            out[i] = T::from(if sum == 0.0 {
-                -(period as f64 + 1.0) / 2.0
-            } else {
-                -weighted / sum
-            });
+            *row = project(weighted, sum);
         }
     })
 }

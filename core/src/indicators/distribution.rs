@@ -12,7 +12,18 @@ pub fn avgdev_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
 
 fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     distribution(data, period, |x, rows| {
-        for (row, w) in rows.iter_mut().zip(x.windows(period)) {
+        use crate::utils::{sum_window_batch, WINDOW_BATCH_SIZE as LANES};
+        let full = rows.len() / LANES * LANES;
+        for (i, batch) in rows[..full].chunks_exact_mut(LANES).enumerate() {
+            let start = i * LANES;
+            let prices = &x[start..start + period - 1 + LANES];
+            let means = sum_window_batch(prices, -0., |_, v| v).map(|v| v / period as f64);
+            let deviations = sum_window_batch(prices, -0., |j, v| (v - means[j]).abs());
+            for (row, sum) in batch.iter_mut().zip(deviations) {
+                *row = T::from(sum / period as f64);
+            }
+        }
+        for (row, w) in rows[full..].iter_mut().zip(x[full..].windows(period)) {
             let mean = w.iter().sum::<f64>() / period as f64;
             *row = T::from(w.iter().map(|v| (v - mean).abs()).sum::<f64>() / period as f64);
         }
@@ -57,8 +68,21 @@ fn quantile<T: Samples>(data: &[T], period: usize, p: Option<f64>) -> Vec<T> {
                 let old = x[i - period];
                 let new = x[i];
                 if new != old {
-                    let from = sorted.partition_point(|&v| v < old);
-                    let to = sorted.partition_point(|&v| v < new);
+                    // For short windows the two counts vectorize together in a
+                    // single pass. Keep logarithmic searches for long windows.
+                    let (from, to) = if period <= 128 {
+                        let (mut from, mut to) = (0, 0);
+                        for &v in &sorted {
+                            from += usize::from(v < old);
+                            to += usize::from(v < new);
+                        }
+                        (from, to)
+                    } else {
+                        (
+                            sorted.partition_point(|&v| v < old),
+                            sorted.partition_point(|&v| v < new),
+                        )
+                    };
                     if new > old {
                         sorted.copy_within(from + 1..to, from);
                         sorted[to - 1] = new;
@@ -93,7 +117,24 @@ fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
         return vec![T::default(); data.len()];
     }
     distribution(data, period + 1, |x, rows| {
-        for (row, w) in rows.iter_mut().zip(x.windows(period + 1)) {
+        // Compare adjacent windows at the same lag so each lane counts
+        // independently without a horizontal reduction per output.
+        const LANES: usize = 8;
+        let full = rows.len() / LANES * LANES;
+        for (i, chunk) in rows[..full].chunks_exact_mut(LANES).enumerate() {
+            let input = &x[i * LANES..][..period + LANES];
+            let current = &input[period..];
+            let mut counts = [0usize; LANES];
+            for prior in input[..input.len() - 1].windows(LANES) {
+                for j in 0..LANES {
+                    counts[j] += usize::from(prior[j] < current[j]);
+                }
+            }
+            for j in 0..LANES {
+                chunk[j] = T::from(100.0 * counts[j] as f64 / period as f64);
+            }
+        }
+        for (row, w) in rows[full..].iter_mut().zip(x[full..].windows(period + 1)) {
             let less = w[..period].iter().filter(|&&v| v < w[period]).count();
             *row = T::from(100.0 * less as f64 / period as f64);
         }
@@ -160,6 +201,22 @@ mod tests {
         Some(4.),
     ];
     #[test]
+    fn rolling_ranks_match_sorted_windows_with_ties_and_partial_batches() {
+        let prices: Vec<_> = (0..301).map(|i| ((i * 7) % 19) as f64).collect();
+        for period in [2, 30, 100, 128, 129] {
+            let ranks = percentrank_dense(&prices, period).unwrap();
+            let quantiles = percentile_dense(&prices, period, 50.).unwrap();
+            for (i, window) in prices.windows(period + 1).enumerate() {
+                let mut sorted = window[..period].to_vec();
+                sorted.sort_unstable_by(f64::total_cmp);
+                let less = sorted.partition_point(|&v| v < window[period]);
+                assert_eq!(ranks[i + period], 100. * less as f64 / period as f64);
+                assert_eq!(quantiles[i + period - 1], sorted[(period - 1) / 2]);
+            }
+        }
+    }
+
+    #[test]
     fn median_averages_both_middle_values() {
         assert_eq!(
             median(&DATA, 4),
@@ -183,6 +240,18 @@ mod tests {
             percentile(&DATA, 4, 50.),
             [None, None, None, Some(2.), None, None, None, None, Some(2.)]
         );
+    }
+
+    #[test]
+    fn batched_windows_keep_the_scalar_order_across_gaps_and_tails() {
+        let mut data: Vec<_> = (0..131).map(|i| Some((i % 17) as f64 / 7.)).collect();
+        data[56] = None;
+        for indicator in [avgdev, crate::cg] {
+            let values = indicator(&data, 11);
+            for (w, value) in data.windows(11).zip(&values[10..]) {
+                assert_eq!(*value, indicator(w, 11)[10]);
+            }
+        }
     }
 
     #[test]
