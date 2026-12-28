@@ -717,6 +717,9 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     scores = prices.select(expr_builder().alias(name)).to_series()
 
     assert len(scores) == prices.height
+    if name.startswith("cdl"):
+        assert scores.dtype == pl.Int8
+        assert scores.slice(first + 2).to_list() == expected
     assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
     assert scores[first + 1] is None
     assert scores[-1] is not None
@@ -1135,6 +1138,90 @@ def test_price_transforms_broadcast_and_exclude_only_invalid_endpoints() -> None
     assert result["median"].to_list() == [2.0, None, 4.0, None, 8.0]
     assert result["ratio"].to_list() == [None, None, 2.0, None, 2.0]
     assert result["dx"].to_list() == [None] * 5
+
+
+def test_doji_restarts_after_nonfinite_bars_and_accepts_literal_prices() -> None:
+    close = pl.Series("close", [5.0] * 11 + [float("inf")] + [5.0] * 11)
+    result = close.to_frame().select(
+        ta.cdldoji(pl.lit(5), pl.lit(10), pl.lit(0), "close")
+    )
+    assert result.to_series().to_list() == [None] * 10 + [100] + [None] * 11 + [100]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "bars"),
+    [
+        (
+            ta.cdlsticksandwich,
+            [(5, 6, 4, 5)] * 5 + [(5, 5, 3, 3), (4, 6, 4, 6), (5, 5, 3, 3)],
+        ),
+        (ta.cdlxsidegap3methods, [(1, 3, 1, 3), (5, 7, 5, 7), (6, 6, 2, 2)]),
+    ],
+)
+def test_three_candle_patterns_signal_on_the_first_eligible_bar(
+    pattern: Callable[..., pl.Expr], bars: list[tuple[int, int, int, int]]
+) -> None:
+    columns = ["open", "high", "low", "close"]
+    df = pl.DataFrame(bars, schema=columns, orient="row")
+    result = df.select(pattern(*columns))
+    assert result.to_series().to_list() == [None] * (len(bars) - 1) + [100]
+
+
+@pytest.mark.parametrize("gap", [float("nan"), None])
+def test_candles_distinguish_warmup_gaps_and_neutral_scores(gap: float | None) -> None:
+    n = 40
+    close: list[float | None] = [5.0] * n
+    close[15] = gap
+    close[26] = 7.0
+    df = pl.DataFrame({"o": [5.0] * n, "h": [10.0] * n, "l": [0.0] * n, "c": close})
+    result = df.select(ta.cdldoji("o", "h", "l", "c")).to_series()
+    assert result.dtype == pl.Int8
+    assert result.to_list() == (
+        [None] * 10 + [100] * 5 + [None] * 11 + [0] + [100] * 13
+    )
+
+
+def test_engulfing_preserves_signed_int8_scores_in_lazy_queries() -> None:
+    df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]})
+    expr = ta.cdlengulfing("o", pl.lit(8), pl.lit(1), "c").alias("score")
+    query = df.lazy().select(expr)
+    assert query.collect_schema()["score"] == pl.Int8
+    scores = cast(pl.DataFrame, query.collect())["score"]
+    assert scores.dtype == pl.Int8
+    assert scores.to_list() == [None, None, 80, -80, 100, -100, 0]
+
+
+def test_doji_reuses_column_names_without_reusing_prices() -> None:
+    df = pl.DataFrame(
+        {"o": [5.0] * 11, "h": [8.0] * 11, "l": [1.0] * 11, "c": [5.0] * 11}
+    )
+    assert df.select(ta.cdldoji("o", "h", "l", "c").alias("doji")).item(-1, 0) == 100
+    changed = df.with_columns(c=pl.lit(7.0))
+    assert changed.select(ta.cdldoji("o", "h", "l", "c")).item(-1, 0) == 0
+    assert changed.select(ta.cdldoji("o", "h", "l", df["c"])).item(-1, 0) == 100
+
+
+@pytest.mark.parametrize("symbol", SYMBOLS)
+def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
+    scores = load_ohlcv(symbol).select(
+        ta.candle_patterns("open", "high", "low", "close")
+    )
+    assert scores.dtypes == [pl.Int8] * 30
+    for name in scores.columns:
+        assert scores[name].to_list() == load_expected(name, symbol)
+
+
+def test_candle_patterns_keeps_selections_independent() -> None:
+    patterns = ta.candle_patterns("o", "h", "l", "c")
+    patterns.pop()
+    df = pl.DataFrame(
+        {"o": [5.0] * 11, "h": [8.0] * 11, "l": [1.0] * 11, "c": [5.0] * 11}
+    )
+    scores = df.select(ta.candle_patterns("o", "h", "l", "c"))
+    assert scores.width == 30
+    assert scores["cdldoji"][-1] == 100
+    shifted = df.select(ta.candle_patterns("o", "h", "l", pl.col("c") + 2))
+    assert shifted["cdldoji"][-1] == 0
 
 
 @pytest.mark.parametrize(

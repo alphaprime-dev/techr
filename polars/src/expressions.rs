@@ -1,4 +1,5 @@
-use polars::prelude::*;
+use polars_core::export::arrow::bitmap::{Bitmap, MutableBitmap};
+use polars_core::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 use techr_core as core;
@@ -1338,11 +1339,15 @@ fn dense_filter(
 }
 
 fn with_warmup(values: Vec<f64>, warmup: usize) -> Series {
-    use polars::export::arrow::bitmap::MutableBitmap;
-    let mut mask = MutableBitmap::with_capacity(values.len());
+    let validity = warmup_mask(values.len(), warmup);
+    Float64Chunked::from_vec_validity("".into(), values, Some(validity)).into_series()
+}
+
+fn warmup_mask(len: usize, warmup: usize) -> Bitmap {
+    let mut mask = MutableBitmap::with_capacity(len);
     mask.extend_constant(warmup, false);
-    mask.extend_constant(values.len() - warmup, true);
-    Float64Chunked::from_vec_validity("".into(), values, Some(mask.into())).into_series()
+    mask.extend_constant(len - warmup, true);
+    mask.into()
 }
 
 macro_rules! regression_expr {
@@ -2280,14 +2285,14 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
 }
 
 fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
-    let mut scores = vec![f64::NAN; cols[0].len()];
-    if let Some(warmup) = pattern.write_dense(cols, &mut scores) {
-        return with_warmup(scores, warmup);
-    }
-    let validity = polars::export::arrow::bitmap::Bitmap::from_trusted_len_iter(
-        scores.iter().map(|score| !score.is_nan()),
-    );
-    Float64Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+    // All valid signals are in -100..=100. Untouched slots become null.
+    const MISSING: i8 = i8::MIN;
+    let mut scores = vec![MISSING; cols[0].len()];
+    let validity = match pattern.write_dense(cols, &mut scores) {
+        Some(warmup) => warmup_mask(scores.len(), warmup),
+        None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
+    };
+    Int8Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
 }
 
 fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
@@ -2329,7 +2334,7 @@ fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResul
 
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
-        #[polars_expr(output_type=Float64)]
+        #[polars_expr(output_type=Int8)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
             candle_series(core::CandlePattern::$pattern, inputs)
         }

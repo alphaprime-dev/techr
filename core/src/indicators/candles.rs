@@ -7,7 +7,7 @@ macro_rules! patterns {
         $(
         $(#[doc = $doc])+
         #[doc = "A nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields `None`."]
-        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<f64>> {
+        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i8>> {
             CandlePattern::$variant.evaluate([open, high, low, close])
         })+
     };
@@ -106,19 +106,19 @@ patterns! {
     cdlxsidegap3methods => SideGapThreeMethods,
 }
 
-trait Score: From<f64> + Send {
+trait Score: From<i8> + Send {
     const DENSE: bool;
 }
-impl Score for f64 {
+impl Score for i8 {
     const DENSE: bool = true;
 }
-impl Score for Option<f64> {
+impl Score for Option<i8> {
     const DENSE: bool = false;
 }
 
 impl CandlePattern {
     /// Evaluate contiguous OHLC columns. Missing or non-finite bars restart warm-up.
-    pub fn evaluate_dense(self, columns: [&[f64]; 4]) -> Vec<Option<f64>> {
+    pub fn evaluate_dense(self, columns: [&[f64]; 4]) -> Vec<Option<i8>> {
         self.evaluate(columns)
     }
 
@@ -126,11 +126,11 @@ impl CandlePattern {
     /// warm-up length if all remaining rows are valid, or None for gaps
     /// or unequal lengths. Inputs wholly within warm-up return their length.
     /// Unavailable rows retain their initial values.
-    pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [f64]) -> Option<usize> {
+    pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [i8]) -> Option<usize> {
         self.write(columns, out)
     }
 
-    fn evaluate<T: Copy + Into<Option<f64>> + Sync>(self, columns: [&[T]; 4]) -> Vec<Option<f64>> {
+    fn evaluate<T: Copy + Into<Option<f64>> + Sync>(self, columns: [&[T]; 4]) -> Vec<Option<i8>> {
         let mut out = vec![None; columns[0].len()];
         self.write(columns, &mut out);
         out
@@ -188,7 +188,7 @@ impl CandlePattern {
                             & (x.upper() > x.body())
                             & (x.bottom() <= mid + 0.2 * near)
                             & (x.top() >= mid - 0.2 * near),
-                        100.,
+                        100,
                     )
                 },
             ),
@@ -222,7 +222,7 @@ impl CandlePattern {
                 let down = p.white() & (x.o >= p.c) & (x.c <= p.o);
                 let strict = (x.o != p.c) & (x.c != p.o);
                 let distinct = (x.o != p.c) | (x.c != p.o);
-                let score = if strict { 100. } else { 80. };
+                let score = if strict { 100 } else { 80 };
                 signal(
                     (up | down) & distinct,
                     if p.white() { -score } else { score },
@@ -249,7 +249,7 @@ impl CandlePattern {
                 || [Body(1), Body(0)],
                 |x, p, _, [long, short]| {
                     let valid = !((p.body() <= long) | (x.body() > short));
-                    signal(valid & (p.c < x.c) & (x.c < x.o) & (x.o < p.o), 100.)
+                    signal(valid & (p.c < x.c) & (x.c < x.o) & (x.o < p.o), 100)
                 },
             ),
             DojiStar => scan(
@@ -265,7 +265,7 @@ impl CandlePattern {
                     };
                     signal(
                         (p.body() > long) & (x.body() <= 0.1 * r) & gap,
-                        -100. * p.sign(),
+                        -100 * p.sign(),
                     )
                 },
             ),
@@ -277,7 +277,7 @@ impl CandlePattern {
                 |x, p, _, [r]| {
                     signal(
                         !x.white() & !p.white() & (x.c >= p.c - 0.05 * r) & (x.c <= p.c + 0.05 * r),
-                        100.,
+                        100,
                     )
                 },
             ),
@@ -294,7 +294,7 @@ impl CandlePattern {
                             & (p.l > b.c)
                             & (x.c >= b.c - 0.05 * r)
                             & (x.c <= b.c + 0.05 * r),
-                        100.,
+                        100,
                     )
                 },
             ),
@@ -312,7 +312,7 @@ impl CandlePattern {
                             & (x.o < p.l)
                             & (x.c < p.o)
                             & (x.c > p.c + p.body() / 2.),
-                        100.,
+                        100,
                     )
                 },
             ),
@@ -324,24 +324,24 @@ impl CandlePattern {
             ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
                 let up = !b.white() & (p.o < b.c) & (p.c > b.o) & (x.c > p.c);
                 let down = b.white() & (p.o > b.c) & (p.c < b.o) & (x.c < p.c);
-                signal(up | down, if up { 100. } else { -100. })
+                signal(up | down, if up { 100 } else { -100 })
             }),
             SideGapThreeMethods => fixed_window(out, bars, 2, |x, p, b| {
                 // An open inside the second body and a close inside the first
                 // imply the candle colors once the gap direction is fixed.
                 let up = (b.o < x.c) & (x.c < b.c) & (b.c < p.o) & (p.o < x.o) & (x.o < p.c);
                 let down = (b.o > x.c) & (x.c > b.c) & (b.c > p.o) & (p.o > x.o) & (x.o > p.c);
-                signal(up | down, if up { 100. } else { -100. })
+                signal(up | down, if up { 100 } else { -100 })
             }),
         }
     }
 }
 
-fn signal(yes: bool, score: f64) -> f64 {
+fn signal(yes: bool, score: i8) -> i8 {
     if yes {
         score
     } else {
-        0.
+        0
     }
 }
 
@@ -367,11 +367,11 @@ impl Bar {
     fn white(self) -> bool {
         self.c >= self.o
     }
-    fn sign(self) -> f64 {
+    fn sign(self) -> i8 {
         if self.white() {
-            1.
+            1
         } else {
-            -1.
+            -1
         }
     }
     fn body(self) -> f64 {
@@ -439,7 +439,7 @@ fn spinning_top<const HIGH_WAVE: bool, O: Score>(
             let limit = if HIGH_WAVE { 2. * x.body() } else { x.body() };
             signal(
                 (x.body() < body) & (x.upper() > limit) & (x.lower() > limit),
-                x.sign() * 100.,
+                x.sign() * 100,
             )
         },
     )
@@ -463,7 +463,7 @@ fn line<const LONG: bool, O: Score>(
             };
             signal(
                 size & (x.upper() < shadows / 2.) & (x.lower() < shadows / 2.),
-                x.sign() * 100.,
+                x.sign() * 100,
             )
         },
     )
@@ -487,7 +487,7 @@ fn hammer<const HAMMER: bool, O: Score>(
             };
             signal(
                 (x.body() < body) & (x.lower() > x.body()) & (x.upper() < 0.1 * r) & position,
-                if HAMMER { 100. } else { -100. },
+                if HAMMER { 100 } else { -100 },
             )
         },
     )
@@ -511,7 +511,7 @@ fn star<const STAR: bool, O: Score>(
             };
             signal(
                 (x.body() < body) & (x.upper() > x.body()) & (x.lower() < 0.1 * r) & gap,
-                if STAR { -100. } else { 100. },
+                if STAR { -100 } else { 100 },
             )
         },
     )
@@ -530,7 +530,7 @@ fn neck<O: Score>(
         |x, p, _, [long, r]| {
             signal(
                 !p.white() & (p.body() > long) & x.white() & (x.o < p.l) & close(x, p, 0.05 * r),
-                -100.,
+                -100,
             )
         },
     )
@@ -547,14 +547,14 @@ fn marubozu<O: Score>(
         read,
         10,
         || [Measure::Body(0), Measure::Range(0)],
-        |x, _, _, [body, r]| signal((x.body() > body) & shadows(x, 0.1 * r), x.sign() * 100.),
+        |x, _, _, [body, r]| signal((x.body() > body) & shadows(x, 0.1 * r), x.sign() * 100),
     )
 }
 
 #[inline]
-fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> f64 {
+fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> i8 {
     let valid = !((p.body() <= long) | (x.body() > limit));
-    let score = if x.inside(p) { -100. } else { -80. };
+    let score = if x.inside(p) { -100 } else { -80 };
     signal(
         valid & (x.bottom() >= p.bottom()) & (x.top() <= p.top()),
         score * p.sign(),
@@ -575,13 +575,14 @@ fn doji<O: Score>(
         || [Measure::Range(0)],
         |x, _, _, [r]| {
             let limit = 0.1 * r;
-            signal((x.body() <= limit) & shadows(x, limit), 100.)
+            signal((x.body() <= limit) & shadows(x, limit), 100)
         },
     )
 }
 
 // Let the calling thread score the first chunk while Rayon handles the rest.
 // Keep each boundary check separate so a failed check always forces a replay.
+#[cfg(feature = "parallel")]
 fn parallel_chunks<O: Send>(
     rows: &mut [O],
     size: usize,
@@ -608,7 +609,7 @@ fn fixed_window<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
-    classify: impl Fn(Bar, Bar, Bar) -> f64 + Sync,
+    classify: impl Fn(Bar, Bar, Bar) -> i8 + Sync,
 ) -> Option<usize> {
     if out.len() <= lookback {
         return Some(out.len());
@@ -630,12 +631,12 @@ fn fixed_window<O: Score>(
         }
         ready_at == lookback
     };
-    let complete = if let Some(size) = crate::utils::parallel_chunk_size(rows.len(), lookback) {
-        parallel_chunks(rows, size, |start, chunk| Some(compute(start, chunk)))?
-    } else {
-        compute(0, rows)
-    };
-    complete.then_some(lookback)
+    #[cfg(feature = "parallel")]
+    if let Some(size) = crate::utils::parallel_chunk_size(rows.len(), lookback) {
+        return parallel_chunks(rows, size, |start, chunk| Some(compute(start, chunk)))?
+            .then_some(lookback);
+    }
+    compute(0, rows).then_some(lookback)
 }
 
 #[inline(always)]
@@ -644,7 +645,7 @@ fn scan<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
     measures: impl Fn() -> [Measure; N] + Sync,
-    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64 + Sync,
+    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8 + Sync,
 ) -> Option<usize> {
     if out.len() <= lookback {
         return Some(out.len());
@@ -652,6 +653,7 @@ fn scan<const N: usize, O: Score>(
     let rows = &mut out[lookback..];
     // Sample beyond the prefix so a flat start cannot hide later rounding drift.
     // Every parallel boundary is still verified before accepting its scores.
+    #[cfg(feature = "parallel")]
     let parallel = crate::utils::parallel_chunk_size(rows.len(), lookback).filter(|_| {
         let probe = rows.len().min(24);
         let last = rows.len() - probe;
@@ -667,6 +669,7 @@ fn scan<const N: usize, O: Score>(
             .is_some()
         })
     });
+    #[cfg(feature = "parallel")]
     if let Some(size) = parallel {
         let len = rows.len();
         let status = parallel_chunks(rows, size, |start, chunk| {
@@ -696,7 +699,7 @@ fn scan_chunk<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar,
     lookback: usize,
     measures: [Measure; N],
-    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> f64,
+    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8,
     verify: bool,
 ) -> Option<bool> {
     let mut ready_at = lookback;
@@ -768,7 +771,7 @@ mod tests {
     fn doji_accepts_finite_prices_even_when_their_sum_overflows() {
         let prices = [Some(f64::MAX); 11];
         let scores = cdldoji(&prices, &prices, &prices, &prices);
-        assert_eq!(scores[10], Some(100.));
+        assert_eq!(scores[10], Some(100));
     }
 
     #[test]
@@ -782,9 +785,9 @@ mod tests {
         high[12] = None;
         let scores = cdldoji(&open, &high, &low, &close);
         assert_eq!(&scores[..10], &[None; 10]);
-        assert_eq!(&scores[10..12], &[Some(100.), Some(0.)]);
+        assert_eq!(&scores[10..12], &[Some(100), Some(0)]);
         assert_eq!(&scores[12..23], &[None; 11]);
-        assert_eq!(scores[23], Some(100.));
+        assert_eq!(scores[23], Some(100));
     }
 
     #[test]
@@ -797,10 +800,10 @@ mod tests {
         high[150] = Some(1e20);
         high[30_000] = None;
         let scores = cdldoji(&open, &high, &open, &close);
-        assert_eq!(scores[149], Some(100.));
-        assert_eq!(scores[29_999], Some(0.));
+        assert_eq!(scores[149], Some(100));
+        assert_eq!(scores[29_999], Some(0));
         assert_eq!(&scores[30_000..30_011], &[None; 11]);
-        assert_eq!(scores[30_011], Some(100.));
+        assert_eq!(scores[30_011], Some(100));
     }
 
     #[test]
@@ -812,10 +815,10 @@ mod tests {
         high[1] = None;
         let scores = cdlsticksandwich(&open, &high, &low, &close);
         assert_eq!(scores[..9], [None; 9]);
-        assert_eq!(scores[9], Some(0.));
+        assert_eq!(scores[9], Some(0));
 
         high[2] = Some(15.);
-        assert_eq!(cdlsticksandwich(&open, &high, &low, &close)[9], Some(100.));
+        assert_eq!(cdlsticksandwich(&open, &high, &low, &close)[9], Some(100));
     }
 
     #[test]
@@ -826,7 +829,7 @@ mod tests {
         let low = vec![Some(1.); open.len()];
         assert_eq!(
             cdlengulfing(&open, &high, &low, &close),
-            [None, None, Some(80.), Some(-100.), None].repeat(8000)
+            [None, None, Some(80), Some(-100), None].repeat(8000)
         );
     }
 
@@ -838,7 +841,7 @@ mod tests {
         let low = [Some(1.); 5];
         assert_eq!(
             cdlengulfing(&open, &high, &low, &close),
-            [None, None, Some(80.), Some(-100.), Some(0.)]
+            [None, None, Some(80), Some(-100), Some(0)]
         );
     }
 }
@@ -863,8 +866,8 @@ mod first_signal_after_gap {
                 let scores = super::$name(&open, &high, &low, &close);
 
                 let mut expected = [None; 2 * WINDOW + 1];
-                expected[$lookback] = Some(0.);
-                expected[2 * WINDOW] = Some(f64::from($score));
+                expected[$lookback] = Some(0);
+                expected[2 * WINDOW] = Some($score);
                 assert_eq!(scores, expected);
             }
         };

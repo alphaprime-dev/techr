@@ -178,7 +178,7 @@ impl<'a> FinitePrices<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutils::{assert_indicator, load_data_nullable};
+    use crate::testutils::{assert_indicator, load_data_nullable, load_expected};
 
     #[test]
     fn indicators_match_talib_on_daily_prices() {
@@ -221,6 +221,12 @@ mod tests {
                 ("cdlthrusting", cdlthrusting(&o, &h, &l, &c)),
                 ("cdl3outside", cdl3outside(&o, &h, &l, &c)),
                 ("cdlxsidegap3methods", cdlxsidegap3methods(&o, &h, &l, &c)),
+            ] {
+                let expected =
+                    load_expected::<Option<i8>>(&format!("../data/expected/{name}_{symbol}.json"));
+                assert_eq!(values, expected, "{name} {symbol}");
+            }
+            for (name, values) in [
                 ("avgprice", avgprice(&o, &h, &l, &c)),
                 ("medprice", medprice(&h, &l)),
                 ("typprice", typprice(&h, &l, &c)),
