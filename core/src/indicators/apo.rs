@@ -62,15 +62,16 @@ fn compute<O: From<f64> + Default + Clone>(
         }
     }
     long /= slow as f64;
-    let mut out = vec![O::default(); len];
-    out[consumed - 1] = O::from(short - long);
-    for (v, result) in rows.zip(&mut out[consumed..]) {
-        let Some(price) = v else {
-            continue;
-        };
-        short = short.mul_add(1.0 - fast_alpha, price * fast_alpha);
-        long = long.mul_add(1.0 - slow_alpha, price * slow_alpha);
-        *result = O::from(short - long);
-    }
-    out
+    let first = O::from(short - long);
+    std::iter::repeat_n(O::default(), consumed - 1)
+        .chain([first])
+        .chain(rows.map(move |v| {
+            let Some(price) = v else {
+                return O::default();
+            };
+            short = short.mul_add(1.0 - fast_alpha, price * fast_alpha);
+            long = long.mul_add(1.0 - slow_alpha, price * slow_alpha);
+            O::from(short - long)
+        }))
+        .collect()
 }

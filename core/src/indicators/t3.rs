@@ -71,18 +71,19 @@ fn compute<O: From<f64> + Default + Clone>(
             stages[stage + 1] = stages[stage];
         }
     }
-    let combine = |s: &[f64; 6]| c1 * s[5] + c2 * s[4] + c3 * s[3] + c4 * s[2];
-    let mut out = vec![O::default(); len];
-    out[consumed - 1] = O::from(combine(&stages));
-    for (v, result) in rows.zip(&mut out[consumed..]) {
-        let Some(mut value) = v else {
-            continue;
-        };
-        for ema in &mut stages {
-            *ema = k.mul_add(value, (1.0 - k) * *ema);
-            value = *ema;
-        }
-        *result = O::from(combine(&stages));
-    }
-    out
+    let combine = move |s: &[f64; 6]| c1 * s[5] + c2 * s[4] + c3 * s[3] + c4 * s[2];
+    let first = O::from(combine(&stages));
+    std::iter::repeat_n(O::default(), consumed - 1)
+        .chain([first])
+        .chain(rows.map(move |v| {
+            let Some(mut value) = v else {
+                return O::default();
+            };
+            for ema in &mut stages {
+                *ema = k.mul_add(value, (1.0 - k) * *ema);
+                value = *ema;
+            }
+            O::from(combine(&stages))
+        }))
+        .collect()
 }

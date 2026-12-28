@@ -82,7 +82,17 @@ fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, 
         prev_i = next_i;
         prev_q = next_q;
         let estimate = if re != 0.0 && im != 0.0 {
-            360.0 / (im / re).atan().to_degrees()
+            let ratio = im / re;
+            // Negative estimates (including division by -0) hit the lower bound.
+            // For positive r, atan(r) <= r, so r * period <= 4 guarantees
+            // 2π / atan(r) >= 1.5 * period before the final clamp.
+            if ratio.is_sign_negative() {
+                0.0
+            } else if ratio * period <= 4.0 {
+                50.0
+            } else {
+                360.0 / ratio.atan().to_degrees()
+            }
         } else {
             period
         };
@@ -96,16 +106,25 @@ fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, 
 }
 
 #[derive(Default, Clone, Copy)]
-struct Hilbert([f64; 6]);
+struct Hilbert {
+    raw: [f64; 3],
+    low: [f64; 6],
+    high: [f64; 4],
+}
 
 impl Hilbert {
     fn lag_three(&self) -> f64 {
-        self.0[2]
+        self.raw[2]
     }
 
     fn apply(&mut self, x: f64, gain: f64) -> f64 {
-        let lag = self.0;
-        self.0 = [x, lag[0], lag[1], lag[2], lag[3], lag[4]];
-        (0.0962 * x - 0.0962 * lag[5] - 0.5769 * lag[3] + 0.5769 * lag[1]) * gain
+        let low = self.low;
+        let high = self.high;
+        let next_low = 0.0962 * x;
+        let next_high = 0.5769 * x;
+        self.raw = [x, self.raw[0], self.raw[1]];
+        self.low = [next_low, low[0], low[1], low[2], low[3], low[4]];
+        self.high = [next_high, high[0], high[1], high[2]];
+        (next_low - low[5] - high[3] + high[1]) * gain
     }
 }
