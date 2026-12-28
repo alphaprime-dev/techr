@@ -1,44 +1,108 @@
 macro_rules! patterns {
-    ($($name:ident => $variant:ident,)+) => {
+    ($($(#[doc = $doc:literal])+ $name:ident => $variant:ident,)+) => {
+        /// Candlestick patterns scored on aligned open, high, low and close columns.
         #[derive(Clone, Copy)]
-        pub enum CandlePattern { $($variant,)+ }
+        pub enum CandlePattern { $( $(#[doc = $doc])+ $variant,)+ }
 
-        $(pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<f64>> {
+        $(
+        $(#[doc = $doc])+
+        #[doc = "A nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields `None`."]
+        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<f64>> {
             CandlePattern::$variant.evaluate([open, high, low, close])
         })+
     };
 }
 
 patterns! {
+    /// Score a doji when the body is small relative to recent high-low ranges. A match scores +100.
     cdldoji => Doji,
+    /// Score a dragonfly doji with a long lower shadow and very short upper shadow. A match scores
+    /// +100.
     cdldragonflydoji => DragonflyDoji,
+    /// Score a gravestone doji with a long upper shadow and very short lower shadow. A match scores
+    /// +100.
     cdlgravestonedoji => GravestoneDoji,
+    /// Score a long-legged doji when at least one shadow exceeds the doji's body. A match scores
+    /// +100.
     cdllongleggeddoji => LongLeggedDoji,
+    /// Score a rickshaw man when a doji lies near the middle of its range with two long shadows. A
+    /// match scores +100.
     cdlrickshawman => RickshawMan,
+    /// Score a takuri doji with a very short upper shadow and a lower shadow exceeding twice the
+    /// body. A match scores +100.
     cdltakuri => Takuri,
+    /// Score a spinning top when both shadows exceed the length of a short body. A match scores
+    /// +100 for a bullish current candle and -100 for a bearish one.
     cdlspinningtop => SpinningTop,
+    /// Score a high-wave candle with a small body and two very long shadows. A match scores +100
+    /// for a bullish current candle and -100 for a bearish one.
     cdlhighwave => HighWave,
+    /// Score a long-line candle with a long body and two short shadows. A match scores +100 for a
+    /// bullish current candle and -100 for a bearish one.
     cdllongline => LongLine,
+    /// Score a short-line candle with a small body and two short shadows. A match scores +100 for a
+    /// bullish current candle and -100 for a bearish one.
     cdlshortline => ShortLine,
+    /// Score a marubozu with a long body and very short shadows at both ends. A match scores +100
+    /// for a bullish current candle and -100 for a bearish one.
     cdlmarubozu => Marubozu,
+    /// Score a closing marubozu when a long body has a very short closing shadow. A match scores
+    /// +100 for a bullish current candle and -100 for a bearish one.
     cdlclosingmarubozu => ClosingMarubozu,
+    /// Score a belt hold when a long body has a very short opening shadow. A match scores +100 for
+    /// a bullish current candle and -100 for a bearish one.
     cdlbelthold => BeltHold,
+    /// Score a hammer with a small body near the prior low and a long lower shadow. A match scores
+    /// +100.
     cdlhammer => Hammer,
+    /// Score a hanging man with a small body near the prior high and a long lower shadow. A match
+    /// scores -100.
     cdlhangingman => HangingMan,
+    /// Score an inverted hammer with a long upper shadow after a downward body gap. A match scores
+    /// +100.
     cdlinvertedhammer => InvertedHammer,
+    /// Score a shooting star with a long upper shadow after an upward body gap. A match scores
+    /// -100.
     cdlshootingstar => ShootingStar,
+    /// Score a candle whose body engulfs the preceding opposite body. Strict containment scores
+    /// ±100 and a shared boundary scores ±80. The sign follows the engulfing candle.
     cdlengulfing => Engulfing,
+    /// Score a harami when a short body lies within the preceding long body. Strict containment
+    /// scores ±100 and a shared boundary scores ±80. The sign opposes the preceding candle.
     cdlharami => Harami,
+    /// Score a harami cross when a doji lies within the preceding long body. Strict containment
+    /// scores ±100 and a shared boundary scores ±80. The sign opposes the preceding candle.
     cdlharamicross => HaramiCross,
+    /// Score a doji star when a doji gaps away from a long body. A match scores +100 after a
+    /// bearish candle and -100 after a bullish one.
     cdldojistar => DojiStar,
+    /// Score a homing pigeon when a short bearish body lies inside a longer bearish body. A match
+    /// scores +100.
     cdlhomingpigeon => HomingPigeon,
+    /// Score matching lows when two bearish candles close at nearly the same price. A match scores
+    /// +100.
     cdlmatchinglow => MatchingLow,
+    /// Score a stick sandwich when a bullish candle separates two bearish candles with similar
+    /// closes. A match scores +100.
     cdlsticksandwich => StickSandwich,
+    /// Score a piercing pattern when a bullish candle opens below the prior low and closes above
+    /// the prior body's midpoint. A match scores +100.
     cdlpiercing => Piercing,
+    /// Score an on-neck pattern when a gap down recovers to near the prior bearish candle's low. A
+    /// match scores -100.
     cdlonneck => OnNeck,
+    /// Score an in-neck pattern when a gap down recovers to or just above the prior bearish close.
+    /// A match scores -100.
     cdlinneck => InNeck,
+    /// Score a thrusting pattern when a gap down recovers into the lower half of the preceding
+    /// bearish body. A match scores -100.
     cdlthrusting => Thrusting,
+    /// Score three outside up or down when a third close confirms the engulfing candle. A match
+    /// scores +100 for a bullish second candle and -100 for a bearish one.
     cdl3outside => ThreeOutside,
+    /// Score upside or downside gap three methods when the third candle bridges a gap between
+    /// like-colored bodies. A match scores +100 for a bullish first candle and -100 for a bearish
+    /// one.
     cdlxsidegap3methods => SideGapThreeMethods,
 }
 

@@ -500,178 +500,331 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
 def cdl3outside(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score three outside up or down when a third close confirms the engulfing candle.
+
+    A match scores +100 for a bullish second candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdl3outside", [open, high, low, close], {})
 
 
 def cdlbelthold(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a belt hold when a long body has a very short opening shadow.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlbelthold", [open, high, low, close], {})
 
 
 def cdlclosingmarubozu(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a closing marubozu when a long body has a very short closing shadow.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlclosingmarubozu", [open, high, low, close], {})
 
 
 def cdldoji(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Score a doji when the body is small relative to recent high-low ranges.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdldoji", [open, high, low, close], {})
 
 
 def cdldojistar(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a doji star when a doji gaps away from a long body.
+
+    A match scores +100 after a bearish candle and -100 after a bullish one. A nonmatch
+    scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdldojistar", [open, high, low, close], {})
 
 
 def cdldragonflydoji(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a dragonfly doji with a long lower shadow and very short upper shadow.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdldragonflydoji", [open, high, low, close], {})
 
 
 def cdlengulfing(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a candle whose body engulfs the preceding opposite body.
+
+    Strict containment scores ±100 and a shared boundary scores ±80. The sign follows
+    the engulfing candle. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlengulfing", [open, high, low, close], {})
 
 
 def cdlgravestonedoji(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a gravestone doji with a long upper shadow and very short lower shadow.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlgravestonedoji", [open, high, low, close], {})
 
 
 def cdlhammer(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a hammer with a small body near the prior low and a long lower shadow.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlhammer", [open, high, low, close], {})
 
 
 def cdlhangingman(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a hanging man with a small body near the prior high and a long lower shadow.
+
+    A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlhangingman", [open, high, low, close], {})
 
 
 def cdlharami(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a harami when a short body lies within the preceding long body.
+
+    Strict containment scores ±100 and a shared boundary scores ±80. The sign opposes
+    the preceding candle. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlharami", [open, high, low, close], {})
 
 
 def cdlharamicross(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a harami cross when a doji lies within the preceding long body.
+
+    Strict containment scores ±100 and a shared boundary scores ±80. The sign opposes
+    the preceding candle. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlharamicross", [open, high, low, close], {})
 
 
 def cdlhighwave(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a high-wave candle with a small body and two very long shadows.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlhighwave", [open, high, low, close], {})
 
 
 def cdlhomingpigeon(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a homing pigeon when a short bearish body lies inside a longer bearish body.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlhomingpigeon", [open, high, low, close], {})
 
 
 def cdlinneck(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score an in-neck pattern when a gap down recovers to or just above the prior bearish close.
+
+    A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlinneck", [open, high, low, close], {})
 
 
 def cdlinvertedhammer(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score an inverted hammer with a long upper shadow after a downward body gap.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlinvertedhammer", [open, high, low, close], {})
 
 
 def cdllongleggeddoji(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a long-legged doji when at least one shadow exceeds the doji's body.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdllongleggeddoji", [open, high, low, close], {})
 
 
 def cdllongline(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a long-line candle with a long body and two short shadows.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdllongline", [open, high, low, close], {})
 
 
 def cdlmarubozu(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a marubozu with a long body and very short shadows at both ends.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlmarubozu", [open, high, low, close], {})
 
 
 def cdlmatchinglow(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score matching lows when two bearish candles close at nearly the same price.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlmatchinglow", [open, high, low, close], {})
 
 
 def cdlonneck(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score an on-neck pattern when a gap down recovers to near the prior bearish candle's low.
+
+    A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlonneck", [open, high, low, close], {})
 
 
 def cdlpiercing(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a piercing pattern when a bullish candle opens below the prior low and closes above the prior body's midpoint.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlpiercing", [open, high, low, close], {})
 
 
 def cdlrickshawman(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a rickshaw man when a doji lies near the middle of its range with two long shadows.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlrickshawman", [open, high, low, close], {})
 
 
 def cdlshootingstar(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a shooting star with a long upper shadow after an upward body gap.
+
+    A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlshootingstar", [open, high, low, close], {})
 
 
 def cdlshortline(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a short-line candle with a small body and two short shadows.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlshortline", [open, high, low, close], {})
 
 
 def cdlspinningtop(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a spinning top when both shadows exceed the length of a short body.
+
+    A match scores +100 for a bullish current candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlspinningtop", [open, high, low, close], {})
 
 
 def cdlsticksandwich(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a stick sandwich when a bullish candle separates two bearish candles with similar closes.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlsticksandwich", [open, high, low, close], {})
 
 
 def cdltakuri(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a takuri doji with a very short upper shadow and a lower shadow exceeding twice the body.
+
+    A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdltakuri", [open, high, low, close], {})
 
 
 def cdlthrusting(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score a thrusting pattern when a gap down recovers into the lower half of the preceding bearish body.
+
+    A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
+    warm-up, which yields null.
+    """
     return _register("cdlthrusting", [open, high, low, close], {})
 
 
 def cdlxsidegap3methods(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
+    """Score upside or downside gap three methods when the third candle bridges a gap between like-colored bodies.
+
+    A match scores +100 for a bullish first candle and -100 for a bearish one. A
+    nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
+    """
     return _register("cdlxsidegap3methods", [open, high, low, close], {})
 
 
