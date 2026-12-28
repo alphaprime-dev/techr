@@ -146,24 +146,19 @@ impl CandlePattern {
         // Evaluate cheap independent comparisons together with & to avoid
         // unpredictable branches on irregular price series.
         match self {
-            Doji | DragonflyDoji | GravestoneDoji | LongLeggedDoji | Takuri => scan(
-                out,
-                bars,
-                10,
-                || [Range(0)],
-                |x, _, _, [r]| {
-                    let limit = 0.1 * r;
-                    let yes = (x.body() <= limit)
-                        & match self {
-                            DragonflyDoji => (x.upper() < limit) & (x.lower() > limit),
-                            GravestoneDoji => (x.lower() < limit) & (x.upper() > limit),
-                            LongLeggedDoji => x.lower() > x.body() || x.upper() > x.body(),
-                            Takuri => (x.upper() < limit) & (x.lower() > 2. * x.body()),
-                            _ => true,
-                        };
-                    signal(yes, 100.)
-                },
-            ),
+            Doji => doji(out, bars, |_, _| true),
+            DragonflyDoji => doji(out, bars, |x, limit| {
+                (x.upper() < limit) & (x.lower() > limit)
+            }),
+            GravestoneDoji => doji(out, bars, |x, limit| {
+                (x.lower() < limit) & (x.upper() > limit)
+            }),
+            LongLeggedDoji => doji(out, bars, |x, _| {
+                (x.lower() > x.body()) | (x.upper() > x.body())
+            }),
+            Takuri => doji(out, bars, |x, limit| {
+                (x.upper() < limit) & (x.lower() > 2. * x.body())
+            }),
             RickshawMan => scan(
                 out,
                 bars,
@@ -509,6 +504,25 @@ impl Measure {
             _ => b.h - b.l,
         }
     }
+}
+
+// Choose the shadow test once per scan so each bar only evaluates its own pattern.
+#[inline(always)]
+fn doji<O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    shadows: impl Fn(Bar, f64) -> bool + Sync,
+) -> Option<usize> {
+    scan(
+        out,
+        read,
+        10,
+        || [Measure::Range(0)],
+        |x, _, _, [r]| {
+            let limit = 0.1 * r;
+            signal((x.body() <= limit) & shadows(x, limit), 100.)
+        },
+    )
 }
 
 fn fixed_window<O: From<f64> + Send>(
