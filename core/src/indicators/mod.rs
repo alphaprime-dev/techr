@@ -253,57 +253,147 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rolling_indicators_restart_after_missing_prices() {
-        // Given
+    fn assert_window_restart(
+        first: usize,
+        expected: f64,
+        calculate: impl Fn(&[Option<f64>]) -> Vec<Option<f64>>,
+    ) {
         for gap in [None, Some(f64::NAN)] {
-            let prices = [
-                Some(1.0),
-                Some(2.0),
-                Some(4.0),
-                gap,
-                Some(1.0),
-                Some(2.0),
-                Some(4.0),
-            ];
-            // When
-            let results = [
-                (alma(&prices, 3, 3.0, 0.5), 2.274068619061197),
-                (cmou(&prices, 2), 100.0),
-                (linearreg_angle(&prices, 3), 1.5_f64.atan().to_degrees()),
-                (linearreg_intercept(&prices, 3), 5.0 / 6.0),
-                (dpo(&prices, 2), -2.0),
-                (cmo(&prices, 2), 100.0),
-                (kama(&prices, 2), 2.0 + 8.0 / 9.0),
-                (linearreg(&prices, 3), 23.0 / 6.0),
-                (linearreg_slope(&prices, 3), 1.5),
-                (tsf(&prices, 3), 16.0 / 3.0),
-                (trima(&prices, 3), 2.25),
-            ];
-            // Then
-            for (values, expected) in results {
-                assert_eq!(&values[..2], &[None; 2]);
-                assert!((values[2].unwrap() - expected).abs() < 1e-12);
-                assert_eq!(values[3], None);
-                assert_eq!(values[..3], values[4..]);
-            }
+            let run = [1., 2., 4., 5.].map(Some);
+            let prices = [&run[..], &[gap], &run].concat();
+            assert_eq!(calculate(&prices[..first]), vec![None; first]);
+            let values = calculate(&prices);
+            assert_eq!(calculate(&prices[..=first]), values[..=first]);
+            assert!(values[..first].iter().all(Option::is_none));
+            assert!((values[first].unwrap() - expected).abs() < 1e-12);
+            assert_eq!(values[4], None);
+            assert_eq!(values[..4], values[5..]);
         }
     }
 
     #[test]
-    fn ema_based_indicators_skip_gaps_during_and_after_warmup() {
-        // Given
+    fn alma_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2.274068619061197, |p| alma(p, 3, 3., 0.5));
+    }
+
+    #[test]
+    fn cmou_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 100., |p| cmou(p, 2));
+    }
+
+    #[test]
+    fn linearreg_angle_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1.5_f64.atan().to_degrees(), |p| linearreg_angle(p, 3));
+    }
+
+    #[test]
+    fn linearreg_intercept_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 5. / 6., |p| linearreg_intercept(p, 3));
+    }
+
+    #[test]
+    fn dpo_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, -2., |p| dpo(p, 2));
+    }
+
+    #[test]
+    fn cmo_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 100., |p| cmo(p, 2));
+    }
+
+    #[test]
+    fn kama_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2. + 8. / 9., |p| kama(p, 2));
+    }
+
+    #[test]
+    fn linearreg_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 23. / 6., |p| linearreg(p, 3));
+    }
+
+    #[test]
+    fn linearreg_slope_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1.5, |p| linearreg_slope(p, 3));
+    }
+
+    #[test]
+    fn tsf_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 16. / 3., |p| tsf(p, 3));
+    }
+
+    #[test]
+    fn trima_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2.25, |p| trima(p, 3));
+    }
+
+    #[test]
+    fn ao_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2. / 3., |p| ao(p, p, 2, 3));
+    }
+
+    #[test]
+    fn ac_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(3, 1. / 12., |p| ac(p, p, 2, 3, 2));
+    }
+
+    #[test]
+    fn er_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1., |p| er(p, 2));
+    }
+
+    #[test]
+    fn imi_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, 100., |p| imi(&[Some(1.); 9][..p.len()], p, 2));
+    }
+
+    #[test]
+    fn adr_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, 0.5, |p| adr(p, &[Some(1.); 9][..p.len()], 2));
+    }
+
+    #[test]
+    fn qstick_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, -0.5, |p| qstick(p, &[Some(1.); 9][..p.len()], 2));
+    }
+
+    #[test]
+    fn rvol_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 8. / 3., |p| rvol(p, 2));
+    }
+
+    fn prices_with_gaps_during_and_after_warmup() -> Vec<Option<f64>> {
         let mut prices: Vec<_> = (1..=8).map(|i| Some(i as f64)).collect();
         prices.insert(1, None);
         prices.insert(8, None);
-        // When
-        let oscillator = apo(&prices, 2, 3);
-        let average = t3(&prices, 2, 0.0);
-        // Then
+        prices
+    }
+
+    #[test]
+    fn apo_skips_gaps_during_and_after_warmup() {
+        let oscillator = apo(&prices_with_gaps_during_and_after_warmup(), 2, 3);
         assert_eq!(&oscillator[..4], &[None, None, None, Some(0.5)]);
         assert_eq!(&oscillator[8..], &[None, Some(0.5)]);
+    }
+
+    #[test]
+    fn t3_skips_gaps_during_and_after_warmup() {
+        let average = t3(&prices_with_gaps_during_and_after_warmup(), 2, 0.);
         assert_eq!(&average[..7], &[None; 7]);
         assert_eq!(&average[7..], &[Some(5.5), None, Some(6.5)]);
+    }
+
+    #[test]
+    fn mama_applies_the_fixed_gain_to_the_first_eligible_impulse() {
+        let mut prices = [Some(0.); 33];
+        prices[32] = Some(8.);
+        assert_eq!(mama(&prices, 0.5, 0.5).0[32], Some(4.));
+    }
+
+    #[test]
+    fn fama_follows_the_first_mama_impulse_at_half_the_gain() {
+        let mut prices = [Some(0.); 33];
+        prices[32] = Some(8.);
+        assert_eq!(mama(&prices, 0.5, 0.5).1[32], Some(1.));
     }
 
     #[test]
@@ -323,17 +413,21 @@ mod tests {
     }
 
     #[test]
-    fn flat_prices_preserve_zero_and_small_changes_retain_direction() {
+    fn cmo_preserves_zero_and_retains_the_direction_of_small_changes() {
         // Given
         let mut prices = [Some(10.0); 64];
         prices[3] = Some(11.0);
-        let bars = [Some(1.0), None, Some(1.0)];
         // When
         let momentum = cmo(&prices, 2);
-        let power = bop(&bars, &bars, &bars, &bars);
         // Then
         assert_eq!(momentum[2], Some(0.0));
         assert!((momentum[63].unwrap() + 100.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bop_returns_zero_for_a_flat_bar_and_none_for_a_gap() {
+        let bars = [Some(1.0), None, Some(1.0)];
+        let power = bop(&bars, &bars, &bars, &bars);
         assert_eq!(power, [Some(0.0), None, Some(0.0)]);
     }
 
@@ -361,55 +455,44 @@ mod tests {
     }
 
     #[test]
-    fn price_and_volume_windows_restart_at_the_first_bar_after_a_gap() {
-        // Given
+    fn pvt_keeps_the_total_without_bridging_missing_closes() {
         let prices = [
-            Some(1.0),
-            Some(2.0),
-            Some(4.0),
-            Some(5.0),
+            Some(1.),
+            Some(2.),
             None,
-            Some(1.0),
-            Some(2.0),
-            Some(4.0),
-            Some(5.0),
+            Some(4.),
+            Some(2.),
+            Some(0.),
+            Some(5.),
         ];
-        let base = [Some(1.0); 9];
-        // When
-        let results = [
-            (ao(&prices, &prices, 2, 3), 2, 2.0 / 3.0),
-            (ac(&prices, &prices, 2, 3, 2), 3, 1.0 / 12.0),
-            (er(&prices, 2), 2, 1.0),
-            (imi(&base, &prices, 2), 1, 100.0),
-            (adr(&prices, &base, 2), 1, 0.5),
-            (qstick(&prices, &base, 2), 1, -0.5),
-            (rvol(&prices, 2), 2, 8.0 / 3.0),
-        ];
-        // Then
-        for (values, first, expected) in results {
-            assert!(values[..first].iter().all(Option::is_none));
-            assert!((values[first].unwrap() - expected).abs() < 1e-12);
-            assert_eq!(values[4], None);
-            assert_eq!(values[..4], values[5..]);
-        }
+        assert_eq!(
+            pvt(&prices, &[Some(10.); 7]),
+            [
+                Some(0.),
+                Some(10.),
+                None,
+                Some(10.),
+                Some(5.),
+                Some(-5.),
+                Some(-5.)
+            ]
+        );
     }
 
     #[test]
-    fn cumulative_lines_keep_totals_without_bridging_missing_closes() {
-        let prices = [Some(1.0), Some(2.0), None, Some(4.0), Some(2.0)];
-        let volumes = [Some(10.0); 5];
-        assert_eq!(
-            pvt(&prices, &volumes),
-            [Some(0.0), Some(10.0), None, Some(10.0), Some(5.0)]
-        );
+    fn wad_keeps_the_total_without_bridging_missing_closes() {
+        let prices = [Some(1.), Some(2.), None, Some(4.), Some(2.)];
         assert_eq!(
             wad(&prices, &prices, &prices),
-            [Some(0.0), Some(1.0), None, Some(1.0), Some(-1.0)]
+            [Some(0.), Some(1.), None, Some(1.), Some(-1.)]
         );
-        assert_eq!(
-            ibs(&prices, &prices, &prices),
-            [Some(0.5), Some(0.5), None, Some(0.5), Some(0.5)]
-        );
+    }
+
+    #[test]
+    fn ibs_distinguishes_flat_bars_from_missing_prices_and_closes_at_the_low() {
+        let high = [Some(1.), None, Some(2.)];
+        let low = [Some(1.); 3];
+        assert_eq!(ibs(&high, &low, &low), [Some(0.5), None, Some(0.)]);
     }
 
     #[test]
@@ -421,30 +504,50 @@ mod tests {
         assert_eq!(rvol(&volumes, 2), [None, None, None, Some(0.0)]);
     }
 
+    const PRICES_WITH_GAP: [Option<f64>; 7] = [
+        Some(1.),
+        Some(2.),
+        Some(3.),
+        Some(4.),
+        None,
+        Some(5.),
+        Some(6.),
+    ];
+
     #[test]
-    fn moving_averages_resume_when_their_inputs_are_available() {
-        // Given
-        let data = [
-            Some(1.0),
-            Some(2.0),
-            Some(3.0),
-            Some(4.0),
-            None,
-            Some(5.0),
-            Some(6.0),
-        ];
-        // When
-        let wilder = rma(&data, 2);
-        let zero_lag = zlema(&data, 3);
-        let strength = tsi(&data, 2, 2);
-        // Then
-        assert_eq!(&wilder[4..], &[None, Some(4.0625), Some(5.03125)]);
-        assert_eq!(&zero_lag[3..], &[Some(4.0), None, None, Some(5.5)]);
-        assert_eq!(&strength[3..], &[Some(100.0), None, None, Some(100.0)]);
+    fn rma_resumes_with_the_previous_average_after_a_gap() {
+        assert_eq!(
+            rma(&PRICES_WITH_GAP, 2),
+            [
+                None,
+                Some(1.5),
+                Some(2.25),
+                Some(3.125),
+                None,
+                Some(4.0625),
+                Some(5.03125)
+            ]
+        );
     }
 
     #[test]
-    fn super_smoother_restarts_after_a_gap_even_for_short_periods() {
+    fn zlema_waits_for_the_lagged_price_after_a_gap() {
+        assert_eq!(
+            zlema(&PRICES_WITH_GAP, 3),
+            [None, None, None, Some(4.), None, None, Some(5.5)]
+        );
+    }
+
+    #[test]
+    fn tsi_waits_for_a_complete_change_after_a_gap() {
+        assert_eq!(
+            tsi(&PRICES_WITH_GAP, 2, 2),
+            [None, None, None, Some(100.), None, None, Some(100.)]
+        );
+    }
+
+    #[test]
+    fn ssf_restarts_after_a_gap_even_for_short_periods() {
         let mut prices = [Some(5.0); 9];
         prices[4] = None;
         let values = ssf(&prices, 2);
@@ -455,10 +558,15 @@ mod tests {
     }
 
     #[test]
-    fn flat_momentum_and_zero_volume_return_zero() {
+    fn tsi_and_cmou_return_zero_for_flat_prices() {
         let flat = [Some(1.0); 4];
         assert_eq!(tsi(&flat, 2, 2), [None, None, None, Some(0.0)]);
         assert_eq!(cmou(&flat, 2), [None, None, Some(0.0), Some(0.0)]);
+    }
+
+    #[test]
+    fn marketfi_distinguishes_zero_volume_from_missing_or_nonfinite_volume() {
+        let flat = [Some(1.0); 4];
         let volumes = [Some(0.0), None, Some(2.0), Some(f64::INFINITY)];
         assert_eq!(
             marketfi(&flat, &[Some(0.0); 4], &volumes),
