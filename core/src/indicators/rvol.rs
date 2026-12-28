@@ -27,3 +27,18 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
         value
     })
 }
+
+/// Compute dense relative volume when chunk sums agree exactly.
+/// Mask the first `period` rows. Use [`rvol_iter`] on `None`.
+pub fn rvol_dense(volumes: &[f64], period: usize) -> Option<Vec<f64>> {
+    if period == 0 {
+        return None;
+    }
+    crate::utils::parallel_rolling_sum(
+        volumes.len(),
+        period,
+        period,
+        |i| volumes[i],
+        |i, sum| (sum != 0. && volumes[i].is_finite()).then(|| volumes[i] / (sum / period as f64)),
+    )
+}

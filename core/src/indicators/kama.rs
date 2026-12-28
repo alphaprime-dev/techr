@@ -25,16 +25,17 @@ fn with_efficiency(
     if period < 2 || period >= data.len() {
         return out;
     }
-    run(data, period, &update, |i, v| out[i] = Some(v));
+    run(data, period, update, |i, v| out[i] = Some(v));
     out
 }
 
+#[inline(always)]
 fn run<T: Copy + Into<Option<f64>>>(
     x: &[T],
     period: usize,
     update: impl Fn(f64, f64, f64, f64) -> f64,
     mut emit: impl FnMut(usize, f64),
-) {
+) -> f64 {
     let mut previous = 0.;
     let mut prev_price = 0.;
     let mut volatility = 0.;
@@ -80,6 +81,7 @@ fn run<T: Copy + Into<Option<f64>>>(
         emit(i, previous);
         volatility -= (x[i - period + 1].into().unwrap() - first).abs();
     }
+    volatility
 }
 
 fn kama_step(current: f64, prev: f64, ratio: f64, _: f64) -> f64 {
@@ -108,12 +110,36 @@ impl super::FinitePrices<'_> {
 
     /// Return the values and warm-up length for [`er`].
     pub fn er(&self, period: usize) -> Option<(Vec<f64>, usize)> {
-        self.efficiency(period, er_step)
+        self.independent_efficiency(period, er_step)
     }
 
     /// Return the values and warm-up length for [`cmou`].
     pub fn cmou(&self, period: usize) -> Option<(Vec<f64>, usize)> {
-        self.efficiency(period, cmou_step)
+        self.independent_efficiency(period, cmou_step)
+    }
+
+    // ER and CMOU do not depend on the previous output, unlike KAMA.
+    fn independent_efficiency(
+        &self,
+        period: usize,
+        update: impl Fn(f64, f64, f64, f64) -> f64 + Sync,
+    ) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || period >= self.0.len() {
+            return None;
+        }
+        let seed = |start: usize| {
+            self.0[start..start + period]
+                .windows(2)
+                .fold(0., |sum, p| sum + (p[1] - p[0]).abs())
+        };
+        let values =
+            crate::utils::verified_chunks(self.0.len(), period, period, seed, |start, rows| {
+                let data = &self.0[start..start + rows.len() + period];
+                Some(run(data, period, &update, |i, v| rows[i - period] = v))
+            });
+        values
+            .map(|out| (out, period))
+            .or_else(|| self.efficiency(period, update))
     }
 
     fn efficiency(
@@ -127,5 +153,32 @@ impl super::FinitePrices<'_> {
         let mut out = vec![0.; self.0.len()];
         run(self.0, period, update, |i, v| out[i] = v);
         Some((out, period))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{cmou, er, FinitePrices};
+
+    #[test]
+    fn efficiency_preserves_rounding_after_a_large_move_expires() {
+        let mut prices: Vec<_> = (0..40_031).map(|i| (i % 3) as f64).collect();
+        prices[128] = 1e25;
+        let dense = FinitePrices::new(&prices).unwrap();
+        let nullable: Vec<_> = prices.iter().copied().map(Some).collect();
+
+        for ((values, warmup), expected) in [
+            (dense.er(10).unwrap(), er(&nullable, 10)),
+            (dense.cmou(14).unwrap(), cmou(&nullable, 14)),
+        ] {
+            assert_eq!(
+                values[warmup..]
+                    .iter()
+                    .copied()
+                    .map(Some)
+                    .collect::<Vec<_>>(),
+                expected[warmup..]
+            );
+        }
     }
 }
