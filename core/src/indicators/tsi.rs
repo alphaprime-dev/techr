@@ -1,35 +1,40 @@
 /// Return the True Strength Index from double-smoothed changes and their absolute magnitudes.
 pub fn tsi(data: &[Option<f64>], first_period: usize, second_period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
-    if first_period < 2
-        || second_period < 2
-        || first_period > data.len().saturating_sub(second_period)
-    {
-        return out;
-    }
+    tsi_iter(data, first_period, second_period).collect()
+}
+
+/// Yield [`tsi`] for dense or nullable prices, skipping non-finite changes.
+pub fn tsi_iter<T: Copy + Into<Option<f64>>>(
+    data: &[T],
+    first_period: usize,
+    second_period: usize,
+) -> impl Iterator<Item = Option<f64>> + '_ {
+    let valid = first_period >= 2
+        && second_period >= 2
+        && first_period <= data.len().saturating_sub(second_period);
     let mut first = MomentumEma::new(first_period);
     let mut second = MomentumEma::new(second_period);
-    for (pair, result) in data.windows(2).zip(&mut out[1..]) {
-        let Some(change) = pair[1]
-            .zip(pair[0])
-            .map(|(cur, prev)| cur - prev)
-            .filter(|x| x.is_finite())
-        else {
-            continue;
-        };
-        if let Some([momentum, magnitude]) = first
-            .update([change, change.abs()])
-            .and_then(|value| second.update(value))
-        {
-            // A subnormal magnitude can persist after a long flat stretch.
-            *result = Some(if magnitude < f64::MIN_POSITIVE {
-                0.0
-            } else {
-                100.0 * (momentum / magnitude)
-            });
+    let mut previous = None;
+    data.iter().map(move |&price| {
+        if !valid {
+            return None;
         }
-    }
-    out
+        let current = price.into();
+        let prev = previous;
+        previous = current;
+        let change: f64 = current? - prev?;
+        if !change.is_finite() {
+            return None;
+        }
+        let smoothed = first.update([change, change.abs()])?;
+        let [momentum, magnitude] = second.update(smoothed)?;
+        // A subnormal magnitude can persist after a long flat stretch.
+        Some(if magnitude < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            100.0 * (momentum / magnitude)
+        })
+    })
 }
 
 struct MomentumEma {

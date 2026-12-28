@@ -1,23 +1,28 @@
 /// Return volume divided by the preceding window's mean volume, excluding the current bar.
 pub fn rvol(volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; volumes.len()];
-    if period == 0 || period >= volumes.len() {
-        return out;
-    }
+    rvol_iter(volumes, period).collect()
+}
+
+/// Yield [`rvol`] on dense or nullable volumes, leaving zero-mean windows unavailable.
+pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
+    volumes: &[T],
+    period: usize,
+) -> impl Iterator<Item = Option<f64>> + '_ {
     let (mut sum, mut count) = (0.0, 0);
-    for (i, result) in out.iter_mut().enumerate() {
-        let Some(volume) = volumes[i].filter(|v| v.is_finite()) else {
+    volumes.iter().enumerate().map(move |(i, &v)| {
+        let Some(volume) = v.into().filter(|v| v.is_finite()) else {
             (sum, count) = (0.0, 0);
-            continue;
+            return None;
         };
-        if count >= period {
+        let mut value = None;
+        if period > 0 && count >= period {
             if sum != 0.0 {
-                *result = Some(volume / (sum / period as f64));
+                value = Some(volume / (sum / period as f64));
             }
-            sum -= volumes[i - period].unwrap();
+            sum -= volumes[i - period].into().unwrap();
         }
         sum += volume;
         count += 1;
-    }
-    out
+        value
+    })
 }

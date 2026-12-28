@@ -19,9 +19,15 @@ pub fn calc_marketfi(high: f64, low: f64, volume: f64) -> Option<f64> {
     if !(high.is_finite() & low.is_finite() & volume.is_finite()) {
         return None;
     }
-    Some(if volume == 0.0 {
+    Some(marketfi_finite([high, low, volume]))
+}
+
+/// Compute [`marketfi`] for finite high, low and volume inputs.
+#[inline]
+pub fn marketfi_finite([high, low, volume]: [f64; 3]) -> f64 {
+    if volume == 0.0 {
         0.0
     } else {
         (high - low) / volume
-    })
+    }
 }

@@ -19,9 +19,15 @@ pub fn calc_ibs(high: f64, low: f64, close: f64) -> Option<f64> {
     if !(high.is_finite() & low.is_finite() & close.is_finite()) {
         return None;
     }
-    Some(if high == low {
+    Some(ibs_finite([high, low, close]))
+}
+
+/// Compute [`ibs`] for finite high, low and close inputs.
+#[inline]
+pub fn ibs_finite([high, low, close]: [f64; 3]) -> f64 {
+    if high == low {
         0.5
     } else {
         (close - low) / (high - low)
-    })
+    }
 }
