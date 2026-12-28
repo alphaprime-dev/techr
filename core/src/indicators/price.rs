@@ -106,23 +106,43 @@ pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 /// Return the midpoint between the highest high and lowest low in each window.
 pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    midrange(highs, lows, period)
+    midrange(highs, lows, period, |_, _| true)
 }
 
 /// Compute [`midprice`] on contiguous inputs. Mask the first `period - 1` slots.
 pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<f64>> {
-    let columns = [highs, lows];
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if period < 2 || period > highs.len() || highs.len() != lows.len() {
+        return None;
+    }
+    // Validate each overlapping chunk on its worker while the data is hot.
+    let invalid = AtomicBool::new(false);
     let count = if std::ptr::eq(highs, lows) { 1 } else { 2 };
-    (period >= 2 && crate::utils::finite_window(&columns[..count], period))
-        .then(|| midrange(highs, lows, period))
+    let result = midrange(highs, lows, period, |high, low| {
+        if crate::utils::finite_window(&[high, low][..count], period) {
+            true
+        } else {
+            invalid.store(true, Ordering::Relaxed);
+            false
+        }
+    });
+    (!invalid.into_inner()).then_some(result)
 }
 
-fn midrange<T: crate::utils::WindowValue>(highs: &[T], lows: &[T], period: usize) -> Vec<T> {
+fn midrange<T: crate::utils::WindowValue>(
+    highs: &[T],
+    lows: &[T],
+    period: usize,
+    valid: impl Fn(&[T], &[T]) -> bool + Sync,
+) -> Vec<T> {
     if highs.len() != lows.len() || period < 2 {
         return vec![T::default(); highs.len()];
     }
     map_window_chunks(highs, period, |start, high, out| {
         let low = &lows[start..start + high.len()];
+        if !valid(high, low) {
+            return;
+        }
         for_each_rolling_block(
             high.len(),
             period,
@@ -230,6 +250,19 @@ mod tests {
             trange(&H, &L, &L),
             [None, Some(7.), None, Some(2.), Some(2.)]
         );
+    }
+
+    #[test]
+    fn midprice_dense_rejects_nonfinite_values_in_the_last_chunk() {
+        let highs = vec![3.; 40_013];
+        let mut lows = vec![1.; highs.len()];
+        assert_eq!(
+            midprice_dense(&highs, &lows, 14).unwrap()[13..],
+            vec![2.; highs.len() - 13]
+        );
+        *lows.last_mut().unwrap() = f64::INFINITY;
+        assert!(midprice_dense(&highs, &lows, 14).is_none());
+        assert!(midprice_dense(&lows, &lows, 14).is_none());
     }
 
     #[test]
