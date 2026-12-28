@@ -207,7 +207,10 @@ impl CandlePattern {
                 let strict = (x.o != p.c) & (x.c != p.o);
                 let distinct = (x.o != p.c) | (x.c != p.o);
                 let score = if strict { 100. } else { 80. };
-                signal((up | down) & distinct, if up { score } else { -score })
+                signal(
+                    (up | down) & distinct,
+                    if p.white() { -score } else { score },
+                )
             }),
             Harami => scan(
                 out,
@@ -628,18 +631,22 @@ fn scan<const N: usize, O: From<f64> + Send>(
         return Some(out.len());
     }
     let rows = &mut out[lookback..];
-    // Skip speculative work when a short prefix already exhibits drift.
+    // Sample beyond the prefix so a flat start cannot hide later rounding drift.
+    // Every parallel boundary is still verified before accepting its scores.
     let parallel = crate::utils::parallel_chunk_size(rows.len(), lookback).filter(|_| {
-        let probe = rows.len().min(64);
-        scan_chunk(
-            &mut rows[..probe],
-            &read,
-            lookback,
-            measures(),
-            &classify,
-            true,
-        )
-        .is_some()
+        let probe = rows.len().min(24);
+        let last = rows.len() - probe;
+        [0, last / 2, last].into_iter().all(|start| {
+            scan_chunk(
+                &mut rows[start..start + probe],
+                |j| read(start + j),
+                lookback,
+                measures(),
+                &classify,
+                true,
+            )
+            .is_some()
+        })
     });
     if let Some(size) = parallel {
         let len = rows.len();
