@@ -1,3 +1,4 @@
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 const LANES: usize = 36;
@@ -54,15 +55,16 @@ pub fn alma_dense(data: &[f64], period: usize, sigma: f64, offset: f64) -> Vec<O
 
         let results = &mut out[start + period - 1..start + x.len()];
         // Only split runs large enough to amortize scheduling across the shared pool.
+        #[cfg(feature = "parallel")]
         if results.len().saturating_mul(period) >= 2_500_000 && results.len() >= 2 * LANES {
             let chunk = results.len().div_ceil(64).next_multiple_of(LANES);
             results
                 .par_chunks_mut(chunk)
                 .enumerate()
                 .for_each(|(i, rows)| compute(&x[i * chunk..], rows));
-        } else {
-            compute(x, results);
+            return;
         }
+        compute(x, results);
     };
     // A full scan allows vectorized finite checks on dense input.
     if data.iter().fold(true, |ok, x| ok & x.is_finite()) {

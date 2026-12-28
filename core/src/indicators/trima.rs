@@ -28,9 +28,11 @@ impl super::FinitePrices<'_> {
 }
 
 fn compute<O: From<f64> + Send>(x: &[f64], period: usize, out: &mut [O]) {
+    #[cfg(feature = "parallel")]
     use rayon::prelude::*;
     // Keep every chunk aligned with the original triangular sum resets.
     let block = period.max(256);
+    #[cfg(feature = "parallel")]
     if let Some(chunk) = crate::utils::parallel_chunk_size(out.len(), block) {
         out.par_chunks_mut(chunk).enumerate().for_each(|(i, rows)| {
             let start = i * chunk;
@@ -41,9 +43,9 @@ fn compute<O: From<f64> + Send>(x: &[f64], period: usize, out: &mut [O]) {
                 rows,
             )
         });
-    } else {
-        run(x, period, block, out)
+        return;
     }
+    run(x, period, block, out)
 }
 
 fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O]) {
@@ -83,16 +85,15 @@ mod tests {
     use super::trima;
 
     #[test]
-    fn trima_preserves_rounding_and_gap_recovery_across_thread_counts() {
+    fn trima_preserves_rounding_and_gap_recovery_across_chunks() {
         let mut prices = (0..80_513)
             .map(|i| Some((i % 311) as f64 / 17.0))
             .collect::<Vec<_>>();
         prices[39_872] = None;
-        let serial = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap()
-            .install(|| trima(&prices, 257));
+        let mut serial = vec![None; prices.len()];
+        super::for_each_finite_run(&prices, 257, |offset, x| {
+            super::run(x, 257, 257, &mut serial[offset + 256..offset + x.len()]);
+        });
 
         assert_eq!(trima(&prices, 257), serial);
     }

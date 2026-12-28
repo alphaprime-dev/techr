@@ -1,24 +1,27 @@
 use std::collections::VecDeque;
 
 pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -> Vec<Option<f64>> {
+    #[cfg(feature = "parallel")]
     use rayon::prelude::*;
-    const BLOCK: usize = 2048;
-    if len < 32_768 || rayon::current_thread_index().is_some() || rayon::current_num_threads() == 1
+    #[cfg(feature = "parallel")]
+    if len >= 32_768 && rayon::current_thread_index().is_none() && rayon::current_num_threads() > 1
     {
-        return (0..len).map(calc).collect();
+        const BLOCK: usize = 2048;
+        let mut out = vec![None; len];
+        out.par_chunks_mut(BLOCK)
+            .enumerate()
+            .for_each(|(block, rows)| {
+                let start = block * BLOCK;
+                for (i, row) in rows.iter_mut().enumerate() {
+                    *row = calc(start + i);
+                }
+            });
+        return out;
     }
-    let mut out = vec![None; len];
-    out.par_chunks_mut(BLOCK)
-        .enumerate()
-        .for_each(|(block, rows)| {
-            let start = block * BLOCK;
-            for (i, row) in rows.iter_mut().enumerate() {
-                *row = calc(start + i);
-            }
-        });
-    out
+    (0..len).map(calc).collect()
 }
 
+#[cfg(feature = "parallel")]
 pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
     // Keep small jobs and nested calls local, and bound duplicated warm-up work.
     if len < 32_768
@@ -31,6 +34,11 @@ pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize>
     Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
 }
 
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn parallel_chunk_size(_: usize, _: usize) -> Option<usize> {
+    None
+}
+
 // Accept independently seeded chunks only when each running sum matches the
 // next seed bit for bit. Callers replay in input order on a mismatch.
 pub(crate) fn verified_chunks(
@@ -40,6 +48,7 @@ pub(crate) fn verified_chunks(
     seed: impl Fn(usize) -> f64 + Sync,
     compute: impl Fn(usize, &mut [f64]) -> Option<f64> + Sync,
 ) -> Option<Vec<f64>> {
+    #[cfg(feature = "parallel")]
     use rayon::prelude::*;
     let rows = len.checked_sub(warmup)?;
     let chunk = parallel_chunk_size(rows, period)?;
@@ -56,8 +65,11 @@ pub(crate) fn verified_chunks(
         checked(start, &mut probe)?;
     }
     let mut out = vec![0.; len];
-    out[warmup..]
-        .par_chunks_mut(chunk)
+    #[cfg(feature = "parallel")]
+    let chunks = out[warmup..].par_chunks_mut(chunk);
+    #[cfg(not(feature = "parallel"))]
+    let chunks = out[warmup..].chunks_mut(chunk);
+    chunks
         .enumerate()
         .try_for_each(|(i, dst)| checked(i * chunk, dst))?;
     Some(out)
