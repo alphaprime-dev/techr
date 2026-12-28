@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -497,6 +498,25 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
     return _register("marketfi", [high, low, volume], {})
 
 
+@lru_cache(maxsize=128)
+def _candle_columns(name: str, open: str, high: str, low: str, close: str) -> pl.Expr:
+    return _register(name, [open, high, low, close], {})
+
+
+def _candle(
+    name: str, open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    # Reuse column-only expressions without retaining user Series or expression trees.
+    if (
+        type(open) is str
+        and type(high) is str
+        and type(low) is str
+        and type(close) is str
+    ):
+        return _candle_columns(name, open, high, low, close)
+    return _register(name, [open, high, low, close], {})
+
+
 def cdl3outside(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> pl.Expr:
@@ -505,7 +525,7 @@ def cdl3outside(
     A match scores +100 for a bullish second candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdl3outside", [open, high, low, close], {})
+    return _candle("cdl3outside", open, high, low, close)
 
 
 def cdlbelthold(
@@ -516,7 +536,7 @@ def cdlbelthold(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlbelthold", [open, high, low, close], {})
+    return _candle("cdlbelthold", open, high, low, close)
 
 
 def cdlclosingmarubozu(
@@ -527,7 +547,7 @@ def cdlclosingmarubozu(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlclosingmarubozu", [open, high, low, close], {})
+    return _candle("cdlclosingmarubozu", open, high, low, close)
 
 
 def cdldoji(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
@@ -536,7 +556,7 @@ def cdldoji(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> p
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdldoji", [open, high, low, close], {})
+    return _candle("cdldoji", open, high, low, close)
 
 
 def cdldojistar(
@@ -547,7 +567,7 @@ def cdldojistar(
     A match scores +100 after a bearish candle and -100 after a bullish one. A nonmatch
     scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdldojistar", [open, high, low, close], {})
+    return _candle("cdldojistar", open, high, low, close)
 
 
 def cdldragonflydoji(
@@ -558,7 +578,7 @@ def cdldragonflydoji(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdldragonflydoji", [open, high, low, close], {})
+    return _candle("cdldragonflydoji", open, high, low, close)
 
 
 def cdlengulfing(
@@ -570,7 +590,7 @@ def cdlengulfing(
     the engulfing candle. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlengulfing", [open, high, low, close], {})
+    return _candle("cdlengulfing", open, high, low, close)
 
 
 def cdlgravestonedoji(
@@ -581,7 +601,7 @@ def cdlgravestonedoji(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlgravestonedoji", [open, high, low, close], {})
+    return _candle("cdlgravestonedoji", open, high, low, close)
 
 
 def cdlhammer(
@@ -592,7 +612,7 @@ def cdlhammer(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlhammer", [open, high, low, close], {})
+    return _candle("cdlhammer", open, high, low, close)
 
 
 def cdlhangingman(
@@ -603,7 +623,7 @@ def cdlhangingman(
     A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlhangingman", [open, high, low, close], {})
+    return _candle("cdlhangingman", open, high, low, close)
 
 
 def cdlharami(
@@ -615,7 +635,7 @@ def cdlharami(
     the preceding candle. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlharami", [open, high, low, close], {})
+    return _candle("cdlharami", open, high, low, close)
 
 
 def cdlharamicross(
@@ -627,7 +647,7 @@ def cdlharamicross(
     the preceding candle. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlharamicross", [open, high, low, close], {})
+    return _candle("cdlharamicross", open, high, low, close)
 
 
 def cdlhighwave(
@@ -638,7 +658,7 @@ def cdlhighwave(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlhighwave", [open, high, low, close], {})
+    return _candle("cdlhighwave", open, high, low, close)
 
 
 def cdlhomingpigeon(
@@ -649,7 +669,7 @@ def cdlhomingpigeon(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlhomingpigeon", [open, high, low, close], {})
+    return _candle("cdlhomingpigeon", open, high, low, close)
 
 
 def cdlinneck(
@@ -660,7 +680,7 @@ def cdlinneck(
     A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlinneck", [open, high, low, close], {})
+    return _candle("cdlinneck", open, high, low, close)
 
 
 def cdlinvertedhammer(
@@ -671,7 +691,7 @@ def cdlinvertedhammer(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlinvertedhammer", [open, high, low, close], {})
+    return _candle("cdlinvertedhammer", open, high, low, close)
 
 
 def cdllongleggeddoji(
@@ -682,7 +702,7 @@ def cdllongleggeddoji(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdllongleggeddoji", [open, high, low, close], {})
+    return _candle("cdllongleggeddoji", open, high, low, close)
 
 
 def cdllongline(
@@ -693,7 +713,7 @@ def cdllongline(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdllongline", [open, high, low, close], {})
+    return _candle("cdllongline", open, high, low, close)
 
 
 def cdlmarubozu(
@@ -704,7 +724,7 @@ def cdlmarubozu(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlmarubozu", [open, high, low, close], {})
+    return _candle("cdlmarubozu", open, high, low, close)
 
 
 def cdlmatchinglow(
@@ -715,7 +735,7 @@ def cdlmatchinglow(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlmatchinglow", [open, high, low, close], {})
+    return _candle("cdlmatchinglow", open, high, low, close)
 
 
 def cdlonneck(
@@ -726,7 +746,7 @@ def cdlonneck(
     A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlonneck", [open, high, low, close], {})
+    return _candle("cdlonneck", open, high, low, close)
 
 
 def cdlpiercing(
@@ -737,7 +757,7 @@ def cdlpiercing(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlpiercing", [open, high, low, close], {})
+    return _candle("cdlpiercing", open, high, low, close)
 
 
 def cdlrickshawman(
@@ -748,7 +768,7 @@ def cdlrickshawman(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlrickshawman", [open, high, low, close], {})
+    return _candle("cdlrickshawman", open, high, low, close)
 
 
 def cdlshootingstar(
@@ -759,7 +779,7 @@ def cdlshootingstar(
     A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlshootingstar", [open, high, low, close], {})
+    return _candle("cdlshootingstar", open, high, low, close)
 
 
 def cdlshortline(
@@ -770,7 +790,7 @@ def cdlshortline(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlshortline", [open, high, low, close], {})
+    return _candle("cdlshortline", open, high, low, close)
 
 
 def cdlspinningtop(
@@ -781,7 +801,7 @@ def cdlspinningtop(
     A match scores +100 for a bullish current candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlspinningtop", [open, high, low, close], {})
+    return _candle("cdlspinningtop", open, high, low, close)
 
 
 def cdlsticksandwich(
@@ -792,7 +812,7 @@ def cdlsticksandwich(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlsticksandwich", [open, high, low, close], {})
+    return _candle("cdlsticksandwich", open, high, low, close)
 
 
 def cdltakuri(
@@ -803,7 +823,7 @@ def cdltakuri(
     A match scores +100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdltakuri", [open, high, low, close], {})
+    return _candle("cdltakuri", open, high, low, close)
 
 
 def cdlthrusting(
@@ -814,7 +834,7 @@ def cdlthrusting(
     A match scores -100. A nonmatch scores zero. Missing or non-finite bars restart
     warm-up, which yields null.
     """
-    return _register("cdlthrusting", [open, high, low, close], {})
+    return _candle("cdlthrusting", open, high, low, close)
 
 
 def cdlxsidegap3methods(
@@ -825,7 +845,7 @@ def cdlxsidegap3methods(
     A match scores +100 for a bullish first candle and -100 for a bearish one. A
     nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields null.
     """
-    return _register("cdlxsidegap3methods", [open, high, low, close], {})
+    return _candle("cdlxsidegap3methods", open, high, low, close)
 
 
 def avgprice(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:

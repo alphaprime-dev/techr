@@ -176,40 +176,10 @@ impl CandlePattern {
                     )
                 },
             ),
-            SpinningTop | HighWave => scan(
-                out,
-                bars,
-                10,
-                || [Body(0)],
-                |x, _, _, [body]| {
-                    let limit = if matches!(self, HighWave) {
-                        2. * x.body()
-                    } else {
-                        x.body()
-                    };
-                    signal(
-                        (x.body() < body) & (x.upper() > limit) & (x.lower() > limit),
-                        x.sign() * 100.,
-                    )
-                },
-            ),
-            LongLine | ShortLine => scan(
-                out,
-                bars,
-                10,
-                || [Body(0), Shadows],
-                |x, _, _, [body, shadows]| {
-                    let size = if matches!(self, LongLine) {
-                        x.body() > body
-                    } else {
-                        x.body() < body
-                    };
-                    signal(
-                        size & (x.upper() < shadows / 2.) & (x.lower() < shadows / 2.),
-                        x.sign() * 100.,
-                    )
-                },
-            ),
+            HighWave => spinning_top::<true, _>(out, bars),
+            SpinningTop => spinning_top::<false, _>(out, bars),
+            LongLine => line::<true, _>(out, bars),
+            ShortLine => line::<false, _>(out, bars),
             Marubozu => marubozu(out, bars, |x, limit| {
                 (x.upper() < limit) & (x.lower() < limit)
             }),
@@ -227,45 +197,10 @@ impl CandlePattern {
                     x.upper() < limit
                 }
             }),
-            Hammer | HangingMan => scan(
-                out,
-                bars,
-                11,
-                || [Body(0), Range(0), Recent(1)],
-                |x, p, _, [body, r, near]| {
-                    let hammer = matches!(self, Hammer);
-                    let position = if hammer {
-                        x.bottom() <= p.l + 0.2 * near
-                    } else {
-                        x.bottom() >= p.h - 0.2 * near
-                    };
-                    signal(
-                        (x.body() < body)
-                            & (x.lower() > x.body())
-                            & (x.upper() < 0.1 * r)
-                            & position,
-                        if hammer { 100. } else { -100. },
-                    )
-                },
-            ),
-            ShootingStar | InvertedHammer => scan(
-                out,
-                bars,
-                11,
-                || [Body(0), Range(0)],
-                |x, p, _, [body, r]| {
-                    let star = matches!(self, ShootingStar);
-                    let gap = if star {
-                        x.bottom() > p.top()
-                    } else {
-                        x.top() < p.bottom()
-                    };
-                    signal(
-                        (x.body() < body) & (x.upper() > x.body()) & (x.lower() < 0.1 * r) & gap,
-                        if star { -100. } else { 100. },
-                    )
-                },
-            ),
+            Hammer => hammer::<true, _>(out, bars),
+            HangingMan => hammer::<false, _>(out, bars),
+            ShootingStar => star::<true, _>(out, bars),
+            InvertedHammer => star::<false, _>(out, bars),
             Engulfing => fixed_window(out, bars, 2, |x, p, _| {
                 let opposite = x.white() != p.white();
                 let inside = p.inside(x);
@@ -484,6 +419,98 @@ impl Measure {
 }
 
 #[inline(always)]
+fn spinning_top<const HIGH_WAVE: bool, O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        read,
+        10,
+        || [Body(0)],
+        |x, _, _, [body]| {
+            let limit = if HIGH_WAVE { 2. * x.body() } else { x.body() };
+            signal(
+                (x.body() < body) & (x.upper() > limit) & (x.lower() > limit),
+                x.sign() * 100.,
+            )
+        },
+    )
+}
+
+fn line<const LONG: bool, O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        read,
+        10,
+        || [Body(0), Shadows],
+        |x, _, _, [body, shadows]| {
+            let size = if LONG {
+                x.body() > body
+            } else {
+                x.body() < body
+            };
+            signal(
+                size & (x.upper() < shadows / 2.) & (x.lower() < shadows / 2.),
+                x.sign() * 100.,
+            )
+        },
+    )
+}
+
+fn hammer<const HAMMER: bool, O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        read,
+        11,
+        || [Body(0), Range(0), Recent(1)],
+        |x, p, _, [body, r, near]| {
+            let position = if HAMMER {
+                x.bottom() <= p.l + 0.2 * near
+            } else {
+                x.bottom() >= p.h - 0.2 * near
+            };
+            signal(
+                (x.body() < body) & (x.lower() > x.body()) & (x.upper() < 0.1 * r) & position,
+                if HAMMER { 100. } else { -100. },
+            )
+        },
+    )
+}
+
+fn star<const STAR: bool, O: From<f64> + Send>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        read,
+        11,
+        || [Body(0), Range(0)],
+        |x, p, _, [body, r]| {
+            let gap = if STAR {
+                x.bottom() > p.top()
+            } else {
+                x.top() < p.bottom()
+            };
+            signal(
+                (x.body() < body) & (x.upper() > x.body()) & (x.lower() < 0.1 * r) & gap,
+                if STAR { -100. } else { 100. },
+            )
+        },
+    )
+}
+
 fn neck<O: From<f64> + Send>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
