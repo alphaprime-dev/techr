@@ -1,5 +1,5 @@
 use super::distribution::{distribution, Samples};
-use crate::utils::{for_each_rolling_block, map_window_chunks, parallel_chunk_size, WindowValue};
+use crate::utils::{for_each_rolling_block, map_window_chunks, WindowValue};
 
 /// Return the Center of Gravity oscillator using negative price-weighted bar positions, counting
 /// the newest as one.
@@ -63,27 +63,29 @@ fn time_correlation<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
 /// Return the Forecast Oscillator as the current price minus the prior forecast, in percent of the
 /// current price.
 pub fn fosc(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    use rayon::prelude::*;
-
     if period < 2 || period >= data.len() {
         return vec![None; data.len()];
     }
-    // TSF recenters at fixed intervals from the start of each finite run.
-    let block = super::linearreg::regression_block_size(period);
-    let chunk = parallel_chunk_size(data.len() - period, block);
-    let Some(chunk) = chunk.filter(|_| data.iter().all(|x| x.is_some_and(f64::is_finite))) else {
-        return forecast_error(data, period);
-    };
-    let mut out = vec![None; data.len()];
-    out[period..]
-        .par_chunks_mut(chunk)
-        .enumerate()
-        .for_each(|(i, rows)| {
-            let start = i * chunk;
-            let prices = &data[start..start + rows.len() + period];
-            rows.copy_from_slice(&forecast_error(prices, period)[period..]);
-        });
-    out
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        // TSF recenters at fixed intervals from the start of each finite run.
+        let block = super::linearreg::regression_block_size(period);
+        let chunk = crate::utils::parallel_chunk_size(data.len() - period, block);
+        if let Some(chunk) = chunk.filter(|_| data.iter().all(|x| x.is_some_and(f64::is_finite))) {
+            let mut out = vec![None; data.len()];
+            out[period..]
+                .par_chunks_mut(chunk)
+                .enumerate()
+                .for_each(|(i, rows)| {
+                    let start = i * chunk;
+                    let prices = &data[start..start + rows.len() + period];
+                    rows.copy_from_slice(&forecast_error(prices, period)[period..]);
+                });
+            return out;
+        }
+    }
+    forecast_error(data, period)
 }
 
 fn forecast_error(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {

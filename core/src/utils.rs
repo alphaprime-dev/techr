@@ -1,23 +1,42 @@
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::collections::VecDeque;
 
 pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -> Vec<Option<f64>> {
-    use rayon::prelude::*;
-    const BLOCK: usize = 2048;
-    if len < 32_768 || rayon::current_thread_index().is_some() || rayon::current_num_threads() == 1
+    #[cfg(feature = "parallel")]
+    if len >= 32_768 && rayon::current_thread_index().is_none() && rayon::current_num_threads() > 1
     {
-        return (0..len).map(calc).collect();
+        const BLOCK: usize = 2048;
+        let mut out = vec![None; len];
+        out.par_chunks_mut(BLOCK)
+            .enumerate()
+            .for_each(|(block, rows)| {
+                let start = block * BLOCK;
+                for (i, row) in rows.iter_mut().enumerate() {
+                    *row = calc(start + i);
+                }
+            });
+        return out;
     }
-    let mut out = vec![None; len];
-    out.par_chunks_mut(BLOCK)
-        .enumerate()
-        .for_each(|(block, rows)| {
-            let start = block * BLOCK;
-            for (i, row) in rows.iter_mut().enumerate() {
-                *row = calc(start + i);
-            }
-        });
-    out
+    (0..len).map(calc).collect()
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
+    // Keep small jobs and nested calls local, and bound duplicated warm-up work.
+    if len < 32_768
+        || alignment > len / 8
+        || rayon::current_thread_index().is_some()
+        || rayon::current_num_threads() == 1
+    {
+        return None;
+    }
+    Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
+}
+
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn parallel_chunk_size(_: usize, _: usize) -> Option<usize> {
+    None
 }
 
 // Accept independently seeded chunks only when each running sum matches the
@@ -29,7 +48,6 @@ pub(crate) fn verified_chunks(
     seed: impl Fn(usize) -> f64 + Sync,
     compute: impl Fn(usize, &mut [f64]) -> Option<f64> + Sync,
 ) -> Option<Vec<f64>> {
-    use rayon::prelude::*;
     let rows = len.checked_sub(warmup)?;
     let chunk = parallel_chunk_size(rows, period)?;
     let checked = |start, out: &mut [f64]| {
@@ -45,8 +63,11 @@ pub(crate) fn verified_chunks(
         checked(start, &mut probe)?;
     }
     let mut out = vec![0.; len];
-    out[warmup..]
-        .par_chunks_mut(chunk)
+    #[cfg(feature = "parallel")]
+    let chunks = out[warmup..].par_chunks_mut(chunk);
+    #[cfg(not(feature = "parallel"))]
+    let chunks = out[warmup..].chunks_mut(chunk);
+    chunks
         .enumerate()
         .try_for_each(|(i, dst)| checked(i * chunk, dst))?;
     Some(out)
@@ -244,6 +265,7 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
         return out;
     }
     let results = &mut out[period - 1..];
+    #[cfg(feature = "parallel")]
     if let Some(chunk) = parallel_chunk_size(results.len(), period) {
         results
             .par_chunks_mut(chunk)
@@ -252,9 +274,9 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
                 let start = i * chunk;
                 compute(start, &data[start..start + rows.len() + period - 1], rows);
             });
-    } else {
-        compute(0, data, results);
+        return out;
     }
+    compute(0, data, results);
     out
 }
 
@@ -284,18 +306,6 @@ pub(crate) fn finite_window(columns: &[&[f64]], period: usize) -> bool {
         && columns
             .iter()
             .all(|x| x.len() == columns[0].len() && x.iter().fold(true, |ok, v| ok & v.is_finite()))
-}
-
-pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
-    // Keep small jobs and nested calls local, and bound duplicated warm-up work.
-    if len < 32_768
-        || alignment > len / 8
-        || rayon::current_thread_index().is_some()
-        || rayon::current_num_threads() == 1
-    {
-        return None;
-    }
-    Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
 }
 
 // A window spans a suffix of one block and a prefix of the next.

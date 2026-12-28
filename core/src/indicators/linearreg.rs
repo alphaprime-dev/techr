@@ -1,4 +1,5 @@
 use crate::utils::for_each_finite_run;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 /// Return the fitted value at the last observation of each rolling linear regression.
@@ -100,6 +101,7 @@ impl Regression {
                 *row = O::from(project(base + sum / n, cov * scale, mid));
             }
         };
+        #[cfg(feature = "parallel")]
         if out.len() >= 32768
             && out.len() / block_size >= 8
             && rayon::current_thread_index().is_none()
@@ -107,11 +109,11 @@ impl Regression {
             out.par_chunks_mut(block_size)
                 .enumerate()
                 .for_each(compute_block);
-        } else {
-            out.chunks_mut(block_size)
-                .enumerate()
-                .for_each(compute_block);
+            return;
         }
+        out.chunks_mut(block_size)
+            .enumerate()
+            .for_each(compute_block);
     }
 }
 
