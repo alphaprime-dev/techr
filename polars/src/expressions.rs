@@ -1869,6 +1869,13 @@ fn rocr100(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn plus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([high, low]) = dense_columns(inputs) {
+        if let (Some(high), Some(low)) =
+            (core::FinitePrices::new(high), core::FinitePrices::new(low))
+        {
+            if let Some((values, warmup)) = high.plus_dm(&low, kwargs.period as usize) {
+                return Ok(with_warmup(values, warmup));
+            }
+        }
         return Ok(option_vec_to_series(core::plus_dm_dense(
             high,
             low,
@@ -1886,6 +1893,13 @@ fn plus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn minus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([high, low]) = dense_columns(inputs) {
+        if let (Some(high), Some(low)) =
+            (core::FinitePrices::new(high), core::FinitePrices::new(low))
+        {
+            if let Some((values, warmup)) = high.minus_dm(&low, kwargs.period as usize) {
+                return Ok(with_warmup(values, warmup));
+            }
+        }
         return Ok(option_vec_to_series(core::minus_dm_dense(
             high,
             low,
@@ -1903,6 +1917,15 @@ fn minus_dm(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn dx(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([high, low, close]) = dense_columns(inputs) {
+        if let (Some(high), Some(low), Some(close)) = (
+            core::FinitePrices::new(high),
+            core::FinitePrices::new(low),
+            core::FinitePrices::new(close),
+        ) {
+            if let Some((values, warmup)) = high.dx(&low, &close, kwargs.period as usize) {
+                return Ok(with_warmup(values, warmup));
+            }
+        }
         return Ok(option_vec_to_series(core::dx_dense(
             high,
             low,
@@ -1921,6 +1944,9 @@ fn dx(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn cg(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.cg(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::cg(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1929,6 +1955,9 @@ fn cg(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn cti(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.cti(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::cti(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1937,6 +1966,9 @@ fn cti(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn fosc(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.fosc(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::fosc(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1945,6 +1977,9 @@ fn fosc(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn vhf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.vhf(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::vhf(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -2114,6 +2149,11 @@ fn coppock(inputs: &[Series], kwargs: CoppockKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| {
+        x.vidya(kwargs.period as usize, kwargs.cmo_period as usize)
+    }) {
+        return Ok(series);
+    }
     if let Some([prices]) = dense_columns(inputs) {
         return Ok(option_vec_to_series(core::vidya_dense(
             prices,

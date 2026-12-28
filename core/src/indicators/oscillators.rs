@@ -1,33 +1,35 @@
-use crate::utils::{
-    for_each_finite_run, for_each_rolling_block, map_window_chunks, parallel_chunk_size,
-};
+use super::distribution::{distribution, Samples};
+use crate::utils::{for_each_rolling_block, map_window_chunks, parallel_chunk_size, WindowValue};
 
 pub fn cg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    if period < 2 {
-        return vec![None; data.len()];
-    }
-    map_window_chunks(data, period, |_, data, out| {
-        for_each_finite_run(data, period, |start, x| {
-            for (i, w) in x.windows(period).enumerate() {
-                let (mut weighted, mut sum) = (0.0, 0.0);
-                for (j, &v) in w.iter().rev().enumerate() {
-                    sum += v;
-                    weighted += v * (j + 1) as f64;
-                }
-                out[start + i] = Some(if sum == 0.0 {
-                    -(period as f64 + 1.0) / 2.0
-                } else {
-                    -weighted / sum
-                });
+    center_gravity(data, period)
+}
+
+fn center_gravity<T: Samples>(data: &[T], period: usize) -> Vec<T> {
+    distribution(data, period, |x, out| {
+        for (i, w) in x.windows(period).enumerate() {
+            let (mut weighted, mut sum) = (0.0, 0.0);
+            for (j, &v) in w.iter().rev().enumerate() {
+                sum += v;
+                weighted += v * (j + 1) as f64;
             }
-        });
+            out[i] = T::from(if sum == 0.0 {
+                -(period as f64 + 1.0) / 2.0
+            } else {
+                -weighted / sum
+            });
+        }
     })
 }
 
 /// Pearson correlation with time within each window.
 pub fn cti(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    time_correlation(data, period)
+}
+
+fn time_correlation<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     if period < 2 {
-        return vec![None; data.len()];
+        return vec![T::default(); data.len()];
     }
     map_window_chunks(data, period, |_, data, out| {
         let n = period as f64;
@@ -35,7 +37,7 @@ pub fn cti(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         for_each_rolling_block(
             data.len(),
             period,
-            |i| Some((1.0, data[i].filter(|v| v.is_finite())?, 0.0, 0.0)),
+            |i| Some((1.0, data[i].into().filter(|v| v.is_finite())?, 0.0, 0.0)),
             |(n, a, aa, at), (m, b, bb, bt)| {
                 let d = b - a;
                 (
@@ -46,7 +48,7 @@ pub fn cti(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
                 )
             },
             |i, (_, _, ss, cov)| {
-                out[i + 1 - period] = Some(if ss == 0.0 {
+                out[i + 1 - period] = T::from(if ss == 0.0 {
                     0.0
                 } else {
                     cov / (ss * time_ss).sqrt()
@@ -85,13 +87,25 @@ fn forecast_error(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     for i in (1..data.len()).rev() {
         forecast[i] = forecast[i - 1]
             .zip(data[i].filter(|x| x.is_finite()))
-            .map(|(f, x)| if x == 0.0 { 0.0 } else { 100.0 * (x - f) / x });
+            .map(|(f, x)| forecast_percent(x, f));
     }
     forecast
 }
 
+fn forecast_percent(x: f64, f: f64) -> f64 {
+    if x == 0.0 {
+        0.0
+    } else {
+        100.0 * (x - f) / x
+    }
+}
+
 pub fn vhf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; data.len()];
+    high_low_ratio(data, period)
+}
+
+fn high_low_ratio<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
+    let mut out = vec![T::default(); data.len()];
     if period < 2 || period >= data.len() {
         return out;
     }
@@ -99,12 +113,12 @@ pub fn vhf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         data.len(),
         period,
         |i| {
-            let x = data[i].filter(|v| v.is_finite())?;
-            let prev = data[i.checked_sub(1)?].filter(|v| v.is_finite())?;
+            let x = data[i].into().filter(|v| v.is_finite())?;
+            let prev = data[i.checked_sub(1)?].into().filter(|v| v.is_finite())?;
             Some((x, x, (x - prev).abs()))
         },
         |(a, b, c), (d, e, f)| (a.max(d), b.min(e), c + f),
-        |i, (high, low, sum)| out[i] = Some(if sum == 0.0 { 0.0 } else { (high - low) / sum }),
+        |i, (high, low, sum)| out[i] = T::from(if sum == 0.0 { 0.0 } else { (high - low) / sum }),
     );
     out
 }
@@ -149,30 +163,78 @@ pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option
         if x.len() <= cmo_period {
             continue;
         }
-        let mut avg = x[0];
-        let mut total = 0.0;
-        let mut last_change = 0;
-        for i in 1..x.len() {
-            let change = (x[i] - x[i - 1]).abs();
-            if change != 0.0 {
-                last_change = i;
-            }
-            let base = i.saturating_sub(cmo_period);
-            total += change;
-            if last_change <= base {
-                total = 0.0;
-            }
-            if total > 0.0 {
-                let weight = alpha * ((x[i] - x[base]).abs() / total).min(1.0);
-                avg += weight * (x[i] - avg);
-            }
-            if i >= cmo_period {
-                out[start + i] = Some(avg);
-                total -= (x[base + 1] - x[base]).abs();
-            }
-        }
+        vidya_run(x, cmo_period, alpha, |i, v| out[start + i] = Some(v));
     }
     out
+}
+
+impl super::FinitePrices<'_> {
+    pub fn cg(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        (period >= 2 && period <= self.0.len())
+            .then(|| (center_gravity(self.0, period), period - 1))
+    }
+
+    pub fn cti(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        (period >= 2 && period <= self.0.len())
+            .then(|| (time_correlation(self.0, period), period - 1))
+    }
+
+    pub fn vhf(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        (period >= 2 && period < self.0.len()).then(|| (high_low_ratio(self.0, period), period))
+    }
+
+    pub fn fosc(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || period >= self.0.len() {
+            return None;
+        }
+        let mut out = vec![0.; self.0.len()];
+        // Align each forecast with the following price, leaving warm-up untouched.
+        super::Regression::Forecast.compute(
+            &self.0[..self.0.len() - 1],
+            period,
+            &mut out[period..],
+        );
+        for (f, &x) in out[period..].iter_mut().zip(&self.0[period..]) {
+            *f = forecast_percent(x, *f);
+        }
+        Some((out, period))
+    }
+
+    pub fn vidya(&self, period: usize, cmo_period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || cmo_period < 2 || cmo_period >= self.0.len() {
+            return None;
+        }
+        let mut out = vec![0.; self.0.len()];
+        vidya_run(self.0, cmo_period, 2.0 / (period as f64 + 1.0), |i, v| {
+            out[i] = v
+        });
+        Some((out, cmo_period))
+    }
+}
+
+fn vidya_run(x: &[f64], cmo_period: usize, alpha: f64, mut emit: impl FnMut(usize, f64)) {
+    let mut avg = x[0];
+    let mut total = 0.0;
+    let mut last_change = 0;
+    for i in 1..x.len() {
+        let change = (x[i] - x[i - 1]).abs();
+        if change != 0.0 {
+            last_change = i;
+        }
+        let base = i.saturating_sub(cmo_period);
+        total += change;
+        if last_change <= base {
+            total = 0.0;
+        }
+        if total > 0.0 {
+            let weight = alpha * ((x[i] - x[base]).abs() / total).min(1.0);
+            avg += weight * (x[i] - avg);
+        }
+        if i >= cmo_period {
+            emit(i, avg);
+            total -= (x[base + 1] - x[base]).abs();
+        }
+    }
 }
 
 #[cfg(test)]

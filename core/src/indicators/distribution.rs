@@ -94,7 +94,7 @@ fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
-trait Samples: WindowValue {
+pub(super) trait Samples: WindowValue {
     fn runs(input: &[Self], window: usize, visit: impl FnMut(usize, &[f64]));
 }
 
@@ -110,7 +110,7 @@ impl Samples for f64 {
     }
 }
 
-fn distribution<T: Samples>(
+pub(super) fn distribution<T: Samples>(
     data: &[T],
     window: usize,
     compute: impl Fn(&[f64], &mut [T]) + Sync,

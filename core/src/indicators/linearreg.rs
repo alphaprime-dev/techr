@@ -55,7 +55,7 @@ impl Regression {
         Some(out)
     }
 
-    fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
+    pub(super) fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
         let project = |mean: f64, slope: f64, mid: f64| match self {
             Self::Value => mean + slope * mid,
             Self::Slope => slope,
