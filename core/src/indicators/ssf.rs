@@ -1,8 +1,9 @@
-/// Ehlers' two-pole Super Smoother filter.
+/// Return Ehlers' two-pole Super Smoother, restarting after gaps.
 pub fn ssf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     ssf_from_iter(data.iter().copied(), period)
 }
 
+/// Compute [`ssf`] from a stream of nullable prices.
 pub fn ssf_from_iter(
     data: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
@@ -11,6 +12,7 @@ pub fn ssf_from_iter(
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`ssf`].
     pub fn ssf(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         if !(period >= 2 && period.max(4) <= self.0.len()) {
             return None;

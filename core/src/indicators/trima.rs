@@ -1,5 +1,6 @@
 use crate::utils::for_each_finite_run;
 
+/// Return the triangular moving average, giving the most weight to the center of each window.
 pub fn trima(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     if period == 1 {
         return crate::ema(data, 1);
@@ -15,6 +16,7 @@ pub fn trima(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`trima`].
     pub fn trima(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         let window = period;
         if period < 2 || window > self.0.len() {

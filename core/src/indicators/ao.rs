@@ -1,4 +1,4 @@
-/// Awesome Oscillator on median prices.
+/// Return the Awesome Oscillator as the fast minus slow average of high-low midpoints.
 pub fn ao(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -8,6 +8,7 @@ pub fn ao(
     ao_slices(highs, lows, fast_period, slow_period)
 }
 
+/// Compute [`ao`] on dense or nullable price slices.
 pub fn ao_slices<T: Copy + Into<Option<f64>>>(
     highs: &[T],
     lows: &[T],
@@ -46,7 +47,7 @@ pub fn ao_slices<T: Copy + Into<Option<f64>>>(
     out
 }
 
-/// Accelerator oscillator relative to the signal SMA.
+/// Return the Accelerator Oscillator as the Awesome Oscillator minus its signal average.
 pub fn ac(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -57,6 +58,7 @@ pub fn ac(
     ac_slices(highs, lows, fast_period, slow_period, signal_period)
 }
 
+/// Compute [`ac`] on dense or nullable price slices.
 pub fn ac_slices<T: Copy + Into<Option<f64>>>(
     highs: &[T],
     lows: &[T],

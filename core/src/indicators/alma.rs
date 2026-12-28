@@ -2,7 +2,7 @@ use rayon::prelude::*;
 
 const LANES: usize = 36;
 
-/// Arnaud Legoux moving average with a discrete Gaussian center.
+/// Return the Arnaud Legoux moving average using Gaussian weights with a discrete center.
 pub fn alma(data: &[Option<f64>], period: usize, sigma: f64, offset: f64) -> Vec<Option<f64>> {
     let values: Vec<_> = data.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
     alma_dense(&values, period, sigma, offset)

@@ -1,32 +1,43 @@
 use crate::utils::for_each_finite_run;
 use rayon::prelude::*;
 
+/// Return the fitted value at the last observation of each rolling linear regression.
 pub fn linearreg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Value.nullable(data, period)
 }
 
+/// Return the slope of the rolling regression line in price units per bar.
 pub fn linearreg_slope(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Slope.nullable(data, period)
 }
 
+/// Return the angle of the rolling regression line in degrees.
 pub fn linearreg_angle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Angle.nullable(data, period)
 }
 
+/// Return the fitted value at the first observation of each rolling linear regression.
 pub fn linearreg_intercept(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Intercept.nullable(data, period)
 }
 
+/// Forecast the next bar by extending each rolling regression line one step.
 pub fn tsf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Forecast.nullable(data, period)
 }
 
+/// Output selected from a rolling least-squares regression on bar positions.
 #[derive(Clone, Copy)]
 pub enum Regression {
+    /// Fitted value at the last bar.
     Value,
+    /// Price change per bar.
     Slope,
+    /// Slope angle in degrees.
     Angle,
+    /// Fitted value at the first bar.
     Intercept,
+    /// Predicted price one bar ahead.
     Forecast,
 }
 
@@ -41,6 +52,7 @@ impl Regression {
         out
     }
 
+    /// Fit the selected regression to finite prices. Mask the first `period - 1` output slots.
     pub fn dense(self, data: &[f64], period: usize) -> Option<Vec<f64>> {
         if period < 2 || period > data.len() || !data.iter().fold(true, |ok, x| ok & x.is_finite())
         {

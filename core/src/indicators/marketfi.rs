@@ -1,4 +1,5 @@
-/// Bill Williams' Market Facilitation Index.
+/// Return Bill Williams' Market Facilitation Index as range divided by volume, or zero for zero
+/// volume.
 pub fn marketfi(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -12,6 +13,7 @@ pub fn marketfi(
         .collect()
 }
 
+/// Compute one [`marketfi`] value.
 #[inline]
 pub fn calc_marketfi(high: f64, low: f64, volume: f64) -> Option<f64> {
     if !(high.is_finite() & low.is_finite() & volume.is_finite()) {

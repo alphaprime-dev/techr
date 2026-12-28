@@ -1,8 +1,10 @@
+/// Return the Chande Momentum Oscillator using Wilder-smoothed gains and losses.
 pub fn cmo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     compute(data, period)
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`cmo`].
     pub fn cmo(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 2 || period >= self.0.len() {
             return None;

@@ -172,46 +172,72 @@ def tema(expr: IntoExpr, *, period: int) -> pl.Expr:
 
 
 def cmo(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the Chande Momentum Oscillator using Wilder-smoothed gains and losses."""
     return _register("cmo", [expr], {"period": period})
 
 
 def kama(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """
+    Return Kaufman's adaptive moving average, with smoothing driven by price efficiency.
+    """
     return _register("kama", [expr], {"period": period})
 
 
 def trima(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """
+    Return the triangular moving average, giving the most weight to the center of each
+    window.
+    """
     return _register("trima", [expr], {"period": period})
 
 
 def linearreg(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the fitted value at the last observation of each rolling linear regression.
+    """
     return _register("linearreg", [expr], {"period": period})
 
 
 def linearreg_slope(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the slope of the rolling regression line in price units per bar."""
     return _register("linearreg_slope", [expr], {"period": period})
 
 
 def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Forecast the next bar by extending each rolling regression line one step."""
     return _register("tsf", [expr], {"period": period})
 
 
 def apo(expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26) -> pl.Expr:
+    """Return the Absolute Price Oscillator as the shorter EMA minus the longer EMA."""
     return _register(
         "apo", [expr], {"fast_period": fast_period, "slow_period": slow_period}
     )
 
 
 def bop(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """
+    Return Balance of Power as the signed candle body divided by its range, or zero for
+    a nonpositive range.
+    """
     return _register("bop", [open, high, low, close], {})
 
 
 def t3(expr: IntoExpr, *, period: int = 5, vfactor: float = 0.7) -> pl.Expr:
+    """
+    Return Tillson's T3 moving average using six EMA stages and the supplied volume
+    factor.
+    """
     return _register("t3", [expr], {"period": period, "vfactor": vfactor})
 
 
 def mama(
     expr: IntoExpr, *, fast_limit: float = 0.5, slow_limit: float = 0.05
 ) -> pl.Expr:
+    """
+    Return the MESA Adaptive Moving Average with smoothing bounded by the fast and slow
+    limits.
+    """
     return _register(
         "mama", [expr], {"fast_limit": fast_limit, "slow_limit": slow_limit}
     )
@@ -220,6 +246,10 @@ def mama(
 def fama(
     expr: IntoExpr, *, fast_limit: float = 0.5, slow_limit: float = 0.05
 ) -> pl.Expr:
+    """
+    Return the Following Adaptive Moving Average, smoothing MAMA with half its adaptive
+    rate.
+    """
     return _register(
         "fama", [expr], {"fast_limit": fast_limit, "slow_limit": slow_limit}
     )
@@ -228,6 +258,9 @@ def fama(
 def ao(
     high: IntoExpr, low: IntoExpr, *, fast_period: int = 5, slow_period: int = 34
 ) -> pl.Expr:
+    """
+    Return the Awesome Oscillator as the fast minus slow average of high-low midpoints.
+    """
     return _register(
         "ao", [high, low], {"fast_period": fast_period, "slow_period": slow_period}
     )
@@ -241,6 +274,10 @@ def ac(
     slow_period: int = 34,
     signal_period: int = 5,
 ) -> pl.Expr:
+    """
+    Return the Accelerator Oscillator as the Awesome Oscillator minus its signal
+    average.
+    """
     return _register(
         "ac",
         [high, low],
@@ -253,80 +290,136 @@ def ac(
 
 
 def er(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """
+    Return Kaufman's efficiency ratio of absolute net movement to total price movement.
+    """
     return _register("er", [expr], {"period": period})
 
 
 def imi(open: IntoExpr, close: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the Intraday Momentum Index as the percentage of total body length from
+    rising candles.
+    """
     return _register("imi", [open, close], {"period": period})
 
 
 def qstick(open: IntoExpr, close: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """Return the Qstick indicator as the rolling mean of close minus open."""
     return _register("qstick", [open, close], {"period": period})
 
 
 def adr(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the average daily range as the rolling mean of high minus low."""
     return _register("adr", [high, low], {"period": period})
 
 
 def rvol(volume: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """
+    Return volume divided by the preceding window's mean volume, excluding the current
+    bar.
+    """
     return _register("rvol", [volume], {"period": period})
 
 
 def pvt(close: IntoExpr, volume: IntoExpr) -> pl.Expr:
+    """
+    Return Price Volume Trend by accumulating volume times the fractional change in
+    close.
+    """
     return _register("pvt", [close, volume], {})
 
 
 def ibs(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """
+    Return Internal Bar Strength as the close's position in the high-low range, or 0.5
+    for a flat bar.
+    """
     return _register("ibs", [high, low, close], {})
 
 
 def wad(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """
+    Return Williams Accumulation/Distribution by accumulating signed moves from the true
+    low or high.
+    """
     return _register("wad", [high, low, close], {})
 
 
 def alma(
     expr: IntoExpr, *, period: int = 9, sigma: float = 6.0, offset: float = 0.85
 ) -> pl.Expr:
+    """
+    Return the Arnaud Legoux moving average using Gaussian weights with a discrete
+    center.
+    """
     return _register(
         "alma", [expr], {"period": period, "sigma": sigma, "offset": offset}
     )
 
 
 def zlema(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """
+    Return the zero-lag EMA of prices adjusted by their change over the lag interval.
+    """
     return _register("zlema", [expr], {"period": period})
 
 
 def rma(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """
+    Return Wilder's moving average seeded with the first full period of valid prices.
+    """
     return _register("rma", [expr], {"period": period})
 
 
 def ssf(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """Return Ehlers' two-pole Super Smoother, restarting after gaps."""
     return _register("ssf", [expr], {"period": period})
 
 
 def dpo(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """
+    Return the Detrended Price Oscillator as the lagged price minus the current simple
+    moving average.
+    """
     return _register("dpo", [expr], {"period": period})
 
 
 def tsi(expr: IntoExpr, *, first_period: int = 25, second_period: int = 13) -> pl.Expr:
+    """
+    Return the True Strength Index from double-smoothed changes and their absolute
+    magnitudes.
+    """
     return _register(
         "tsi", [expr], {"first_period": first_period, "second_period": second_period}
     )
 
 
 def cmou(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the unsmoothed Chande Momentum Oscillator using gains and losses over the
+    current window.
+    """
     return _register("cmou", [expr], {"period": period})
 
 
 def linearreg_angle(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the angle of the rolling regression line in degrees."""
     return _register("linearreg_angle", [expr], {"period": period})
 
 
 def linearreg_intercept(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the fitted value at the first observation of each rolling linear regression.
+    """
     return _register("linearreg_intercept", [expr], {"period": period})
 
 
 def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
+    """
+    Return Bill Williams' Market Facilitation Index as range divided by volume, or zero
+    for zero volume.
+    """
     return _register("marketfi", [high, low, volume], {})
 
 

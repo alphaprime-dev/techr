@@ -1,6 +1,7 @@
 use crate::utils::for_each_finite_run;
 
-/// Detrended price oscillator using the lagged close and current SMA.
+/// Return the Detrended Price Oscillator as the lagged price minus the current simple moving
+/// average.
 pub fn dpo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut out = vec![None; data.len()];
     if period < 2 {
@@ -13,6 +14,7 @@ pub fn dpo(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`dpo`].
     pub fn dpo(&self, period: usize) -> Option<(Vec<f64>, usize)> {
         let window = period.max(period / 2 + 2);
         if period < 2 || window > self.0.len() {

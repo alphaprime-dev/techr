@@ -1,3 +1,4 @@
+/// Return Price Volume Trend by accumulating volume times the fractional change in close.
 pub fn pvt(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64>> {
     if closes.len() != volumes.len() {
         return vec![None; closes.len()];
@@ -5,6 +6,7 @@ pub fn pvt(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64>> 
     pvt_iter(closes, volumes).collect()
 }
 
+/// Yield [`pvt`] values up to the shortest input length.
 pub fn pvt_iter<'a, T: Copy + Into<Option<f64>>>(
     closes: &'a [T],
     volumes: &'a [T],

@@ -1,4 +1,4 @@
-/// True Strength Index from double-smoothed price changes and magnitudes.
+/// Return the True Strength Index from double-smoothed changes and their absolute magnitudes.
 pub fn tsi(data: &[Option<f64>], first_period: usize, second_period: usize) -> Vec<Option<f64>> {
     let mut out = vec![None; data.len()];
     if first_period < 2
