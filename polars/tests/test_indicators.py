@@ -959,6 +959,21 @@ def test_bop_broadcasts_integer_prices_and_preserves_missing_bars() -> None:
     assert result.to_series().to_list() == [0.25, -0.5, None]
 
 
+def test_dense_filters_match_chunked_inputs_at_first_valid_row() -> None:
+    prices = load_ohlcv("TSLA")["close"].head(65).rechunk()
+    chunked = pl.concat([prices.head(9), prices.slice(9)], rechunk=False)
+    expressions = [
+        ta.apo("close", fast_period=7, slow_period=3).alias("apo"),
+        ta.t3("close", period=3).alias("t3"),
+        ta.ssf("close", period=2).alias("ssf"),
+        ta.dpo("close", period=2).alias("dpo"),
+        ta.zlema("close", period=5).alias("zlema"),
+    ]
+    dense = prices.to_frame().select(expressions)
+    assert dense.null_count().row(0) == (6, 12, 3, 2, 6)
+    assert dense.equals(chunked.to_frame().select(expressions))
+
+
 def test_apo_and_t3_resume_after_gaps_across_chunks() -> None:
     prices = pl.concat(
         [pl.Series("x", [1, None, 2, 3]), pl.Series("x", [4, 5, 6, 7, None, 8])],

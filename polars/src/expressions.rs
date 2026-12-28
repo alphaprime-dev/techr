@@ -1287,6 +1287,9 @@ fn willr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn cmo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.cmo(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let input = series_to_f64_vec(&inputs[0])?;
     Ok(option_vec_to_series(core::cmo(
         &input,
@@ -1296,6 +1299,9 @@ fn cmo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn kama(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.kama(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let input = series_to_f64_vec(&inputs[0])?;
     Ok(option_vec_to_series(core::kama(
         &input,
@@ -1305,11 +1311,23 @@ fn kama(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn trima(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.trima(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let input = series_to_f64_vec(&inputs[0])?;
     Ok(option_vec_to_series(core::trima(
         &input,
         kwargs.period as usize,
     )))
+}
+
+fn dense_filter(
+    inputs: &[Series],
+    compute: impl FnOnce(core::FinitePrices<'_>) -> Option<(Vec<f64>, usize)>,
+) -> Option<Series> {
+    let [x] = dense_columns(inputs)?;
+    let (values, warmup) = compute(core::FinitePrices::new(x)?)?;
+    Some(with_warmup(values, warmup))
 }
 
 fn with_warmup(values: Vec<f64>, warmup: usize) -> Series {
@@ -1345,22 +1363,17 @@ regression_expr!(tsf, Forecast);
 
 #[polars_expr(output_type=Float64)]
 fn apo(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| {
+        x.apo(kwargs.fast_period as usize, kwargs.slow_period as usize)
+    }) {
+        return Ok(series);
+    }
     let casted = inputs[0].cast(&DataType::Float64)?;
-    let prices = casted.f64()?;
-    let values = if let Ok(slice) = prices.cont_slice() {
-        core::apo_from_iter(
-            slice.iter().copied().map(Some),
-            kwargs.fast_period as usize,
-            kwargs.slow_period as usize,
-        )
-    } else {
-        core::apo_from_iter(
-            prices.into_iter(),
-            kwargs.fast_period as usize,
-            kwargs.slow_period as usize,
-        )
-    };
-    Ok(option_vec_to_series(values))
+    Ok(option_vec_to_series(core::apo_from_iter(
+        casted.f64()?.into_iter(),
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+    )))
 }
 
 // Dense Float64 columns can be borrowed without materializing nullable inputs.
@@ -1394,22 +1407,24 @@ fn bop(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn t3(inputs: &[Series], kwargs: T3Kwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.t3(kwargs.period as usize, kwargs.vfactor)) {
+        return Ok(series);
+    }
     let casted = inputs[0].cast(&DataType::Float64)?;
-    let prices = casted.f64()?;
-    let values = if let Ok(slice) = prices.cont_slice() {
-        core::t3_from_iter(
-            slice.iter().copied().map(Some),
-            kwargs.period as usize,
-            kwargs.vfactor,
-        )
-    } else {
-        core::t3_from_iter(prices.into_iter(), kwargs.period as usize, kwargs.vfactor)
-    };
-    Ok(option_vec_to_series(values))
+    Ok(option_vec_to_series(core::t3_from_iter(
+        casted.f64()?.into_iter(),
+        kwargs.period as usize,
+        kwargs.vfactor,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn mama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| {
+        x.mama(kwargs.fast_limit, kwargs.slow_limit, false)
+    }) {
+        return Ok(series);
+    }
     let input = series_to_f64_vec(&inputs[0])?;
     Ok(option_vec_to_series(
         core::mama(&input, kwargs.fast_limit, kwargs.slow_limit).0,
@@ -1418,6 +1433,11 @@ fn mama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn fama(inputs: &[Series], kwargs: MamaKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| {
+        x.mama(kwargs.fast_limit, kwargs.slow_limit, true)
+    }) {
+        return Ok(series);
+    }
     let input = series_to_f64_vec(&inputs[0])?;
     Ok(option_vec_to_series(
         core::mama(&input, kwargs.fast_limit, kwargs.slow_limit).1,
@@ -1466,6 +1486,9 @@ fn ac(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn er(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.er(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::er(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1587,6 +1610,9 @@ fn alma(inputs: &[Series], kwargs: AlmaKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn zlema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.zlema(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::zlema(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1595,6 +1621,9 @@ fn zlema(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn rma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.rma(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::rma(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1603,19 +1632,21 @@ fn rma(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn ssf(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.ssf(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let casted = inputs[0].cast(&DataType::Float64)?;
-    let prices = casted.f64()?;
-    let period = kwargs.period as usize;
-    let values = if let Ok(slice) = prices.cont_slice() {
-        core::ssf_from_iter(slice.iter().copied().map(Some), period)
-    } else {
-        core::ssf_from_iter(prices.into_iter(), period)
-    };
-    Ok(option_vec_to_series(values))
+    Ok(option_vec_to_series(core::ssf_from_iter(
+        casted.f64()?.into_iter(),
+        kwargs.period as usize,
+    )))
 }
 
 #[polars_expr(output_type=Float64)]
 fn dpo(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.dpo(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::dpo(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,
@@ -1633,6 +1664,9 @@ fn tsi(inputs: &[Series], kwargs: TsiKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn cmou(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.cmou(kwargs.period as usize)) {
+        return Ok(series);
+    }
     Ok(option_vec_to_series(core::cmou(
         &series_to_f64_vec(&inputs[0])?,
         kwargs.period as usize,

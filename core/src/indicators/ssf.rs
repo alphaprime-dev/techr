@@ -7,10 +7,29 @@ pub fn ssf_from_iter(
     data: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
 ) -> Vec<Option<f64>> {
-    if period == 1 {
-        return data.map(|v| v.filter(|x| x.is_finite())).collect();
+    compute(data.map(|v| v.filter(|x| x.is_finite())), period)
+}
+
+impl super::FinitePrices<'_> {
+    pub fn ssf(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        if !(period >= 2 && period.max(4) <= self.0.len()) {
+            return None;
+        }
+        Some((
+            compute(self.0.iter().copied().map(Some), period),
+            period.max(4) - 1,
+        ))
     }
-    let mut out = vec![None; data.len()];
+}
+
+fn compute<O: From<f64> + Default + Clone>(
+    data: impl ExactSizeIterator<Item = Option<f64>>,
+    period: usize,
+) -> Vec<O> {
+    if period == 1 {
+        return data.map(|v| v.map(O::from).unwrap_or_default()).collect();
+    }
+    let mut out = vec![O::default(); data.len()];
     if period == 0 || period > data.len() {
         return out;
     }
@@ -29,7 +48,7 @@ pub fn ssf_from_iter(
             let Some((v, row)) = rows.next() else {
                 return out;
             };
-            let Some(price) = v.filter(|x| x.is_finite()) else {
+            let Some(price) = v else {
                 continue 'run;
             };
             let value = if count <= 3 {
@@ -41,7 +60,7 @@ pub fn ssf_from_iter(
             prev = value;
             last = price;
             if count == warmup {
-                *row = Some(value);
+                *row = O::from(value);
             }
         }
         // Unroll two sequential updates without reordering the recurrence.
@@ -50,14 +69,14 @@ pub fn ssf_from_iter(
                 let Some((v, row)) = rows.next() else {
                     return out;
                 };
-                let Some(price) = v.filter(|x| x.is_finite()) else {
+                let Some(price) = v else {
                     continue 'run;
                 };
                 let value = b.mul_add(prev, c.mul_add(older, a * (price + last)));
                 older = prev;
                 prev = value;
                 last = price;
-                *row = Some(value);
+                *row = O::from(value);
             }
         }
     }
