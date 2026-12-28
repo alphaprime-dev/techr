@@ -210,7 +210,7 @@ pub(crate) trait WindowValue:
     fn finite(self) -> Option<f64>;
 }
 impl WindowValue for f64 {
-    // Dense callers validate the full input before computing overlapping windows.
+    // Dense callers validate each input slice before computing its windows.
     #[inline]
     fn finite(self) -> Option<f64> {
         Some(self)
