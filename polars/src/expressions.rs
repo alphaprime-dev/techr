@@ -2371,3 +2371,530 @@ candle_expr!(cdlinneck, InNeck);
 candle_expr!(cdlthrusting, Thrusting);
 candle_expr!(cdl3outside, ThreeOutside);
 candle_expr!(cdlxsidegap3methods, SideGapThreeMethods);
+
+macro_rules! result_fields {
+    ($schema:ident, $convert:ident, $( $key:ident ),+) => {
+        fn $schema(inputs: &[Field]) -> PolarsResult<Field> {
+            Ok(Field::new(inputs[0].name().clone(), DataType::Struct(vec![
+                $(Field::new(stringify!($key).into(), DataType::Float64)),+
+            ])))
+        }
+        fn $convert(($($key),+): ($(result_fields!(@column $key)),+)) -> PolarsResult<Series> {
+            let fields = [$(option_vec_to_series($key).with_name(stringify!($key).into())),+];
+            Ok(StructChunked::from_series("".into(), &fields)?.into_series())
+        }
+    };
+    (@column $name:ident) => { Vec<Option<f64>> };
+}
+
+#[derive(Deserialize)]
+struct AsiKwargs {
+    limit_move: f64,
+}
+
+#[polars_expr(output_type=Float64)]
+fn asi(inputs: &[Series], kwargs: AsiKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::asi(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+        kwargs.limit_move,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[polars_expr(output_type=Float64)]
+fn choptr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::choptr(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct CrsiKwargs {
+    period: u32,
+    streak_period: u32,
+    rank_period: u32,
+}
+
+#[polars_expr(output_type=Float64)]
+fn crsi(inputs: &[Series], kwargs: CrsiKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::crsi(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.streak_period as usize,
+        kwargs.rank_period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct DoscKwargs {
+    period: u32,
+    first_period: u32,
+    second_period: u32,
+    signal_period: u32,
+}
+
+#[polars_expr(output_type=Float64)]
+fn dosc(inputs: &[Series], kwargs: DoscKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::dosc(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.first_period as usize,
+        kwargs.second_period as usize,
+        kwargs.signal_period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+result_fields!(fisher_schema, fisher_series, fisher, trigger);
+
+#[polars_expr(output_type_func=fisher_schema)]
+fn fisher(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::fisher(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+    );
+    fisher_series(result)
+}
+
+#[derive(Deserialize)]
+struct FractalKwargs {
+    left_bars: u32,
+    right_bars: u32,
+}
+
+result_fields!(fractal_schema, fractal_series, swinghigh, swinglow);
+
+#[polars_expr(output_type_func=fractal_schema)]
+fn fractal(inputs: &[Series], kwargs: FractalKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::fractal(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.left_bars as usize,
+        kwargs.right_bars as usize,
+    );
+    fractal_series(result)
+}
+
+#[derive(Deserialize)]
+struct KdjKwargs {
+    fastk_period: u32,
+    slowk_period: u32,
+    slowk_ma_type: u8,
+    slowd_period: u32,
+    slowd_ma_type: u8,
+}
+
+result_fields!(kdj_schema, kdj_series, k, d, j);
+
+#[polars_expr(output_type_func=kdj_schema)]
+fn kdj(inputs: &[Series], kwargs: KdjKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::kdj(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.fastk_period as usize,
+        kwargs.slowk_period as usize,
+        core::MaType::from_code(kwargs.slowk_ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+        kwargs.slowd_period as usize,
+        core::MaType::from_code(kwargs.slowd_ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+    );
+    kdj_series(result)
+}
+
+#[derive(Deserialize)]
+struct MacdextKwargs {
+    fast_period: u32,
+    fast_ma_type: u8,
+    slow_period: u32,
+    slow_ma_type: u8,
+    signal_period: u32,
+    signal_ma_type: u8,
+}
+
+result_fields!(macdext_schema, macdext_series, macd, macdsignal, macdhist);
+
+#[polars_expr(output_type_func=macdext_schema)]
+fn macdext(inputs: &[Series], kwargs: MacdextKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::macdext(
+        &column(&inputs[0])?,
+        kwargs.fast_period as usize,
+        core::MaType::from_code(kwargs.fast_ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+        kwargs.slow_period as usize,
+        core::MaType::from_code(kwargs.slow_ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+        kwargs.signal_period as usize,
+        core::MaType::from_code(kwargs.signal_ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+    );
+    macdext_series(result)
+}
+
+#[derive(Deserialize)]
+struct MacdfixKwargs {
+    signal_period: u32,
+}
+
+result_fields!(macdfix_schema, macdfix_series, macd, macdsignal, macdhist);
+
+#[polars_expr(output_type_func=macdfix_schema)]
+fn macdfix(inputs: &[Series], kwargs: MacdfixKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::macdfix(&column(&inputs[0])?, kwargs.signal_period as usize);
+    macdfix_series(result)
+}
+
+result_fields!(macdv_schema, macdv_series, macdv, macdvsignal, macdvhist);
+
+#[polars_expr(output_type_func=macdv_schema)]
+fn macdv(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::macdv(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+        kwargs.signal_period as usize,
+    );
+    macdv_series(result)
+}
+
+#[derive(Deserialize)]
+struct PsoKwargs {
+    fastk_period: u32,
+    ema_period: u32,
+}
+
+#[polars_expr(output_type=Float64)]
+fn pso(inputs: &[Series], kwargs: PsoKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::pso(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.fastk_period as usize,
+        kwargs.ema_period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[polars_expr(output_type=Float64)]
+fn si(inputs: &[Series], kwargs: AsiKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::si(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+        kwargs.limit_move,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct SmiKwargs {
+    period: u32,
+    fast_period: u32,
+    slow_period: u32,
+    signal_period: u32,
+}
+
+result_fields!(smi_schema, smi_series, smi, smisignal);
+
+#[polars_expr(output_type_func=smi_schema)]
+fn smi(inputs: &[Series], kwargs: SmiKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::smi(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+        kwargs.signal_period as usize,
+    );
+    smi_series(result)
+}
+
+result_fields!(vortex_schema, vortex_series, plusvi, minusvi);
+
+#[polars_expr(output_type_func=vortex_schema)]
+fn vortex(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::vortex(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+    );
+    vortex_series(result)
+}
+
+result_fields!(
+    accbands_schema,
+    accbands_series,
+    upperband,
+    middleband,
+    lowerband
+);
+
+#[polars_expr(output_type_func=accbands_schema)]
+fn accbands(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::accbands(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+    );
+    accbands_series(result)
+}
+
+result_fields!(ce_schema, ce_series, long, short);
+
+#[polars_expr(output_type_func=ce_schema)]
+fn ce(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::ce(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+        kwargs.multiplier,
+    );
+    ce_series(result)
+}
+
+#[derive(Deserialize)]
+struct CkspKwargs {
+    period: u32,
+    multiplier: f64,
+    stop_period: u32,
+}
+
+result_fields!(cksp_schema, cksp_series, highstop, lowstop);
+
+#[polars_expr(output_type_func=cksp_schema)]
+fn cksp(inputs: &[Series], kwargs: CkspKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::cksp(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        kwargs.period as usize,
+        kwargs.multiplier,
+        kwargs.stop_period as usize,
+    );
+    cksp_series(result)
+}
+
+result_fields!(cpr_schema, cpr_series, upperband, middleband, lowerband);
+
+#[polars_expr(output_type_func=cpr_schema)]
+fn cpr(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::cpr(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+    );
+    cpr_series(result)
+}
+
+#[derive(Deserialize)]
+struct MaKwargs {
+    period: u32,
+    ma_type: u8,
+}
+
+#[polars_expr(output_type=Float64)]
+fn ma(inputs: &[Series], kwargs: MaKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::ma(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        core::MaType::from_code(kwargs.ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct MavpKwargs {
+    min_period: u32,
+    max_period: u32,
+    ma_type: u8,
+}
+
+#[polars_expr(output_type=Float64)]
+fn mavp(inputs: &[Series], kwargs: MavpKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::mavp(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.min_period as usize,
+        kwargs.max_period as usize,
+        core::MaType::from_code(kwargs.ma_type)
+            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[polars_expr(output_type=Float64)]
+fn mcgd(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::mcgd(&column(&inputs[0])?, kwargs.period as usize);
+    Ok(option_vec_to_series(result))
+}
+
+result_fields!(ha_schema, ha_series, haopen, hahigh, halow, haclose);
+
+#[polars_expr(output_type_func=ha_schema)]
+fn ha(inputs: &[Series]) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::ha(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+    );
+    ha_series(result)
+}
+
+#[polars_expr(output_type=Float64)]
+fn kurtosis(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::kurtosis(&column(&inputs[0])?, kwargs.period as usize);
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct SharpeKwargs {
+    period: u32,
+    risk_free_rate: f64,
+    annualization: f64,
+}
+
+#[polars_expr(output_type=Float64)]
+fn sharpe(inputs: &[Series], kwargs: SharpeKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::sharpe(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.risk_free_rate,
+        kwargs.annualization,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[polars_expr(output_type=Float64)]
+fn skew(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::skew(&column(&inputs[0])?, kwargs.period as usize);
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct SortinoKwargs {
+    period: u32,
+    mar: f64,
+    annualization: f64,
+}
+
+#[polars_expr(output_type=Float64)]
+fn sortino(inputs: &[Series], kwargs: SortinoKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::sortino(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.mar,
+        kwargs.annualization,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct RogerssatchellKwargs {
+    period: u32,
+    annualization: f64,
+}
+
+#[polars_expr(output_type=Float64)]
+fn rogerssatchell(inputs: &[Series], kwargs: RogerssatchellKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::rogerssatchell(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+        kwargs.period as usize,
+        kwargs.annualization,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[derive(Deserialize)]
+struct RviKwargs {
+    period: u32,
+    stddev_period: u32,
+}
+
+#[polars_expr(output_type=Float64)]
+fn rvi(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::rvi(
+        &column(&inputs[0])?,
+        kwargs.period as usize,
+        kwargs.stddev_period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+#[polars_expr(output_type=Float64)]
+fn rvir(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::rvir(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        kwargs.period as usize,
+        kwargs.stddev_period as usize,
+    );
+    Ok(option_vec_to_series(result))
+}
+
+result_fields!(kvo_schema, kvo_series, kvo, kvosignal);
+
+#[polars_expr(output_type_func=kvo_schema)]
+fn kvo(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    let column = broadcast_columns(inputs);
+    let result = core::kvo(
+        &column(&inputs[0])?,
+        &column(&inputs[1])?,
+        &column(&inputs[2])?,
+        &column(&inputs[3])?,
+        kwargs.fast_period as usize,
+        kwargs.slow_period as usize,
+        kwargs.signal_period as usize,
+    );
+    kvo_series(result)
+}

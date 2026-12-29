@@ -1250,6 +1250,94 @@ def test_expired_fractions_leave_tiny_values_intact(
         assert result[name].slice(3).to_list() == means
 
 
+@pytest.mark.parametrize("symbol", SYMBOLS)
+@pytest.mark.parametrize(
+    ("expression", "names"),
+    [
+        (ta.asi("open", "high", "low", "close"), ["asi"]),
+        (ta.choptr("high", "low", "close"), ["choptr"]),
+        (ta.crsi("close"), ["crsi"]),
+        (ta.dosc("close"), ["dosc"]),
+        (ta.fisher("high", "low").struct.unnest(), ["fisher_fisher", "fisher_trigger"]),
+        (
+            ta.fractal("high", "low").struct.unnest(),
+            ["fractal_swinghigh", "fractal_swinglow"],
+        ),
+        (ta.kdj("high", "low", "close").struct.unnest(), ["kdj_k", "kdj_d", "kdj_j"]),
+        (
+            ta.macdext("close").struct.unnest(),
+            ["macdext_macd", "macdext_macdsignal", "macdext_macdhist"],
+        ),
+        (
+            ta.macdfix("close").struct.unnest(),
+            ["macdfix_macd", "macdfix_macdsignal", "macdfix_macdhist"],
+        ),
+        (
+            ta.macdv("high", "low", "close").struct.unnest(),
+            ["macdv_macdv", "macdv_macdvsignal", "macdv_macdvhist"],
+        ),
+        (ta.pso("high", "low", "close"), ["pso"]),
+        (ta.si("open", "high", "low", "close"), ["si"]),
+        (ta.smi("high", "low", "close").struct.unnest(), ["smi_smi", "smi_smisignal"]),
+        (
+            ta.vortex("high", "low", "close").struct.unnest(),
+            ["vortex_plusvi", "vortex_minusvi"],
+        ),
+        (
+            ta.accbands("high", "low", "close").struct.unnest(),
+            ["accbands_upperband", "accbands_middleband", "accbands_lowerband"],
+        ),
+        (ta.ce("high", "low", "close").struct.unnest(), ["ce_long", "ce_short"]),
+        (
+            ta.cksp("high", "low", "close").struct.unnest(),
+            ["cksp_highstop", "cksp_lowstop"],
+        ),
+        (
+            ta.cpr("high", "low", "close").struct.unnest(),
+            ["cpr_upperband", "cpr_middleband", "cpr_lowerband"],
+        ),
+        (ta.ma("close"), ["ma"]),
+        (ta.mavp("close", "periods"), ["mavp"]),
+        (ta.mcgd("close"), ["mcgd"]),
+        (
+            ta.ha("open", "high", "low", "close").struct.unnest(),
+            ["ha_haopen", "ha_hahigh", "ha_halow", "ha_haclose"],
+        ),
+        (ta.kurtosis("close"), ["kurtosis"]),
+        (ta.sharpe("close"), ["sharpe"]),
+        (ta.skew("close"), ["skew"]),
+        (ta.sortino("close"), ["sortino"]),
+        (ta.rogerssatchell("open", "high", "low", "close"), ["rogerssatchell"]),
+        (ta.rvi("close"), ["rvi"]),
+        (ta.rvir("high", "low"), ["rvir"]),
+        (
+            ta.kvo("high", "low", "close", "volume").struct.unnest(),
+            ["kvo_kvo", "kvo_kvosignal"],
+        ),
+    ],
+)
+def test_talib_columns_match_daily_values_and_restart_after_a_gap(
+    symbol: str, expression: pl.Expr, names: list[str]
+) -> None:
+    frame = load_ohlcv(symbol).with_columns(
+        ((pl.int_range(pl.len()) % 29) + 2).cast(pl.Float64).alias("periods")
+    )
+    series = pl.concat([frame, frame.clear(1), frame], rechunk=False)
+    result = cast(pl.DataFrame, series.lazy().select(expression).collect())
+    assert result.width == len(names)
+    for column, name in zip(result, names, strict=True):
+        expected = load_expected(name, symbol)
+        assert_values_close(column.head(frame.height).to_list(), expected, 1e-7)
+        assert_values_close(column.tail(frame.height).to_list(), expected, 1e-7)
+
+
+def test_pivot_levels_accept_literal_lows() -> None:
+    df = pl.DataFrame({"h": [6.0, 4.0], "c": [0.0, 2.0]})
+    levels = df.select(ta.cpr("h", pl.lit(0.0), "c").struct.unnest())
+    assert levels.columns == ["upperband", "middleband", "lowerband"]
+    assert levels.row(1) == (3.0, 2.0, 1.0)
+
+
 def test_apo_moving_average_selector() -> None:
     df = pl.DataFrame({"x": [1.0, 2.0, 4.0, 8.0]})
 
@@ -1279,3 +1367,11 @@ def test_band_ma_selector_preserves_price_dispersion() -> None:
     assert scores["width"][-1] == pytest.approx(400.0 * std / mean)
     assert scores["position"][-1] == pytest.approx(0.5 + (8.0 - mean) / (4.0 * std))
     assert scores["dema"].null_count() == 4
+
+
+def test_mavp_reseeds_ema_after_gap() -> None:
+    prices = [1.0, 2.0, 5.0, 9.0]
+    df = pl.DataFrame({"price": [*prices, None, *prices], "periods": [2.0] * 9})
+    expr = ta.mavp("price", "periods", max_period=4, ma_type=1)
+    expected = [None, None, None, 7.0]
+    assert df.select(expr).to_series().to_list() == [*expected, None, *expected]
