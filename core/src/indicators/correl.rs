@@ -16,12 +16,29 @@ pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{X, Y};
-
     #[test]
     fn correl_recovers_after_a_gap_and_returns_zero_for_flat_prices() {
+        let first = [
+            Some(1.),
+            Some(2.),
+            Some(2.),
+            None,
+            Some(4.),
+            Some(4.),
+            Some(4.),
+        ];
+        let second = [
+            Some(1.),
+            Some(3.),
+            Some(3.),
+            Some(2.),
+            Some(1.),
+            Some(1.),
+            Some(2.),
+        ];
+
         assert_eq!(
-            correl(&X, &Y, 2),
+            correl(&first, &second, 2),
             [None, Some(1.), Some(0.), None, None, Some(0.), Some(0.)]
         );
     }

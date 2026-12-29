@@ -15,12 +15,13 @@ pub fn calc_medprice([h, l]: [f64; 2]) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{H, L};
-
     #[test]
     fn medprice_preserves_zero_and_skips_a_missing_high() {
+        let high = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+        let low = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
         assert_eq!(
-            medprice(&H, &L),
+            medprice(&high, &low),
             [Some(3.), Some(8.5), None, Some(3.), Some(0.)]
         );
     }

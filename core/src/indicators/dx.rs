@@ -36,8 +36,6 @@ impl super::FinitePrices<'_> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{HIGH, LOW};
-
     #[test]
     fn dx_holds_its_ratio_through_a_long_flat_run() {
         let mut x = vec![Some(2.0); 1200];
@@ -47,8 +45,27 @@ mod tests {
 
     #[test]
     fn dx_requires_two_moves_after_a_gap() {
+        let high = [
+            Some(3.),
+            Some(4.),
+            Some(5.),
+            None,
+            Some(3.),
+            Some(3.),
+            Some(3.),
+        ];
+        let low = [
+            Some(2.),
+            Some(1.),
+            Some(1.),
+            None,
+            Some(2.),
+            Some(1.),
+            Some(1.),
+        ];
+
         assert_eq!(
-            dx(&HIGH, &LOW, &HIGH, 2),
+            dx(&high, &low, &high, 2),
             [None, None, Some(100.), None, None, None, Some(100.)]
         );
     }

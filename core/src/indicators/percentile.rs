@@ -16,12 +16,22 @@ pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<(Vec<f64>
 mod tests {
     use super::*;
 
-    use super::super::test_samples::DATA;
-
     #[test]
     fn percentile_uses_the_nearest_rank_for_even_windows() {
+        let prices = [
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(1.),
+            Some(3.),
+            Some(2.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            percentile(&DATA, 4, 50.),
+            percentile(&prices, 4, 50.),
             [None, None, None, Some(2.), None, None, None, None, Some(2.)]
         );
     }

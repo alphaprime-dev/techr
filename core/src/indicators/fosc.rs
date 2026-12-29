@@ -68,8 +68,6 @@ impl super::FinitePrices<'_> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::OSC_PRICES;
-
     #[test]
     fn long_forecast_errors_use_the_previous_bars_prediction() {
         let prices: Vec<_> = (0..40_000)
@@ -88,7 +86,17 @@ mod tests {
 
     #[test]
     fn fosc_restarts_after_a_gap_and_handles_flat_prices() {
-        let values = fosc(&OSC_PRICES, 2);
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
+        let values = fosc(&prices, 2);
         assert_eq!(&values[..2], &[None; 2]);
         assert!((values[2].unwrap() - (25.)).abs() < 1e-10);
         assert_eq!(&values[3..], &[None, None, None, Some(0.)]);

@@ -21,12 +21,29 @@ impl super::FinitePrices<'_> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{HIGH, LOW};
-
     #[test]
     fn plus_dm_cancels_tied_moves_and_restarts_wilder_smoothing() {
+        let high = [
+            Some(3.),
+            Some(4.),
+            Some(5.),
+            None,
+            Some(3.),
+            Some(3.),
+            Some(3.),
+        ];
+        let low = [
+            Some(2.),
+            Some(1.),
+            Some(1.),
+            None,
+            Some(2.),
+            Some(1.),
+            Some(1.),
+        ];
+
         assert_eq!(
-            plus_dm(&HIGH, &LOW, 2),
+            plus_dm(&high, &low, 2),
             [None, Some(0.), Some(1.), None, None, Some(0.), Some(0.)]
         );
     }

@@ -16,8 +16,6 @@ pub fn median_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::DATA;
-
     #[test]
     fn long_series_preserves_overlapping_windows_and_restarts_after_gaps() {
         let mut prices: Vec<_> = (0..65_540).map(|i| Some(i as f64)).collect();
@@ -33,8 +31,20 @@ mod tests {
 
     #[test]
     fn median_averages_both_middle_values() {
+        let prices = [
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(1.),
+            Some(3.),
+            Some(2.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            median(&DATA, 4),
+            median(&prices, 4),
             [
                 None,
                 None,

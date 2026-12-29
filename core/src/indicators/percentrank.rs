@@ -43,7 +43,6 @@ fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_samples::DATA;
     use super::*;
     use crate::percentile_dense;
 
@@ -66,8 +65,20 @@ mod tests {
 
     #[test]
     fn percentrank_requires_three_prior_values() {
+        let prices = [
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(1.),
+            Some(3.),
+            Some(2.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            percentrank(&DATA, 3),
+            percentrank(&prices, 3),
             [
                 None,
                 None,

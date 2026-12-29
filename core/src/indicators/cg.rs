@@ -59,11 +59,19 @@ impl super::FinitePrices<'_> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::OSC_PRICES;
-
     #[test]
     fn cg_restarts_after_a_gap_and_handles_flat_prices() {
-        let values = cg(&OSC_PRICES, 3);
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
+        let values = cg(&prices, 3);
         assert_eq!(&values[..2], &[None; 2]);
         assert!((values[2].unwrap() - (-11. / 7.)).abs() < 1e-10);
         assert_eq!(&values[3..], &[None, None, None, Some(-2.)]);

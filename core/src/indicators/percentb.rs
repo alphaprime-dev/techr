@@ -43,12 +43,20 @@ pub fn percentb_with_ma(
 mod tests {
     use super::*;
 
-    use super::super::test_samples::X;
-
     #[test]
     fn percentb_returns_the_midpoint_for_coincident_bands() {
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(2.),
+            None,
+            Some(4.),
+            Some(4.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            percentb(&X, 2, 2., 2.),
+            percentb(&prices, 2, 2., 2.),
             [
                 None,
                 Some(0.75),

@@ -62,8 +62,6 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<(Vec
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{H, L};
-
     #[test]
     fn midprice_dense_rejects_nonfinite_values_in_the_last_chunk() {
         let highs = vec![3.; 40_013];
@@ -79,6 +77,12 @@ mod tests {
 
     #[test]
     fn midprice_requires_a_full_pair_of_bars_after_a_gap() {
-        assert_eq!(midprice(&H, &L, 2), [None, Some(5.5), None, None, Some(2.)]);
+        let high = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+        let low = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
+        assert_eq!(
+            midprice(&high, &low, 2),
+            [None, Some(5.5), None, None, Some(2.)]
+        );
     }
 }
