@@ -10,10 +10,13 @@ pub(super) fn write<O: Score>(out: &mut [O], bars: impl Fn(usize) -> Bar + Sync)
         || [Recent(1), Body(0), Range(0)],
         |x, p, _, [r, long, s]| {
             signal(
-                x.white() != p.white()
+                (x.white() != p.white()) & (x.body() > long)
                     && near(x.o, p.o, 0.05 * r)
-                    && x.body() > long
-                    && (if x.white() { x.lower() } else { x.upper() }) < 0.1 * s,
+                    && if x.white() {
+                        x.o - x.l < 0.1 * s
+                    } else {
+                        x.h - x.o < 0.1 * s
+                    },
                 100 * x.sign(),
             )
         },

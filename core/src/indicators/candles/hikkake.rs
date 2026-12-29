@@ -55,7 +55,10 @@ fn hikkake_chunk<const MODIFIED: bool, T: Copy + Into<Option<f64>>, O: From<i16>
     let mut direction = 0i16;
     let mut expires = 0;
     let mut level = 0.;
-    let mut history = [Bar::default(); 8];
+    let mut history = [Bar::default(); 2];
+    let mut ring = [Bar::default(); 8];
+    let mut inside_prev = false;
+    let mut spans = [0.; 8];
     let mut ranges = 0.0_f64;
     for i in 0..len {
         let [o, h, l, c] = columns.map(|v| v[offset + i].into().unwrap_or(f64::NAN));
@@ -66,7 +69,21 @@ fn hikkake_chunk<const MODIFIED: bool, T: Copy + Into<Option<f64>>, O: From<i16>
             ranges = 0.;
             continue;
         }
-        history[i % 8] = x;
+        let (p, a) = if MODIFIED {
+            spans[i % 8] = h - l;
+            let [p, a] = history;
+            history = [x, p];
+            (p, a)
+        } else {
+            ring[i % 8] = x;
+            (ring[(i + 7) % 8], ring[(i + 6) % 8])
+        };
+        let mut inside = (p.h < a.h) & (p.l > a.l);
+        if MODIFIED {
+            let previous = inside_prev;
+            inside_prev = inside;
+            inside &= previous;
+        }
         let age = i - start;
         // Search three bars before the first score so an earlier setup can be confirmed.
         if age < warmup - 3 {
@@ -80,26 +97,19 @@ fn hikkake_chunk<const MODIFIED: bool, T: Copy + Into<Option<f64>>, O: From<i16>
         if MODIFIED && verify && i == len - 3 {
             let mut seed = 0.0_f64;
             for j in i - 7..i - 2 {
-                let b = history[j % 8];
-                seed += b.h - b.l;
+                seed += spans[j % 8];
             }
             if seed.to_bits() != ranges.to_bits() {
                 return None;
             }
         }
-        let p = history[(i - 1) % 8];
-        let a = history[(i - 2) % 8];
-        let mut inside = (p.h < a.h) & (p.l > a.l);
         let mut down = (h < p.h) & (l < p.l);
         let mut up = (h > p.h) & (l > p.l);
         if MODIFIED {
-            let b = history[(i - 3) % 8];
-            inside &= (a.h < b.h) & (a.l > b.l);
             let near = 0.2 * (ranges / 5.);
             down &= a.c <= a.l + near;
             up &= a.c >= a.h - near;
-            let old = history[(i - 7) % 8];
-            ranges += (a.h - a.l) - (old.h - old.l);
+            ranges += (a.h - a.l) - spans[(i - 7) % 8];
         }
         let value = if inside & (down | up) {
             direction = if down { 100 } else { -100 };
