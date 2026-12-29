@@ -35,7 +35,7 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
         run += 1;
 
         if run >= period {
-            for category in [1, 2] {
+            for category in 0..3 {
                 if last_nonzero[category] <= i - period {
                     sums[category] = 0.0;
                 }
@@ -130,5 +130,12 @@ mod tests {
         let volumes = [0.0, 2.0_f64.powi(54), 1.0, 2.0].map(Some);
 
         assert_eq!(vr(&closes, &volumes, 2), [None, None, Some(0.0), None]);
+    }
+
+    #[test]
+    fn vr_discards_fractional_up_volume_after_two_down_bars() {
+        let prices = [1., 2., 3., 2., 1.].map(Some);
+        let volume = [0., 0.1, 0.2, 1e-30, 1e-30].map(Some);
+        assert_eq!(vr(&prices, &volume, 2)[4], Some(0.));
     }
 }
