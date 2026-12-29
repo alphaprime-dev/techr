@@ -5,6 +5,7 @@ macro_rules! patterns {
         pub enum CandlePattern { $( $(#[doc = $doc])+ $variant $(($ty))?,)+ }
 
         impl CandlePattern {
+            #[inline(always)]
             fn dispatch<O: Score>(self, out: &mut [O], bars: impl Fn(usize) -> Bar + Sync) -> Option<usize> {
                 match self {
                     $(Self::$variant => {
