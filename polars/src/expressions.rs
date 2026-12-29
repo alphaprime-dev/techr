@@ -1,4 +1,5 @@
-use polars::prelude::*;
+use polars_core::export::arrow::bitmap::{Bitmap, MutableBitmap};
+use polars_core::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 use techr_core as core;
@@ -1338,11 +1339,15 @@ fn dense_filter(
 }
 
 fn with_warmup(values: Vec<f64>, warmup: usize) -> Series {
-    use polars::export::arrow::bitmap::MutableBitmap;
-    let mut mask = MutableBitmap::with_capacity(values.len());
+    let validity = warmup_mask(values.len(), warmup);
+    Float64Chunked::from_vec_validity("".into(), values, Some(validity)).into_series()
+}
+
+fn warmup_mask(len: usize, warmup: usize) -> Bitmap {
+    let mut mask = MutableBitmap::with_capacity(len);
     mask.extend_constant(warmup, false);
-    mask.extend_constant(values.len() - warmup, true);
-    Float64Chunked::from_vec_validity("".into(), values, Some(mask.into())).into_series()
+    mask.extend_constant(len - warmup, true);
+    mask.into()
 }
 
 macro_rules! regression_expr {
@@ -2278,3 +2283,91 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
         kwargs.cmo_period as usize,
     )))
 }
+
+fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
+    // All valid signals are in -100..=100. Untouched slots become null.
+    const MISSING: i8 = i8::MIN;
+    let mut scores = vec![MISSING; cols[0].len()];
+    let validity = match pattern.write_dense(cols, &mut scores) {
+        Some(warmup) => warmup_mask(scores.len(), warmup),
+        None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
+    };
+    Int8Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+}
+
+fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some(cols) = dense_columns(inputs) {
+        return Ok(candle_scores(pattern, cols));
+    }
+    // The candle scanner treats null and non-finite bars as identical gaps.
+    // Only materialize columns that cannot be borrowed as-is.
+    let len = inputs.iter().find(|s| s.len() != 1).map_or(1, |s| s.len());
+    let mut buffers: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
+    let mut cols: [&[f64]; 4] = [&[]; 4];
+    for ((col, buffer), input) in cols.iter_mut().zip(&mut buffers).zip(inputs) {
+        if input.len() == len {
+            if let Some(values) = input.f64().ok().and_then(|x| x.cont_slice().ok()) {
+                *col = values;
+                continue;
+            }
+        }
+        let cast = input.cast(&DataType::Float64)?;
+        let values = cast.f64()?;
+        if values.len() == 1 {
+            buffer.resize(len, values.get(0).unwrap_or(f64::NAN));
+        } else {
+            buffer.reserve(values.len());
+            for (chunk, validity) in values.data_views().zip(values.iter_validities()) {
+                let start = buffer.len();
+                buffer.extend_from_slice(chunk);
+                if let Some(valid) = validity {
+                    for i in (!valid).true_idx_iter() {
+                        buffer[start + i] = f64::NAN;
+                    }
+                }
+            }
+        }
+        *col = buffer;
+    }
+    Ok(candle_scores(pattern, cols))
+}
+
+macro_rules! candle_expr {
+    ($name:ident, $pattern:ident) => {
+        #[polars_expr(output_type=Int8)]
+        fn $name(inputs: &[Series]) -> PolarsResult<Series> {
+            candle_series(core::CandlePattern::$pattern, inputs)
+        }
+    };
+}
+
+candle_expr!(cdldoji, Doji);
+candle_expr!(cdldragonflydoji, DragonflyDoji);
+candle_expr!(cdlgravestonedoji, GravestoneDoji);
+candle_expr!(cdllongleggeddoji, LongLeggedDoji);
+candle_expr!(cdlrickshawman, RickshawMan);
+candle_expr!(cdltakuri, Takuri);
+candle_expr!(cdlspinningtop, SpinningTop);
+candle_expr!(cdlhighwave, HighWave);
+candle_expr!(cdllongline, LongLine);
+candle_expr!(cdlshortline, ShortLine);
+candle_expr!(cdlmarubozu, Marubozu);
+candle_expr!(cdlclosingmarubozu, ClosingMarubozu);
+candle_expr!(cdlbelthold, BeltHold);
+candle_expr!(cdlhammer, Hammer);
+candle_expr!(cdlhangingman, HangingMan);
+candle_expr!(cdlinvertedhammer, InvertedHammer);
+candle_expr!(cdlshootingstar, ShootingStar);
+candle_expr!(cdlengulfing, Engulfing);
+candle_expr!(cdlharami, Harami);
+candle_expr!(cdlharamicross, HaramiCross);
+candle_expr!(cdldojistar, DojiStar);
+candle_expr!(cdlhomingpigeon, HomingPigeon);
+candle_expr!(cdlmatchinglow, MatchingLow);
+candle_expr!(cdlsticksandwich, StickSandwich);
+candle_expr!(cdlpiercing, Piercing);
+candle_expr!(cdlonneck, OnNeck);
+candle_expr!(cdlinneck, InNeck);
+candle_expr!(cdlthrusting, Thrusting);
+candle_expr!(cdl3outside, ThreeOutside);
+candle_expr!(cdlxsidegap3methods, SideGapThreeMethods);
