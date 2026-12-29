@@ -79,7 +79,7 @@ pub fn sarext(
                 acc = (acc + step).min(max);
             }
             out[start + i] = Some(if up { sar } else { -sar });
-            sar += acc * (ep - sar);
+            sar = acc.mul_add(ep - sar, sar);
             sar = if up { sar.min(lo) } else { sar.max(hi) };
             prev = [h, l];
         }
@@ -150,7 +150,7 @@ pub fn frama(high: &[Option<f64>], low: &[Option<f64>], period: usize) -> Line {
                 let price = (x[i][0] + x[i][1]) / 2.;
                 avg = if a > 0. && b > 0. && a + b > r {
                     let alpha = (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp();
-                    alpha * price + (1. - alpha) * avg
+                    (1. - alpha).mul_add(avg, alpha * price)
                 } else {
                     price
                 };

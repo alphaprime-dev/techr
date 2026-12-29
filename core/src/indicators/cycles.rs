@@ -231,7 +231,7 @@ fn filter(
         let init = if low { x[0] } else { 0. };
         let (mut p, mut q, mut y, mut z) = (x[0], x[0], init, init);
         for (i, &v) in x.iter().enumerate() {
-            let next = a.mul_add(y, b * z + input(v, p, q));
+            let next = a.mul_add(y, b.mul_add(z, input(v, p, q)));
             (p, q, y, z) = (v, p, next, y);
             out[start + i] = Some(y);
         }

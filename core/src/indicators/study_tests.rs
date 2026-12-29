@@ -139,3 +139,14 @@ fn zero_ranges_produce_neutral_momentum_and_signal_lines() {
         assert_eq!((a[index], b[index]), (Some(0.), Some(0.)));
     }
 }
+
+#[test]
+fn sarext_stays_long_when_the_low_is_one_ulp_above_the_stop() {
+    let h = [2., 8., 9.].map(Some);
+    let l = [1., 7., 1.1400000000000001].map(Some);
+    let side = [0.02, 0.02, 0.2];
+    assert_eq!(
+        sarext(&h, &l, 0., 0., side, side),
+        [None, Some(1.), Some(1.14)]
+    );
+}
