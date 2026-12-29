@@ -1,6 +1,5 @@
 import numbers
 from functools import lru_cache
-from numbers import Real
 from pathlib import Path
 from typing import Any
 
@@ -574,7 +573,7 @@ def _named_candles(*columns: IntoExpr) -> tuple[pl.Expr, ...]:
 
 
 def _penetration(value: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError("penetration must be a real number")
     result = float(value)
     if not 0 <= result <= 3e37:

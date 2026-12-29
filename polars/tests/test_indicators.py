@@ -1256,6 +1256,21 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
         assert scores[name].to_list() == load_expected(name, symbol)
 
 
+def test_cdlmorningstar_normalizes_real_option() -> None:
+    class Scalar(float):
+        pass
+
+    frame = pl.DataFrame({"price": [float(i) for i in range(1, 41)]})
+    with pytest.raises(ValueError):
+        ta.cdlmorningstar("price", "price", "price", "price", penetration=True)
+    expr = ta.cdlmorningstar(
+        "price", "price", "price", "price", penetration=Scalar(0.3)
+    )
+    assert frame.select(expr).equals(
+        frame.select(ta.cdlmorningstar("price", "price", "price", "price"))
+    )
+
+
 def test_dark_cloud_cover_requires_the_selected_body_penetration() -> None:
     bars = [(8, 15, 5, 12)] * 10 + [(21, 28, 21, 28), (30, 31, 21, 23)]
     df = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
