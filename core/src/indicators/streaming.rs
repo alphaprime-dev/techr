@@ -38,7 +38,7 @@ macro_rules! window_stream {
             #[derive(Clone)]
             pub struct $name {
                 $($key: $ty,)*
-                capacity: usize,
+                block: usize,
                 $first: Series,
                 $($input: Series,)*
             }
@@ -48,13 +48,15 @@ macro_rules! window_stream {
             impl $name {
                 $(pub const $constant:$ty = $value;)*
                 pub fn new($($key:$ty),*) -> Self {
-                    Self { $($key,)* capacity: $limit, $first:vec![], $($input:vec![],)* }
+                    Self { $($key,)* block: ($limit).max(1), $first:vec![], $($input:vec![],)* }
                 }
                 pub fn initialize(&mut self, $first:&[Option<f64>], $($input:&[Option<f64>]),*) -> output!($count, Series) {
                     self.reset();
                     let len = $first.len();
                     if [$first.len(), $($input.len()),*].into_iter().all(|n| n == len) {
-                        let start = len.saturating_sub(self.capacity);
+                        // Drop complete blocks so centered moments retain batch rounding.
+                        // One prior block also supplies lagged inputs such as beta returns.
+                        let start = len.saturating_sub(self.block) / self.block * self.block;
                         self.$first.extend_from_slice(&$first[start..]);
                         $(self.$input.extend_from_slice(&$input[start..]);)*
                     }
@@ -67,9 +69,9 @@ macro_rules! window_stream {
                     self.$first.push($first.into());
                     $(self.$input.push($input.into());)*
                     let result = super::$batch(&self.$first, $(&self.$input,)* $(self.$key.into()),*);
-                    if self.$first.len() > self.capacity {
-                        self.$first.remove(0);
-                        $(self.$input.remove(0);)*
+                    if self.$first.len() / self.block >= 2 {
+                        self.$first.drain(..self.block);
+                        $(self.$input.drain(..self.block);)*
                     }
                     latest!($count, result)
                 }

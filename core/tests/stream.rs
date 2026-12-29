@@ -39,3 +39,23 @@ fn regression_preserves_batch_centering_after_an_outlier_expires() {
     assert_eq!(state.preview(4.), Some(4.));
     assert_eq!(state.commit(4.), Some(4.));
 }
+
+#[test]
+fn centered_moments_keep_the_initial_block_origin_when_a_window_moves() {
+    let prices = [1., 2., 0.3, 0.3, 0.1 + 0.2].map(Some);
+    let mut percent = stream::Percentb::new(3, 2., 2.);
+    let expected = techr_core::percentb(&prices, 3, 2., 2.)[4];
+    percent.initialize(&prices[..4]);
+    assert_eq!(percent.preview(prices[4]), expected);
+    assert_eq!(percent.commit(prices[4]), expected);
+
+    let first = [1., 1., 1.1, 1.21, 1.331, 1.6, 1.8, 2., 2.4].map(Some);
+    let second = [1., 2., 3., 4., 5., 6., 7., 8., 9.].map(Some);
+    let mut beta = stream::Beta::new(3);
+    let expected = techr_core::beta(&first, &second, 3);
+    beta.initialize(&first[..4], &second[..4]);
+    for i in 4..first.len() {
+        assert_eq!(beta.preview(first[i], second[i]), expected[i]);
+        assert_eq!(beta.commit(first[i], second[i]), expected[i]);
+    }
+}
