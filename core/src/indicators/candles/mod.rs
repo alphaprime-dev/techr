@@ -4,12 +4,49 @@ macro_rules! patterns {
         #[derive(Clone, Copy)]
         pub enum CandlePattern { $( $(#[doc = $doc])+ $variant,)+ }
 
+        impl CandlePattern {
+            fn dispatch<O: Score>(self, out: &mut [O], bars: impl Fn(usize) -> Bar + Sync) -> Option<usize> {
+                match self {
+                    $(Self::$variant => {
+                        $name::write(out, bars)
+                    },)+
+                }
+            }
+        }
+
         $(
+        mod $name;
         $(#[doc = $doc])+
         #[doc = "A nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields `None`."]
         pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i8>> {
             CandlePattern::$variant.evaluate([open, high, low, close])
         })+
+    };
+}
+
+#[cfg(test)]
+macro_rules! first_signal_after_gap {
+    ($name:ident, $lookback:literal, $score:expr, $($bar:expr),+) => {
+        #[test]
+        fn first_signal_after_gap() {
+            // A neutral window, one missing close, then the shortest window that can signal.
+            const WINDOW: usize = $lookback + 1;
+            let mut bars = [[8, 15, 5, 12]; 2 * WINDOW + 1];
+            let ending = [$($bar),+];
+            let start = bars.len() - ending.len();
+            bars[start..].copy_from_slice(&ending);
+            let [open, high, low, mut close] = [0, 1, 2, 3].map(|i| {
+                bars.map(|bar| Some(f64::from(bar[i])))
+            });
+            close[WINDOW] = None;
+
+            let scores = super::$name(&open, &high, &low, &close);
+
+            let mut expected = [None; 2 * WINDOW + 1];
+            expected[$lookback] = Some(0);
+            expected[2 * WINDOW] = Some($score);
+            assert_eq!(scores, expected);
+        }
     };
 }
 
@@ -156,184 +193,12 @@ impl CandlePattern {
                 ..Bar::default()
             },
         };
-        use CandlePattern::*;
-        use Measure::*;
         // Thresholds use only bars before the candle being classified.
         // Evaluate cheap independent comparisons together with & to avoid
         // unpredictable branches on irregular price series.
-        match self {
-            Doji => doji(out, bars, |_, _| true),
-            DragonflyDoji => doji(out, bars, |x, limit| {
-                (x.upper() < limit) & (x.lower() > limit)
-            }),
-            GravestoneDoji => doji(out, bars, |x, limit| {
-                (x.lower() < limit) & (x.upper() > limit)
-            }),
-            LongLeggedDoji => doji(out, bars, |x, _| {
-                (x.lower() > x.body()) | (x.upper() > x.body())
-            }),
-            Takuri => doji(out, bars, |x, limit| {
-                (x.upper() < limit) & (x.lower() > 2. * x.body())
-            }),
-            RickshawMan => scan(
-                out,
-                bars,
-                10,
-                || [Range(0), Recent(0)],
-                |x, _, _, [r, near]| {
-                    let mid = x.l + (x.h - x.l) / 2.;
-                    signal(
-                        (x.body() <= 0.1 * r)
-                            & (x.lower() > x.body())
-                            & (x.upper() > x.body())
-                            & (x.bottom() <= mid + 0.2 * near)
-                            & (x.top() >= mid - 0.2 * near),
-                        100,
-                    )
-                },
-            ),
-            HighWave => spinning_top::<true, _>(out, bars),
-            SpinningTop => spinning_top::<false, _>(out, bars),
-            LongLine => line::<true, _>(out, bars),
-            ShortLine => line::<false, _>(out, bars),
-            Marubozu => marubozu(out, bars, |x, limit| {
-                (x.upper() < limit) & (x.lower() < limit)
-            }),
-            ClosingMarubozu => marubozu(out, bars, |x, limit| {
-                if x.white() {
-                    x.upper() < limit
-                } else {
-                    x.lower() < limit
-                }
-            }),
-            BeltHold => marubozu(out, bars, |x, limit| {
-                if x.white() {
-                    x.lower() < limit
-                } else {
-                    x.upper() < limit
-                }
-            }),
-            Hammer => hammer::<true, _>(out, bars),
-            HangingMan => hammer::<false, _>(out, bars),
-            ShootingStar => star::<true, _>(out, bars),
-            InvertedHammer => star::<false, _>(out, bars),
-            Engulfing => fixed_window(out, bars, 2, |x, p, _| {
-                let up = !p.white() & (x.o <= p.c) & (x.c >= p.o);
-                let down = p.white() & (x.o >= p.c) & (x.c <= p.o);
-                let strict = (x.o != p.c) & (x.c != p.o);
-                let distinct = (x.o != p.c) | (x.c != p.o);
-                let score = if strict { 100 } else { 80 };
-                signal(
-                    (up | down) & distinct,
-                    if p.white() { -score } else { score },
-                )
-            }),
-            Harami => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Body(0)],
-                |x, p, _, [long, short]| harami(x, p, long, short),
-            ),
-            HaramiCross => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Range(0)],
-                |x, p, _, [long, range]| harami(x, p, long, 0.1 * range),
-            ),
-            HomingPigeon => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Body(0)],
-                |x, p, _, [long, short]| {
-                    let valid = (p.body() > long) & (x.body() <= short);
-                    signal(valid & (p.c < x.c) & (x.c < x.o) & (x.o < p.o), 100)
-                },
-            ),
-            DojiStar => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Range(0)],
-                |x, p, _, [long, r]| {
-                    let gap = if p.white() {
-                        x.bottom() > p.top()
-                    } else {
-                        x.top() < p.bottom()
-                    };
-                    signal(
-                        (p.body() > long) & (x.body() <= 0.1 * r) & gap,
-                        -100 * p.sign(),
-                    )
-                },
-            ),
-            MatchingLow => scan(
-                out,
-                bars,
-                6,
-                || [Recent(1)],
-                |x, p, _, [r]| {
-                    signal(
-                        !x.white() & !p.white() & (x.c >= p.c - 0.05 * r) & (x.c <= p.c + 0.05 * r),
-                        100,
-                    )
-                },
-            ),
-            StickSandwich => scan(
-                out,
-                bars,
-                7,
-                || [Recent(2)],
-                |x, p, b, [r]| {
-                    signal(
-                        !b.white()
-                            & p.white()
-                            & !x.white()
-                            & (p.l > b.c)
-                            & (x.c >= b.c - 0.05 * r)
-                            & (x.c <= b.c + 0.05 * r),
-                        100,
-                    )
-                },
-            ),
-            Piercing => scan(
-                out,
-                bars,
-                11,
-                || [Body(1), Body(0)],
-                |x, p, _, [long, body]| {
-                    signal(
-                        !p.white()
-                            & (p.body() > long)
-                            & x.white()
-                            & (x.body() > body)
-                            & (x.o < p.l)
-                            & (x.c < p.o)
-                            & (x.c > p.c + p.body() / 2.),
-                        100,
-                    )
-                },
-            ),
-            OnNeck => neck(out, bars, |x, p, e| (x.c >= p.l - e) & (x.c <= p.l + e)),
-            InNeck => neck(out, bars, |x, p, e| (x.c >= p.c) & (x.c <= p.c + e)),
-            Thrusting => neck(out, bars, |x, p, e| {
-                (x.c > p.c + e) & (x.c <= p.c + p.body() / 2.)
-            }),
-            ThreeOutside => fixed_window(out, bars, 3, |x, p, b| {
-                let up = !b.white() & (p.o < b.c) & (p.c > b.o) & (x.c > p.c);
-                let down = b.white() & (p.o > b.c) & (p.c < b.o) & (x.c < p.c);
-                signal(up | down, if up { 100 } else { -100 })
-            }),
-            SideGapThreeMethods => fixed_window(out, bars, 2, |x, p, b| {
-                // An open inside the second body and a close inside the first
-                // imply the candle colors once the gap direction is fixed.
-                let up = (b.o < x.c) & (x.c < b.c) & (b.c < p.o) & (p.o < x.o) & (x.o < p.c);
-                let down = (b.o > x.c) & (x.c > b.c) & (b.c > p.o) & (p.o > x.o) & (x.o > p.c);
-                signal(up | down, if up { 100 } else { -100 })
-            }),
-        }
+        // An open inside the second body and a close inside the first
+        // imply the candle colors once the gap direction is fixed.
+        self.dispatch(out, bars)
     }
 }
 
@@ -765,200 +630,4 @@ fn scan_chunk<const N: usize, O: Score>(
         }
     }
     Some(ready_at == lookback)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn doji_accepts_finite_prices_even_when_their_sum_overflows() {
-        let prices = [Some(f64::MAX); 11];
-        let scores = cdldoji(&prices, &prices, &prices, &prices);
-        assert_eq!(scores[10], Some(100));
-    }
-
-    #[test]
-    fn harami_cross_rejects_an_undefined_doji_threshold() {
-        let mut open = [Some(10.); 13];
-        let mut close = [Some(11.); 13];
-        let mut high = [Some(21.); 13];
-        let mut low = [Some(9.); 13];
-        high[1] = Some(1e308);
-        low[1] = Some(-1e308);
-        close[11] = Some(20.);
-        open[12] = Some(15.);
-        close[12] = Some(16.);
-        assert_eq!(cdlharamicross(&open, &high, &low, &close)[12], Some(0));
-    }
-
-    #[test]
-    fn harami_and_homing_pigeon_reject_undefined_body_thresholds() {
-        let mut open = [Some(10.); 14];
-        let mut close = [Some(11.); 14];
-        let mut high = [Some(21.); 14];
-        let mut low = [Some(9.); 14];
-        high[1] = Some(1e308);
-        low[1] = Some(-1e308);
-        open[1] = high[1];
-        close[1] = low[1];
-        open[12] = Some(20.);
-        close[12] = Some(10.);
-        open[13] = Some(16.);
-        close[13] = Some(15.);
-        assert_eq!(cdlharami(&open, &high, &low, &close)[13], Some(0));
-        assert_eq!(cdlhomingpigeon(&open, &high, &low, &close)[13], Some(0));
-    }
-
-    #[test]
-    fn doji_uses_ten_previous_ranges_and_restarts_after_missing_bars() {
-        let open = [Some(5.); 24];
-        let mut high = [Some(10.); 24];
-        let low = [Some(0.); 24];
-        let mut close = open;
-        close[10] = Some(6.);
-        close[11] = Some(7.);
-        high[12] = None;
-        let scores = cdldoji(&open, &high, &low, &close);
-        assert_eq!(&scores[..10], &[None; 10]);
-        assert_eq!(&scores[10..12], &[Some(100), Some(0)]);
-        assert_eq!(&scores[12..23], &[None; 11]);
-        assert_eq!(scores[23], Some(100));
-    }
-
-    #[test]
-    fn doji_keeps_the_serial_threshold_after_a_large_range_expires() {
-        let open = vec![Some(0.0); 40_000];
-        let mut high = vec![Some(10.0); open.len()];
-        let close = vec![Some(1.0); open.len()];
-        // A huge range absorbs the other nine terms. Re-seeding later would
-        // incorrectly restore the threshold to 1 before the next gap.
-        high[150] = Some(1e20);
-        high[30_000] = None;
-        let scores = cdldoji(&open, &high, &open, &close);
-        assert_eq!(scores[149], Some(100));
-        assert_eq!(scores[29_999], Some(0));
-        assert_eq!(&scores[30_000..30_011], &[None; 11]);
-        assert_eq!(scores[30_011], Some(100));
-    }
-
-    #[test]
-    fn stick_sandwich_uses_only_the_five_ranges_before_the_pattern_after_a_gap() {
-        let open = [5., 5., 5., 5., 5., 5., 5., 5., 4., 5.].map(Some);
-        let close = [5., 5., 5., 5., 5., 5., 5., 3., 6., 3.1].map(Some);
-        let low = [4., 4., 4., 4., 4., 4., 4., 3., 4., 3.].map(Some);
-        let mut high = [100., 5., 5., 5., 5., 5., 5., 100., 6., 5.].map(Some);
-        high[1] = None;
-        let scores = cdlsticksandwich(&open, &high, &low, &close);
-        assert_eq!(scores[..9], [None; 9]);
-        assert_eq!(scores[9], Some(0));
-
-        high[2] = Some(15.);
-        assert_eq!(cdlsticksandwich(&open, &high, &low, &close)[9], Some(100));
-    }
-
-    #[test]
-    fn engulfing_restarts_after_gaps_across_long_series() {
-        let open = [Some(1.), Some(3.), Some(2.), Some(5.), None].repeat(8000);
-        let close = [Some(1.), Some(2.), Some(4.), Some(1.), Some(1.)].repeat(8000);
-        let high = vec![Some(5.); open.len()];
-        let low = vec![Some(1.); open.len()];
-        assert_eq!(
-            cdlengulfing(&open, &high, &low, &close),
-            [None, None, Some(80), Some(-100), None].repeat(8000)
-        );
-    }
-
-    #[test]
-    fn engulfing_distinguishes_shared_edges_from_strict_engulfment() {
-        let open = [1., 3., 2., 5., 1.].map(Some);
-        let close = [1., 2., 4., 1., 5.].map(Some);
-        let high = [Some(5.); 5];
-        let low = [Some(1.); 5];
-        assert_eq!(
-            cdlengulfing(&open, &high, &low, &close),
-            [None, None, Some(80), Some(-100), Some(0)]
-        );
-    }
-}
-
-#[cfg(test)]
-mod first_signal_after_gap {
-    macro_rules! pattern {
-        ($name:ident, $lookback:literal, $score:expr, $($bar:expr),+) => {
-            #[test]
-            fn $name() {
-                // A neutral window, one missing close, then the shortest window that can signal.
-                const WINDOW: usize = $lookback + 1;
-                let mut bars = [[8, 15, 5, 12]; 2 * WINDOW + 1];
-                let ending = [$($bar),+];
-                let start = bars.len() - ending.len();
-                bars[start..].copy_from_slice(&ending);
-                let [open, high, low, mut close] = [0, 1, 2, 3].map(|i| {
-                    bars.map(|bar| Some(f64::from(bar[i])))
-                });
-                close[WINDOW] = None;
-
-                let scores = super::$name(&open, &high, &low, &close);
-
-                let mut expected = [None; 2 * WINDOW + 1];
-                expected[$lookback] = Some(0);
-                expected[2 * WINDOW] = Some($score);
-                assert_eq!(scores, expected);
-            }
-        };
-    }
-
-    // Pattern, lookback, expected score, final OHLC bars in chronological order.
-    pattern!(cdldoji, 10, 100, [9, 12, 8, 10]);
-    pattern!(cdldragonflydoji, 10, 100, [9, 10, 7, 10]);
-    pattern!(cdlgravestonedoji, 10, 100, [9, 12, 9, 10]);
-    pattern!(cdllongleggeddoji, 10, 100, [9, 12, 9, 10]);
-    pattern!(cdltakuri, 10, 100, [9, 10, 6, 10]);
-    pattern!(cdlrickshawman, 10, 100, [9, 12, 7, 10]);
-    pattern!(cdlhighwave, 10, -100, [10, 13, 6, 9]);
-    pattern!(cdlspinningtop, 10, 100, [9, 12, 7, 10]);
-    pattern!(cdllongline, 10, -100, [13, 15, 6, 8]);
-    pattern!(cdlshortline, 10, 100, [9, 14, 7, 12]);
-    pattern!(cdlmarubozu, 10, -100, [13, 13, 8, 8]);
-    pattern!(cdlclosingmarubozu, 10, 100, [8, 13, 6, 13]);
-    pattern!(cdlbelthold, 10, -100, [13, 13, 6, 8]);
-    pattern!(cdlhammer, 11, 100, [7, 8, 5, 8]);
-    pattern!(cdlhangingman, 11, -100, [14, 14, 11, 13]);
-    pattern!(cdlshootingstar, 11, -100, [14, 16, 13, 13]);
-    pattern!(cdlinvertedhammer, 11, 100, [6, 9, 6, 7]);
-    pattern!(cdlengulfing, 2, -80, [8, 15, 5, 12], [12, 13, 6, 7]);
-    pattern!(cdlharami, 11, -80, [6, 15, 5, 14], [9, 10, 6, 6]);
-    pattern!(cdlharamicross, 11, 100, [14, 15, 5, 6], [9, 11, 8, 10]);
-    pattern!(cdlhomingpigeon, 11, 100, [14, 15, 5, 6], [12, 13, 7, 8]);
-    pattern!(cdldojistar, 11, -100, [6, 15, 5, 14], [15, 17, 14, 16]);
-    pattern!(cdlmatchinglow, 6, 100, [14, 15, 5, 6], [12, 13, 5, 6]);
-    pattern!(
-        cdlsticksandwich,
-        7,
-        100,
-        [14, 15, 5, 6],
-        [7, 12, 7, 11],
-        [12, 13, 5, 6]
-    );
-    pattern!(cdlpiercing, 11, 100, [14, 15, 5, 6], [4, 12, 3, 11]);
-    pattern!(cdlonneck, 11, -100, [14, 15, 5, 6], [4, 6, 3, 5]);
-    pattern!(cdlinneck, 11, -100, [14, 15, 5, 6], [4, 7, 3, 6]);
-    pattern!(cdlthrusting, 11, -100, [14, 15, 5, 6], [4, 11, 3, 10]);
-    pattern!(
-        cdl3outside,
-        3,
-        100,
-        [12, 13, 7, 8],
-        [7, 14, 6, 13],
-        [13, 15, 12, 14]
-    );
-    pattern!(
-        cdlxsidegap3methods,
-        2,
-        -100,
-        [15, 16, 10, 11],
-        [10, 11, 5, 6],
-        [8, 14, 7, 13]
-    );
 }

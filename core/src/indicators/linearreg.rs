@@ -7,26 +7,6 @@ pub fn linearreg(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Value.nullable(data, period)
 }
 
-/// Return the slope of the rolling regression line in price units per bar.
-pub fn linearreg_slope(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    Regression::Slope.nullable(data, period)
-}
-
-/// Return the angle of the rolling regression line in degrees.
-pub fn linearreg_angle(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    Regression::Angle.nullable(data, period)
-}
-
-/// Return the fitted value at the first observation of each rolling linear regression.
-pub fn linearreg_intercept(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    Regression::Intercept.nullable(data, period)
-}
-
-/// Forecast the next bar by extending each rolling regression line one step.
-pub fn tsf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    Regression::Forecast.nullable(data, period)
-}
-
 pub(super) fn regression_block_size(period: usize) -> usize {
     period.max(256)
 }
@@ -47,7 +27,7 @@ pub enum Regression {
 }
 
 impl Regression {
-    fn nullable(self, data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    pub(super) fn nullable(self, data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         let mut out = vec![None; data.len()];
         if period >= 2 {
             for_each_finite_run(data, period, |offset, x| {
@@ -114,28 +94,5 @@ impl Regression {
         out.chunks_mut(block_size)
             .enumerate()
             .for_each(compute_block);
-    }
-}
-
-#[test]
-fn dense_regression_preserves_recenter_boundaries() {
-    let x: Vec<_> = (0..40_003).map(|i| 1e9 + (i % 37) as f64 / 7.).collect();
-    let data: Vec<_> = x.iter().copied().map(Some).collect();
-    for period in [14, 301] {
-        let (actual, warmup) = Regression::Angle.dense(&x, period).unwrap();
-        assert_eq!(warmup, period - 1);
-        let mut expected = vec![None; period - 1];
-        for start in (0..=x.len() - period).step_by(period.max(256)) {
-            let end = (start + period.max(256) + period - 1).min(x.len());
-            expected.extend(
-                linearreg_angle(&data[start..end], period)
-                    .into_iter()
-                    .skip(period - 1),
-            );
-        }
-        assert!(actual[period - 1..]
-            .iter()
-            .zip(&expected[period - 1..])
-            .all(|(&a, b)| a.to_bits() == b.unwrap().to_bits()));
     }
 }

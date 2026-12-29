@@ -22,7 +22,7 @@ pub fn ao_slices<T: Copy + Into<Option<f64>>>(
     out
 }
 
-fn scan_slices<T: Copy + Into<Option<f64>>>(
+pub(super) fn scan_slices<T: Copy + Into<Option<f64>>>(
     highs: &[T],
     lows: &[T],
     fast_period: usize,
@@ -52,22 +52,7 @@ impl super::FinitePrices<'_> {
     pub fn ao(&self, lows: &Self, fast: usize, slow: usize) -> Option<(Vec<f64>, usize)> {
         self.oscillator(lows, fast, slow, None)
     }
-
-    /// Return [`ac`] and the number of leading slots to mask.
-    pub fn ac(
-        &self,
-        lows: &Self,
-        fast: usize,
-        slow: usize,
-        signal: usize,
-    ) -> Option<(Vec<f64>, usize)> {
-        if signal < 2 {
-            return None;
-        }
-        self.oscillator(lows, fast, slow, Some(signal))
-    }
-
-    fn oscillator(
+    pub(super) fn oscillator(
         &self,
         lows: &Self,
         fast: usize,
@@ -92,7 +77,7 @@ impl super::FinitePrices<'_> {
                 slow,
                 |i| Some(midpoint(i)),
                 midpoint,
-                accelerator(n, &mut out),
+                super::ac::accelerator(n, &mut out),
             );
             Some((out, period - 1 + (n - 1)))
         } else {
@@ -140,62 +125,6 @@ fn scan(
         slow += price;
         if count == longest {
             emit(i, fast / fast_period as f64 - slow / slow_period as f64);
-        }
-    }
-}
-
-/// Return the Accelerator Oscillator as the Awesome Oscillator minus its signal average.
-pub fn ac(
-    highs: &[Option<f64>],
-    lows: &[Option<f64>],
-    fast_period: usize,
-    slow_period: usize,
-    signal_period: usize,
-) -> Vec<Option<f64>> {
-    ac_slices(highs, lows, fast_period, slow_period, signal_period)
-}
-
-/// Compute [`ac`] on dense or nullable price slices.
-pub fn ac_slices<T: Copy + Into<Option<f64>>>(
-    highs: &[T],
-    lows: &[T],
-    fast_period: usize,
-    slow_period: usize,
-    signal_period: usize,
-) -> Vec<Option<f64>> {
-    if signal_period < 2 || signal_period > highs.len() {
-        return vec![None; highs.len()];
-    }
-    let mut out = vec![None; highs.len()];
-    scan_slices(
-        highs,
-        lows,
-        fast_period,
-        slow_period,
-        accelerator(signal_period, &mut out),
-    );
-    out
-}
-
-fn accelerator<O: From<f64>>(signal_period: usize, out: &mut [O]) -> impl FnMut(usize, f64) + '_ {
-    let mut window = vec![0.; signal_period];
-    let (mut sum, mut run, mut slot, mut next) = (0., 0, 0, 0);
-    move |i, oscillator| {
-        // AO skips gaps and warm-up rows, so a jump starts a new signal window.
-        if next != i {
-            (sum, run, slot) = (0., 0, 0);
-        }
-        next = i + 1;
-        sum += oscillator;
-        window[slot] = oscillator;
-        slot += 1;
-        if slot == signal_period {
-            slot = 0;
-        }
-        run += 1;
-        if run >= signal_period {
-            out[i] = O::from(oscillator - sum / signal_period as f64);
-            sum -= window[slot];
         }
     }
 }
