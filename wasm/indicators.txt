@@ -72,7 +72,7 @@ ppo|Ppo|close|fast_period,slow_period,signal_period|ppo,signal,histogram
 psar|Psar|high,low,close|increment!,initial_acceleration_factor!,max_acceleration_factor!|psar
 psl|Psl|close|period|psl
 pvi|Pvi|close,volume|signal_period|pvi,signal
-pvo|Pvo|close|fast_period,slow_period,signal_period|pvo,signal,histogram
+pvo|Pvo|volume|fast_period,slow_period,signal_period|pvo,signal,histogram
 pvt|Pvt|close,volume||pvt
 qstick|Qstick|open,close|period|qstick
 rma|Rma|close|period|rma

@@ -140,5 +140,103 @@ fn falling_alternating_values_recover_after_a_pair_of_outliers() {
     assert_eq!(&values[1001..], &fresh[999..]);
     assert!((values.last().unwrap().unwrap() + 1.).abs() < 1e-10);
 }
+#[derive(Clone, Default)]
+pub(super) struct RollingFit {
+    prices: std::collections::VecDeque<f64>,
+    offset: usize,
+    fit: Fit,
+}
 
-window_stream!(Linearreg, linearreg, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+impl RollingFit {
+    pub(super) fn update(
+        &mut self,
+        price: Option<f64>,
+        period: usize,
+        kind: Regression,
+    ) -> Option<f64> {
+        let Some(price) = price.filter(|p| p.is_finite()) else {
+            self.prices.clear();
+            self.offset = 0;
+            return None;
+        };
+        if period < 2 {
+            return None;
+        }
+        self.prices.push_back(price);
+        if self.prices.len() < period {
+            return None;
+        }
+        let old = self.prices[0];
+        if self.prices.len() > period {
+            self.prices.pop_front();
+        }
+        if self.offset == 0 {
+            self.fit = Fit::seed(self.prices[0], self.prices.iter().copied(), period);
+        } else {
+            self.fit.slide(old, price);
+        }
+        self.offset = (self.offset + 1) % regression_block_size(period);
+        Some(self.fit.project(kind))
+    }
+}
+
+#[derive(Clone, Default)]
+struct Fit {
+    n: f64,
+    mid: f64,
+    scale: f64,
+    base: f64,
+    sum: f64,
+    cov: f64,
+}
+
+impl Fit {
+    fn seed(base: f64, prices: impl Iterator<Item = f64>, period: usize) -> Self {
+        let n = period as f64;
+        let mid = (n - 1.) / 2.;
+        let scale = 12. / (n * (n * n - 1.));
+        let (mut sum, mut cov) = (0., 0.);
+        for (j, v) in prices.enumerate() {
+            sum += v - base;
+            cov += (j as f64 - mid) * (v - base);
+        }
+        Self {
+            n,
+            mid,
+            scale,
+            base,
+            sum,
+            cov,
+        }
+    }
+
+    fn slide(&mut self, old: f64, new: f64) {
+        let old = old - self.base;
+        let new = new - self.base;
+        self.cov += self.mid * (old + new) - (self.sum - old);
+        self.sum += new - old;
+    }
+
+    fn project(&self, kind: Regression) -> f64 {
+        let mean = self.base + self.sum / self.n;
+        let slope = self.cov * self.scale;
+        match kind {
+            Regression::Value => mean + slope * self.mid,
+            Regression::Slope => slope,
+            Regression::Angle => slope.atan().to_degrees(),
+            Regression::Intercept => mean - slope * self.mid,
+            Regression::Forecast => mean + slope * (self.mid + 1.),
+        }
+    }
+}
+
+composite_stream!(
+    Linearreg,
+    use super::super::linearreg::RollingFit;
+    use crate::Regression;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { fit: RollingFit = RollingFit::default() },
+    |s| {
+        s.fit.update(data, s.period, Regression::Value)
+    }
+);

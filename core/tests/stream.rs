@@ -30,3 +30,12 @@ fn slow_stochastic_recovers_after_a_gap_and_discards_expired_bars() {
         }
     }
 }
+
+#[test]
+fn regression_preserves_batch_centering_after_an_outlier_expires() {
+    let prices = [0., 7., 3., 10., 6., 1e14, 9., 5., 1., 8.].map(Some);
+    let mut state = stream::Linearreg::new(5);
+    state.initialize(&prices);
+    assert_eq!(state.preview(4.), Some(4.));
+    assert_eq!(state.commit(4.), Some(4.));
+}
