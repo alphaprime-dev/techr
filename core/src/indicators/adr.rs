@@ -3,11 +3,6 @@ pub fn adr(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Op
     average_difference(highs, lows, period)
 }
 
-/// Return the Qstick indicator as the rolling mean of close minus open.
-pub fn qstick(opens: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    average_difference(closes, opens, period)
-}
-
 /// Return the rolling mean of the first series minus the second.
 pub fn average_difference<T: Copy + Into<Option<f64>>>(
     a: &[T],

@@ -12,70 +12,7 @@ pub fn ema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     )
 }
 
-/// Return Wilder's moving average seeded with the first full period of valid prices.
-pub fn rma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    smooth(
-        0,
-        data.iter().copied().map(|v| v.filter(|x| x.is_finite())),
-        period,
-        1.0 / period as f64,
-    )
-}
-
-/// Return the zero-lag EMA of prices adjusted by their change over the lag interval.
-pub fn zlema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    if period <= 2 {
-        return ema(data, period);
-    }
-    let lag = (period - 1) / 2;
-    if period > data.len() {
-        return vec![None; data.len()];
-    }
-    let adjusted = data[lag..]
-        .iter()
-        .zip(data)
-        .map(|(&price, &old)| Some(2.0 * price? - old?).filter(|x| x.is_finite()));
-    smooth(lag, adjusted, period, 2.0 / (period as f64 + 1.0))
-}
-
-impl super::FinitePrices<'_> {
-    /// Return the values and warm-up length for [`rma`].
-    pub fn rma(&self, period: usize) -> Option<(Vec<f64>, usize)> {
-        if period < 2 || period > self.0.len() {
-            return None;
-        }
-        Some((
-            smooth(
-                0,
-                self.0.iter().copied().map(Some),
-                period,
-                1. / period as f64,
-            ),
-            period - 1,
-        ))
-    }
-    /// Return the values and warm-up length for [`zlema`].
-    pub fn zlema(&self, period: usize) -> Option<(Vec<f64>, usize)> {
-        if period < 3 || period > self.0.len() {
-            return None;
-        }
-        let lag = (period - 1) / 2;
-        if lag > self.0.len() - period {
-            return None;
-        }
-        // Overflow in the adjustment must skip an observation, just like a gap.
-        let mut finite = true;
-        let values = self.0[lag..].iter().zip(self.0).map(|(&price, &old)| {
-            let adjusted = 2. * price - old;
-            finite &= adjusted.is_finite();
-            Some(adjusted)
-        });
-        let output = smooth(lag, values, period, 2. / (period as f64 + 1.));
-        finite.then_some((output, lag + period - 1))
-    }
-}
-
-fn smooth<O: Default + From<f64> + Clone>(
+pub(super) fn smooth<O: Default + From<f64> + Clone>(
     offset: usize,
     data: impl ExactSizeIterator<Item = Option<f64>>,
     period: usize,
