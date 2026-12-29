@@ -975,7 +975,7 @@ def test_gaps_keep_indicator_specific_recovery(
     assert frame.select(expression).to_series().to_list() == pytest.approx(expected)
 
 
-def test_rolling_means_keep_serial_rounding_after_a_large_observation_expires() -> None:
+def test_rolling_means_recover_after_a_large_observation_expires() -> None:
     prices = [1.0] * 40_000
     prices[100] = 1e30
     df = pl.DataFrame({"x": prices, "zero": [0.0] * len(prices)})
@@ -986,10 +986,10 @@ def test_rolling_means_keep_serial_rounding_after_a_large_observation_expires() 
         ta.rvol("x", period=4).alias("rvol"),
     )
 
-    # The large term absorbs smaller additions. Re-seeding would restore 1.0.
     assert result.row(99) == (1.0, 1.0, 1.0)
-    assert result.row(105) == (0.25, 0.25, 4.0)
-    assert result.row(-1) == (0.25, 0.25, 4.0)
+    assert result.row(104) == pytest.approx((1.0, 1.0, 4e-30), rel=1e-14, abs=0.0)
+    assert result.row(105) == (1.0, 1.0, 1.0)
+    assert result.row(-1) == (1.0, 1.0, 1.0)
 
 
 def test_bop_keeps_overflowing_ratios_and_masks_invalid_price_differences() -> None:
@@ -1102,16 +1102,21 @@ def test_price_transforms_broadcast_and_exclude_only_invalid_endpoints() -> None
 
 
 @pytest.mark.parametrize(
-    ("zeros", "rvol", "means"),
+    ("values", "rvol", "means"),
     [
-        (1, [None, None, 0.0, 1e-29, 2.0], [5e-31, 1e-30]),
-        (2, [None, None, 0.0, 0.0, None, 2.0], [0.0, 5e-31, 1e-30]),
+        ([0.1, 0.2, 0.0, 1e-30, 1e-30], [None, None, 0.0, 1e-29, 2.0], [5e-31, 1e-30]),
+        (
+            [0.1, 0.2, 0.0, 0.0, 1e-30, 1e-30],
+            [None, None, 0.0, 0.0, None, 2.0],
+            [0.0, 5e-31, 1e-30],
+        ),
+        ([1e9, 1e-8, 1e-8, 1e-8], [None, None, 2e-17, 1.0], [1e-8]),
     ],
 )
 def test_expired_fractions_leave_tiny_values_intact(
-    zeros: int, rvol: list[float | None], means: list[float]
+    values: list[float], rvol: list[float | None], means: list[float]
 ) -> None:
-    df = pl.DataFrame({"v": [0.1, 0.2] + [0.0] * zeros + [1e-30, 1e-30]})
+    df = pl.DataFrame({"v": values})
     result = df.select(
         ta.rvol("v", period=2).alias("rvol"),
         ta.adr("v", pl.lit(0.0), period=2).alias("adr"),

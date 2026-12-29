@@ -24,22 +24,18 @@ pub fn cmf(
     let mut sum_volume = 0.0;
     let mut valid_start = 0;
     let mut last_nonzero_volume_end = 0;
-    let mut slot_index = 0;
 
     let rows = highs.iter().zip(lows).zip(closes).zip(volumes);
     for (i, ((((high, low), close), volume), result)) in rows.zip(&mut cmf).enumerate() {
-        let slot = &mut window[slot_index];
-        slot_index += 1;
-        if slot_index == period {
-            slot_index = 0;
-        }
-        if last_nonzero_volume_end <= i.saturating_sub(period - 1) {
-            sum_money_flow = 0.0;
-            sum_volume = 0.0;
-        } else {
-            sum_money_flow -= slot.0;
-            sum_volume -= slot.1;
-        }
+        let slot = i % period;
+        let (old_flow, old_volume) = std::mem::take(&mut window[slot]);
+        let empty = last_nonzero_volume_end <= i.saturating_sub(period - 1);
+        sum_money_flow = crate::utils::remaining_sum(sum_money_flow, old_flow, empty, || {
+            window.iter().map(|x| x.0)
+        });
+        sum_volume = crate::utils::remaining_sum(sum_volume, old_volume, empty, || {
+            window.iter().map(|x| x.1)
+        });
 
         let (Some(high), Some(low), Some(close), Some(volume)) = (
             *high,
@@ -47,7 +43,6 @@ pub fn cmf(
             *close,
             volume.filter(|volume| volume.is_finite()),
         ) else {
-            *slot = (0.0, 0.0);
             valid_start = i + 1;
             continue;
         };
@@ -56,7 +51,7 @@ pub fn cmf(
         } else {
             (calc_clv(high, low, close) * volume, volume)
         };
-        *slot = (flow, volume);
+        window[slot] = (flow, volume);
         sum_money_flow += flow;
         sum_volume += volume;
         if volume != 0.0 {
@@ -193,6 +188,16 @@ mod tests {
         assert_eq!(
             cmf(&[Some(1.); 4], &[Some(0.); 4], &closes, &volumes, 2)[3],
             Some(-1.)
+        );
+    }
+
+    #[test]
+    fn cmf_balances_small_opposing_flows_after_large_volume_expires() {
+        let volumes = [1e9, 1e-8, 1e-8].map(Some);
+        let closes = [1., 0.25, 1.].map(Some);
+        assert_eq!(
+            cmf(&[Some(1.); 3], &[Some(0.); 3], &closes, &volumes, 2)[2],
+            Some(0.25)
         );
     }
 }
