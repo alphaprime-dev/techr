@@ -23,9 +23,7 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
             }
             sum -= volumes[i - period].into().unwrap();
         }
-        // Expired fractional volumes can leave a nonzero residual.
-        zeros = if volume == 0. { zeros + 1 } else { 0 };
-        sum = if zeros >= warmup { 0. } else { sum + volume };
+        (sum, zeros) = crate::utils::add_to_window(sum, zeros, volume, warmup);
         count += 1;
         value
     })

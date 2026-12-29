@@ -82,7 +82,11 @@ fn eom_sma(
         if slot_index == period {
             slot_index = 0;
         }
-        sum -= *slot;
+        sum = if last_nonzero_end <= end.saturating_sub(period) {
+            0.
+        } else {
+            sum - *slot
+        };
         *slot = value.unwrap_or(0.0);
         if let Some(value) = value {
             sum += value;
@@ -105,9 +109,6 @@ fn eom_sma(
             sum = value * period as f64;
             *result = Some(value);
             continue;
-        }
-        if last_nonzero_end <= end.saturating_sub(period) {
-            sum = 0.0;
         }
         if end - valid_start >= period {
             *result = Some(sum / period as f64);
@@ -239,5 +240,16 @@ mod tests {
         let expected = [None, Some(2.0_f64.powi(55)), Some(1.0), Some(1.0)];
         assert_eq!(line, expected);
         assert_eq!(signal, expected);
+    }
+
+    #[test]
+    fn eom_preserves_a_small_move_after_a_flat_bar() {
+        let highs = [1., 2., 3., 3., 4.].map(Some);
+        let lows = [0., 1., 2., 2., 3.].map(Some);
+        let volumes = [1., 10., 5., 1., 1e30].map(Some);
+        assert_eq!(
+            eom_line(&highs, &lows, &volumes, 2, 1.)[4],
+            Some(0.5 / 1e30)
+        );
     }
 }

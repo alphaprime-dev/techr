@@ -35,18 +35,18 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
         run += 1;
 
         if run >= period {
-            for category in 0..3 {
-                if last_nonzero[category] <= i - period {
-                    sums[category] = 0.0;
-                }
-            }
             let half_flat = sums[2] * 0.5;
             let denominator = sums[1] + half_flat;
             if denominator != 0.0 {
                 result[i] = Some(((sums[0] + half_flat) / denominator) * 100.0);
             }
-            let (outgoing_category, outgoing_volume) = classify(i + 1 - period).unwrap();
-            sums[outgoing_category] -= outgoing_volume;
+            let start = i + 1 - period;
+            let (outgoing, volume) = classify(start).unwrap();
+            sums[outgoing] = if last_nonzero[outgoing] <= start {
+                0.
+            } else {
+                sums[outgoing] - volume
+            };
         }
     }
 
@@ -133,9 +133,11 @@ mod tests {
     }
 
     #[test]
-    fn vr_discards_fractional_up_volume_after_two_down_bars() {
+    fn vr_discards_expired_fractional_up_volume() {
         let prices = [1., 2., 3., 2., 1.].map(Some);
         let volume = [0., 0.1, 0.2, 1e-30, 1e-30].map(Some);
         assert_eq!(vr(&prices, &volume, 2)[4], Some(0.));
+        let rebound = [1., 2., 3., 2., 3.].map(Some);
+        assert_eq!(vr(&rebound, &volume, 2)[4], Some(100.));
     }
 }
