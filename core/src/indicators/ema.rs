@@ -39,14 +39,17 @@ pub(super) fn smooth<O: Default + From<f64> + Clone>(
     let mut ema = (sum + price) / period as f64;
     result[offset + i] = O::from(ema);
     for (i, price) in rows {
-        ema = price * alpha + ema * (1. - alpha);
+        ema = blend(ema, price, alpha);
         result[offset + i] = O::from(ema);
     }
     result
 }
 
-pub mod stream {
+fn blend(previous: f64, price: f64, alpha: f64) -> f64 {
+    price * alpha + previous * (1. - alpha)
+}
 
+pub mod stream {
     #[derive(Clone)]
     pub struct Ema {
         period: usize,
@@ -91,14 +94,22 @@ pub mod stream {
         }
 
         pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let price = value.into().filter(|x| x.is_finite())?;
+            self.commit_with(value.into(), super::blend)
+        }
+
+        pub(in crate::indicators) fn commit_with(
+            &mut self,
+            value: Option<f64>,
+            blend: impl FnOnce(f64, f64, f64) -> f64,
+        ) -> Option<f64> {
+            let price = value.filter(|x| x.is_finite())?;
             match self.period {
                 0 => return None,
                 1 => return Some(price),
                 _ => {}
             }
             if let Some(previous) = self.average {
-                self.average = Some(price * self.alpha + previous * (1. - self.alpha));
+                self.average = Some(blend(previous, price, self.alpha));
             } else {
                 self.sum += price;
                 self.count += 1;
