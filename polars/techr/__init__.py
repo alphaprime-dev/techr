@@ -573,12 +573,13 @@ def _named_candles(*columns: IntoExpr) -> tuple[pl.Expr, ...]:
 
 
 def _penetration(value: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError("penetration must be a real number")
-    result = float(value)
-    if not 0 <= result <= 3e37:
+    if type(value) is not float:
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise ValueError("penetration must be a real number")
+        value = float(value)
+    if not 0 <= value <= 3e37:
         raise ValueError("penetration must be between 0 and 3e37")
-    return result
+    return value
 
 
 def _candle_expr(
