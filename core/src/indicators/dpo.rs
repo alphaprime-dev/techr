@@ -37,4 +37,41 @@ fn run(x: &[f64], period: usize, mut emit: impl FnMut(usize, f64)) {
         sum -= x[i + 1 - period];
     }
 }
-window_stream!(Dpo, dpo, (data), (period: usize = 20 => DEFAULT_PERIOD), period.saturating_mul(2), 1);
+
+composite_stream!(
+    Dpo,
+    use std::collections::VecDeque;
+    (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { prices: VecDeque<f64> = VecDeque::new(), sum: f64 = 0. },
+    |s| {
+        let Some(price) = data.filter(|v| v.is_finite()) else {
+            s.prices.clear();
+            s.sum = 0.;
+            return None;
+        };
+        if s.period < 2 {
+            return None;
+        }
+        let lag = s.period / 2 + 1;
+        s.prices.push_back(price);
+        s.sum += price;
+        let len = s.prices.len();
+        if len < s.period {
+            return None;
+        }
+        let point = (len > lag).then(|| s.prices[len - 1 - lag] - s.sum / s.period as f64);
+        s.sum -= s.prices[len - s.period];
+        if len > lag {
+            s.prices.pop_front();
+        }
+        point
+    }
+);
+
+#[test]
+fn streaming_dpo_preserves_the_average_after_an_extreme_price_expires() {
+    let prices = [1., 1e12, 1.2, 2.4, 3.5, 2.2, 1.1].map(Some);
+    let mut state = stream::Dpo::new(2);
+    state.initialize(&prices[..6]);
+    assert_eq!(state.commit(prices[6]), dpo(&prices, 2)[6]);
+}

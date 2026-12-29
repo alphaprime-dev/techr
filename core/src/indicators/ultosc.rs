@@ -6,86 +6,83 @@ pub fn ultosc(
     period_medium: usize,
     period_long: usize,
 ) -> Vec<Option<f64>> {
-    let len = highs.len();
-    let mut ultosc = vec![None; len];
+    stream::Ultosc::new(period_short, period_medium, period_long).initialize(highs, lows, closes)
+}
 
-    if len != closes.len() || len != lows.len() || len <= period_long {
-        return ultosc;
-    }
-
-    let periods = [period_short, period_medium, period_long];
-    let history_len = periods
-        .into_iter()
-        .max()
-        .unwrap()
-        .saturating_add(1)
-        .min(len);
-    let history_mask = history_len.next_power_of_two() - 1;
-    let mut history = vec![(None, None); history_mask + 1];
-    let mut windows = [OscillatorWindow::default(); 3];
-    let mut last_pressure_end = 0;
-    let mut last_range_end = 0;
-
-    for i in 1..len {
-        let pressure = closes[i]
-            .zip(lows[i])
-            .zip(closes[i - 1])
+composite_stream!(
+    Ultosc,
+    use super::OscillatorWindow;
+    use std::collections::VecDeque;
+    (high, low, close),
+    (period_short: usize = 7 => DEFAULT_PERIOD_SHORT,
+     period_medium: usize = 14 => DEFAULT_PERIOD_MEDIUM,
+     period_long: usize = 28 => DEFAULT_PERIOD_LONG), 1,
+    {
+        previous: Option<f64> = None,
+        history: VecDeque<(Option<f64>, Option<f64>)> = VecDeque::new(),
+        windows: [OscillatorWindow; 3] = [OscillatorWindow::default(); 3],
+        seen: usize = 0,
+        last_pressure_end: usize = 0,
+        last_range_end: usize = 0,
+    },
+    |s| {
+        let periods = [s.period_short, s.period_medium, s.period_long];
+        let i = s.seen;
+        s.seen += 1;
+        let previous = std::mem::replace(&mut s.previous, close);
+        if i == 0 || periods.contains(&0) {
+            return None;
+        }
+        let pressure = close.zip(low).zip(previous)
             .map(|((close, low), previous)| close - low.min(previous));
-        let range = closes[i - 1]
-            .zip(highs[i])
-            .zip(lows[i])
+        let range = previous.zip(high).zip(low)
             .map(|((previous, high), low)| high.max(previous) - low.min(previous));
-        history[i & history_mask] = (pressure, range);
+        s.history.push_back((pressure, range));
         let end = i + 1;
         if pressure.is_some_and(|value| value != 0.0) {
-            last_pressure_end = end;
+            s.last_pressure_end = end;
         }
         if range.is_some_and(|value| value != 0.0) {
-            last_range_end = end;
+            s.last_range_end = end;
         }
 
-        for (window, period) in windows.iter_mut().zip(periods) {
-            if i <= period_long.saturating_sub(period) {
+        for (window, period) in s.windows.iter_mut().zip(periods) {
+            if i <= s.period_long.saturating_sub(period) {
                 continue;
             }
             window.pressure.add(pressure);
             window.range.add(range);
-            if i >= period_long {
+            if i >= s.period_long {
                 let start = end.saturating_sub(period);
-                if last_pressure_end <= start {
+                if s.last_pressure_end <= start {
                     window.pressure.sum = 0.0;
                 }
-                if last_range_end <= start {
+                if s.last_range_end <= start {
                     window.range.sum = 0.0;
                 }
             }
         }
-
-        let [short, medium, long] = windows;
-        if let (Some(short), Some(medium), Some(long)) = (
-            short.ratio(period_short),
-            medium.ratio(period_medium),
-            long.ratio(period_long),
-        ) {
-            let point = ((long + 2.0 * medium + 4.0 * short) * 100.0) / 7.0;
-            if point.is_finite() {
-                ultosc[i] = Some(point);
-            }
+        if i < s.period_long {
+            return None;
         }
-        if i >= period_long {
-            for (window, period) in windows.iter_mut().zip(periods) {
-                if period == 0 || period > end {
-                    continue;
-                }
-                let (pressure, range) = history[(end - period) & history_mask];
+        let [short, medium, long] = s.windows;
+        let len = s.history.len();
+        for (window, period) in s.windows.iter_mut().zip(periods) {
+            if period <= len {
+                let (pressure, range) = s.history[len - period];
                 window.pressure.remove(pressure);
                 window.range.remove(range);
             }
         }
-    }
+        if len == periods.into_iter().max().unwrap() {
+            s.history.pop_front();
+        }
 
-    ultosc
-}
+        let point = ((long.ratio(s.period_long)? + 2.0 * medium.ratio(s.period_medium)?
+            + 4.0 * short.ratio(s.period_short)?) * 100.0) / 7.0;
+        point.is_finite().then_some(point)
+    }
+);
 
 #[derive(Clone, Copy, Default)]
 struct OscillatorWindow {
@@ -125,13 +122,26 @@ impl RangeSum {
     }
 }
 
-window_stream!(Ultosc, ultosc, (highs, lows, closes), (period_short: usize = 7 => DEFAULT_PERIOD_SHORT, period_medium: usize = 14 => DEFAULT_PERIOD_MEDIUM, period_long: usize = 28 => DEFAULT_PERIOD_LONG), period_short + period_medium + period_long, 1);
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn streaming_ultosc_keeps_rolling_totals_after_an_extreme_price_expires() {
+        let prices = [
+            1., 1e12, 1.2, 2.4, 3.5, 2.2, 1.1, 4.5, 3.3, 5.1, 2.5, 3.8, 4.1,
+        ];
+        let high = prices.map(|p| Some(p + 1.));
+        let low = prices.map(|p| Some(p - 1.));
+        let close = prices.map(Some);
+        let mut state = stream::Ultosc::new(2, 3, 4);
+        state.initialize(&high[..12], &low[..12], &close[..12]);
+        let expected = 49.308714088832964;
+        assert_eq!(state.preview(high[12], low[12], close[12]), Some(expected));
+        assert_eq!(state.commit(high[12], low[12], close[12]), Some(expected));
+    }
 
     #[test]
     fn test_ultosc() {
