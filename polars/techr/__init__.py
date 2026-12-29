@@ -44,6 +44,27 @@ _CANDLE_NAMES = (
 )
 
 __all__ = [
+    "ht_dcperiod",
+    "ht_dcphase",
+    "ht_phasor",
+    "ht_sine",
+    "ht_trendmode",
+    "ht_trendline",
+    "swak_2php",
+    "swak_bp",
+    "swak_hp",
+    "swak_butter",
+    "swak_gauss",
+    "sarext",
+    "zigzag",
+    "frama",
+    "alligator",
+    "gator",
+    "kst",
+    "kstext",
+    "stc",
+    "sqzmom",
+    "wavetrend",
     "ac",
     "accbands",
     "ad",
@@ -345,6 +366,308 @@ def linearreg_slope(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
 def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
     """Forecast the next bar by extending each rolling regression line one step."""
     return _register("tsf", [expr], {"period": period})
+
+
+def ht_dcperiod(expr: IntoExpr) -> pl.Expr:
+    """Smoothed dominant cycle length in bars."""
+    return _register("ht_dcperiod", [expr], {})
+
+
+def ht_dcphase(expr: IntoExpr) -> pl.Expr:
+    """Dominant cycle phase in degrees."""
+    return _register("ht_dcphase", [expr], {})
+
+
+def ht_phasor(expr: IntoExpr) -> pl.Expr:
+    """In-phase and quadrature components of the Hilbert transform.
+
+    Struct fields: inphase, quadrature."""
+    return _register("ht_phasor", [expr], {})
+
+
+def ht_sine(expr: IntoExpr) -> pl.Expr:
+    """Dominant cycle sine wave and its 45-degree lead.
+
+    Struct fields: sine, leadsine."""
+    return _register("ht_sine", [expr], {})
+
+
+def ht_trendmode(expr: IntoExpr) -> pl.Expr:
+    """One in trending markets and zero during cyclic movement."""
+    return _register("ht_trendmode", [expr], {})
+
+
+def ht_trendline(expr: IntoExpr) -> pl.Expr:
+    """Instantaneous trendline over the dominant cycle."""
+    return _register("ht_trendline", [expr], {})
+
+
+def swak_2php(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """Two-pole high-pass filter."""
+    return _register("swak_2php", [expr], {"period": period})
+
+
+def swak_bp(expr: IntoExpr, *, period: int = 20, delta: float = 0.1) -> pl.Expr:
+    """Ehlers band-pass filter centered on the requested cycle."""
+    return _register("swak_bp", [expr], {"period": period, "delta": delta})
+
+
+def swak_hp(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """Ehlers single-pole high-pass filter."""
+    return _register("swak_hp", [expr], {"period": period})
+
+
+def swak_butter(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """Two-pole Butterworth smoother."""
+    return _register("swak_butter", [expr], {"period": period})
+
+
+def swak_gauss(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """Two-pole Gaussian smoother."""
+    return _register("swak_gauss", [expr], {"period": period})
+
+
+def sarext(
+    high: IntoExpr,
+    low: IntoExpr,
+    *,
+    start_value: float = 0.0,
+    offset_on_reverse: float = 0.0,
+    acceleration_init_long: float = 0.02,
+    acceleration_long: float = 0.02,
+    acceleration_max_long: float = 0.2,
+    acceleration_init_short: float = 0.02,
+    acceleration_short: float = 0.02,
+    acceleration_max_short: float = 0.2,
+) -> pl.Expr:
+    """Signed extended parabolic SAR. Each side specifies initial, step and maximum acceleration."""
+    return _register(
+        "sarext",
+        [high, low],
+        {
+            "start_value": start_value,
+            "offset_on_reverse": offset_on_reverse,
+            "acceleration_init_long": acceleration_init_long,
+            "acceleration_long": acceleration_long,
+            "acceleration_max_long": acceleration_max_long,
+            "acceleration_init_short": acceleration_init_short,
+            "acceleration_short": acceleration_short,
+            "acceleration_max_short": acceleration_max_short,
+        },
+    )
+
+
+def zigzag(
+    high: IntoExpr,
+    low: IntoExpr,
+    *,
+    sensitivity: float = 5.0,
+    min_trend_length: int = 1,
+) -> pl.Expr:
+    """Current ZigZag pivot, direction and absolute pivot row index.
+
+    Struct fields: zigzag, trend, pivotidx."""
+    return _register(
+        "zigzag",
+        [high, low],
+        {"sensitivity": sensitivity, "min_trend_length": min_trend_length},
+    )
+
+
+def frama(high: IntoExpr, low: IntoExpr, *, period: int = 16) -> pl.Expr:
+    """Fractal adaptive moving average of the midpoint over an even period."""
+    return _register("frama", [high, low], {"period": period})
+
+
+def alligator(
+    high: IntoExpr,
+    low: IntoExpr,
+    *,
+    jaw_period: int = 13,
+    teeth_period: int = 8,
+    lips_period: int = 5,
+) -> pl.Expr:
+    """Williams Alligator jaw, teeth and lips in calculation order, before chart shifts.
+
+    Struct fields: jaw, teeth, lips."""
+    return _register(
+        "alligator",
+        [high, low],
+        {
+            "jaw_period": jaw_period,
+            "teeth_period": teeth_period,
+            "lips_period": lips_period,
+        },
+    )
+
+
+def gator(
+    high: IntoExpr,
+    low: IntoExpr,
+    *,
+    jaw_period: int = 13,
+    jaw_shift: int = 8,
+    teeth_period: int = 8,
+    teeth_shift: int = 5,
+    lips_period: int = 5,
+    lips_shift: int = 3,
+) -> pl.Expr:
+    """Gator upper and lower histogram distances for displaced Alligator lines.
+
+    Struct fields: upper, lower."""
+    return _register(
+        "gator",
+        [high, low],
+        {
+            "jaw_period": jaw_period,
+            "jaw_shift": jaw_shift,
+            "teeth_period": teeth_period,
+            "teeth_shift": teeth_shift,
+            "lips_period": lips_period,
+            "lips_shift": lips_shift,
+        },
+    )
+
+
+def kst(
+    expr: IntoExpr,
+    *,
+    roc1_period: int = 10,
+    roc2_period: int = 15,
+    roc3_period: int = 20,
+    roc4_period: int = 30,
+    sma1_period: int = 10,
+    sma2_period: int = 10,
+    sma3_period: int = 10,
+    sma4_period: int = 15,
+    signal_period: int = 9,
+) -> pl.Expr:
+    """Know Sure Thing and its simple moving average signal.
+
+    Struct fields: kst, kstsignal."""
+    return _register(
+        "kst",
+        [expr],
+        {
+            "roc1_period": roc1_period,
+            "roc2_period": roc2_period,
+            "roc3_period": roc3_period,
+            "roc4_period": roc4_period,
+            "sma1_period": sma1_period,
+            "sma2_period": sma2_period,
+            "sma3_period": sma3_period,
+            "sma4_period": sma4_period,
+            "signal_period": signal_period,
+        },
+    )
+
+
+def kstext(
+    expr: IntoExpr,
+    *,
+    roc1_period: int = 10,
+    roc2_period: int = 15,
+    roc3_period: int = 20,
+    roc4_period: int = 30,
+    ma1_period: int = 10,
+    ma2_period: int = 10,
+    ma3_period: int = 10,
+    ma4_period: int = 15,
+    signal_period: int = 9,
+    roc_ma_type: int = 0,
+    signal_ma_type: int = 0,
+) -> pl.Expr:
+    """Know Sure Thing with independent rate-of-change and signal smoothers.
+
+    Struct fields: kst, kstsignal."""
+    return _register(
+        "kstext",
+        [expr],
+        {
+            "roc1_period": roc1_period,
+            "roc2_period": roc2_period,
+            "roc3_period": roc3_period,
+            "roc4_period": roc4_period,
+            "ma1_period": ma1_period,
+            "ma2_period": ma2_period,
+            "ma3_period": ma3_period,
+            "ma4_period": ma4_period,
+            "signal_period": signal_period,
+            "roc_ma_type": _ma_type(roc_ma_type),
+            "signal_ma_type": _ma_type(signal_ma_type),
+        },
+    )
+
+
+def stc(
+    expr: IntoExpr,
+    *,
+    fast_period: int = 23,
+    slow_period: int = 50,
+    cycle_period: int = 10,
+) -> pl.Expr:
+    """Schaff Trend Cycle with two smoothed stochastic stages."""
+    return _register(
+        "stc",
+        [expr],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "cycle_period": cycle_period,
+        },
+    )
+
+
+def sqzmom(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    bb_period: int = 20,
+    nb_dev: float = 2.0,
+    kc_period: int = 20,
+    factor_wide: float = 2.0,
+    factor_normal: float = 1.5,
+    factor_narrow: float = 1.0,
+) -> pl.Expr:
+    """Squeeze momentum and compression level using wide, normal and narrow channel factors.
+
+    Struct fields: momentum, squeeze."""
+    return _register(
+        "sqzmom",
+        [high, low, close],
+        {
+            "bb_period": bb_period,
+            "nb_dev": nb_dev,
+            "kc_period": kc_period,
+            "factor_wide": factor_wide,
+            "factor_normal": factor_normal,
+            "factor_narrow": factor_narrow,
+        },
+    )
+
+
+def wavetrend(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    channel_period: int = 10,
+    average_period: int = 21,
+    signal_period: int = 4,
+) -> pl.Expr:
+    """WaveTrend oscillator and its simple moving average.
+
+    Struct fields: wt1, wt2."""
+    return _register(
+        "wavetrend",
+        [high, low, close],
+        {
+            "channel_period": channel_period,
+            "average_period": average_period,
+            "signal_period": signal_period,
+        },
+    )
 
 
 def _ma_type(value: int) -> int:

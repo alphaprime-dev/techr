@@ -36,30 +36,8 @@ impl super::FinitePrices<'_> {
 }
 
 fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, f64, f64)) {
-    let mut sum = x[0] + x[1] + x[2];
-    let mut weighted = x[0] + 2.0 * x[1] + 3.0 * x[2];
-    let mut trailing = 0.0;
-    let mut filters = [Hilbert::default(); 4];
-    let (mut period, mut phase, mut re, mut im) = (0.0, 0.0, 0.0, 0.0);
-    let (mut prev_i, mut prev_q, mut mama, mut fama) = (0.0, 0.0, 0.0, 0.0);
-    for i in 3..x.len() {
-        sum += x[i];
-        sum -= trailing;
-        trailing = x[i - 3];
-        weighted += 4.0 * x[i];
-        let smooth = weighted * 0.1;
-        weighted -= sum;
-        if i < 12 {
-            continue;
-        }
-        let gain = 0.075_f64.mul_add(period, 0.54);
-        let detrended = filters[0].apply(smooth, gain);
-        let in_phase = filters[1].lag_three();
-        let quadrature = filters[1].apply(detrended, gain);
-        let ji = filters[2].apply(in_phase, gain);
-        let jq = filters[3].apply(quadrature, gain);
-        let next_i = 0.2_f64.mul_add(in_phase - jq, 0.8 * prev_i);
-        let next_q = 0.2_f64.mul_add(quadrature + ji, 0.8 * prev_q);
+    let (mut phase, mut mama, mut fama) = (0.0, 0.0, 0.0);
+    hilbert(x, 12, |i, _, in_phase, quadrature, _| {
         let angle = if in_phase == 0.0 {
             0.0
         } else {
@@ -77,6 +55,35 @@ fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, 
         if i >= 32 {
             emit(i, mama, fama);
         }
+    });
+}
+
+#[inline]
+pub(super) fn hilbert(x: &[f64], start: usize, mut emit: impl FnMut(usize, f64, f64, f64, f64)) {
+    let mut sum = x[0] + x[1] + x[2];
+    let mut weighted = x[0] + 2.0 * x[1] + 3.0 * x[2];
+    let mut trailing = 0.0;
+    let mut filters = [Hilbert::default(); 4];
+    let (mut period, mut re, mut im) = (0.0, 0.0, 0.0);
+    let (mut prev_i, mut prev_q) = (0.0, 0.0);
+    for i in 3..x.len() {
+        sum += x[i];
+        sum -= trailing;
+        trailing = x[i - 3];
+        weighted += 4.0 * x[i];
+        let smooth = weighted * 0.1;
+        weighted -= sum;
+        if i < start {
+            continue;
+        }
+        let gain = 0.075_f64.mul_add(period, 0.54);
+        let detrended = filters[0].apply(smooth, gain);
+        let in_phase = filters[1].lag_three();
+        let quadrature = filters[1].apply(detrended, gain);
+        let ji = filters[2].apply(in_phase, gain);
+        let jq = filters[3].apply(quadrature, gain);
+        let next_i = 0.2_f64.mul_add(in_phase - jq, 0.8 * prev_i);
+        let next_q = 0.2_f64.mul_add(quadrature + ji, 0.8 * prev_q);
         re = 0.2 * (next_i * prev_i + next_q * prev_q) + 0.8 * re;
         im = 0.2 * (next_i * prev_q - next_q * prev_i) + 0.8 * im;
         prev_i = next_i;
@@ -102,6 +109,7 @@ fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, 
                 .min(1.5 * period)
                 .clamp(6.0, 50.0)
             + 0.8 * period;
+        emit(i, smooth, in_phase, quadrature, period);
     }
 }
 
