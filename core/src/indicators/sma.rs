@@ -24,11 +24,12 @@ pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         if run >= period {
             result[i] = Some(sum / period as f64);
             let start = i + 1 - period;
-            sum = if last_nonzero_end <= start + 1 {
-                0.
-            } else {
-                sum - data[start].unwrap()
-            };
+            sum = crate::utils::remaining_sum(
+                sum,
+                data[start].unwrap(),
+                last_nonzero_end <= start + 1,
+                || data[start + 1..=i].iter().flatten().copied(),
+            );
         }
     }
     result

@@ -75,16 +75,53 @@ pub(crate) fn verified_chunks(
     Some(out)
 }
 
-// When the other period - 1 entries are zero, discard any residual from expired values.
+// Removing a dominant term can amplify rounding errors over successive drops.
+// Rebuild from the remaining terms when the outgoing value outweighs them.
 #[inline]
-pub(crate) fn add_to_window(sum: f64, zeros: usize, value: f64, period: usize) -> (f64, usize) {
-    let sum = if zeros >= period - 1 {
-        value
-    } else {
-        sum + value
-    };
-    let zeros = if value == 0. { zeros + 1 } else { 0 };
-    (sum, zeros)
+pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
+    sum: f64,
+    old: f64,
+    empty: bool,
+    remaining: impl FnOnce() -> I,
+) -> f64 {
+    if empty {
+        return 0.;
+    }
+    let rest = sum - old;
+    let threshold = old.abs();
+    if rest.abs() < threshold {
+        let mut rebuilt = 0.;
+        let mut magnitude = 0.;
+        for value in remaining() {
+            // Opposing signed values can cancel on every bar (e.g. Qstick).
+            // Stop as soon as the outgoing value no longer dominates.
+            magnitude += value.abs();
+            if magnitude >= threshold {
+                return rest;
+            }
+            rebuilt += value;
+        }
+        return rebuilt;
+    }
+    rest
+}
+
+pub(crate) fn remaining_movement<T: Copy + Into<Option<f64>>>(
+    total: f64,
+    first: f64,
+    prices: &[T],
+    flat: bool,
+) -> f64 {
+    remaining_sum(
+        total,
+        (prices[0].into().unwrap() - first).abs(),
+        flat,
+        || {
+            prices
+                .windows(2)
+                .map(|p| (p[1].into().unwrap() - p[0].into().unwrap()).abs())
+        },
+    )
 }
 
 pub(crate) fn parallel_rolling_sum(
@@ -104,12 +141,15 @@ pub(crate) fn parallel_rolling_sum(
         for (j, slot) in out.iter_mut().enumerate() {
             let i = start + j;
             let next = value(i + period - 1);
-            (sum, zeros) = add_to_window(sum, zeros, next, period);
+            sum += next;
+            zeros = if next == 0. { zeros + 1 } else { 0 };
             if !sum.is_finite() {
                 return None;
             }
             *slot = project(i + warmup, sum)?;
-            sum -= value(i);
+            sum = remaining_sum(sum, value(i), zeros >= period - 1, || {
+                (i + 1..i + period).map(&value)
+            });
         }
         Some(sum)
     })

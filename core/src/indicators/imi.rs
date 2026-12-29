@@ -43,15 +43,16 @@ pub fn imi_slices<T: Copy + Into<Option<f64>>>(
                 (false, false) => 50.,
             });
             let old = closes[start].into().unwrap() - opens[start].into().unwrap();
-            if last_gain == start + 1 {
-                gains = 0.;
-            } else {
-                gains -= old.max(0.);
-            }
-            if last_loss == start + 1 {
-                losses = 0.;
-            } else {
-                losses -= (-old).max(0.);
+            let bodies =
+                || (start + 1..=i).map(|j| closes[j].into().unwrap() - opens[j].into().unwrap());
+            if old > 0. {
+                gains = crate::utils::remaining_sum(gains, old, last_gain == start + 1, || {
+                    bodies().map(|v| v.max(0.))
+                });
+            } else if old < 0. {
+                losses = crate::utils::remaining_sum(losses, -old, last_loss == start + 1, || {
+                    bodies().map(|v| (-v).max(0.))
+                });
             }
         }
     }
@@ -67,4 +68,10 @@ fn imi_clears_expired_fractional_gains_and_losses() {
         let mixed = [0.1, 0.2, -1e-30, 1e-30].map(|x| Some(x * sign));
         assert_eq!(imi(&[Some(0.); 4], &mixed, 2)[3], Some(50.));
     }
+}
+
+#[test]
+fn imi_balances_small_opposing_bodies_after_a_large_gain_expires() {
+    let close = [0.3, 0.4, 1e-17, -1e-17].map(Some);
+    assert_eq!(imi(&[Some(0.); 4], &close, 2)[3], Some(50.));
 }

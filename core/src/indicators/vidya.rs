@@ -58,11 +58,9 @@ pub(super) fn vidya_run<T: Copy + Into<Option<f64>>>(
         }
         if i - start >= cmo_period {
             emit(i, avg);
-            total = if last_change <= base + 1 {
-                0.
-            } else {
-                total - (data[base + 1].into().unwrap() - old).abs()
-            };
+            let next = base + 1;
+            total =
+                crate::utils::remaining_movement(total, old, &data[next..=i], last_change <= next);
         }
     }
 }

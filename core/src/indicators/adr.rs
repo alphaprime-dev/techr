@@ -38,14 +38,18 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
             (sum, count, zeros) = (0.0, 0, 0);
             return None;
         };
-        (sum, zeros) = crate::utils::add_to_window(sum, zeros, diff, period);
+        sum += diff;
+        zeros = if diff == 0. { zeros + 1 } else { 0 };
         count += 1;
         if count < period {
             return None;
         }
         let mean = sum / period as f64;
         let start = i + 1 - period;
-        sum -= a[start].into().unwrap() - b[start].into().unwrap();
+        let difference = |j: usize| a[j].into().unwrap() - b[j].into().unwrap();
+        sum = crate::utils::remaining_sum(sum, difference(start), zeros >= period - 1, || {
+            (start + 1..=i).map(difference)
+        });
         Some(mean)
     })
 }

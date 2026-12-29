@@ -77,11 +77,9 @@ fn run<T: Copy + Into<Option<f64>>>(
         };
         previous = update(price, previous, efficiency, delta);
         emit(i, previous);
-        volatility = if last_change == i - period + 1 {
-            0.
-        } else {
-            volatility - (x[i - period + 1].into().unwrap() - first).abs()
-        };
+        let next = i - period + 1;
+        volatility =
+            crate::utils::remaining_movement(volatility, first, &x[next..=i], last_change <= next);
     }
     volatility
 }

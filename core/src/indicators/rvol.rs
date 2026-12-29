@@ -21,9 +21,16 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
             if mean != 0.0 {
                 value = Some(volume / mean);
             }
-            sum -= volumes[i - period].into().unwrap();
+            let start = i - period;
+            sum = crate::utils::remaining_sum(
+                sum,
+                volumes[start].into().unwrap(),
+                zeros >= period - 1,
+                || volumes[start + 1..i].iter().map(|&x| x.into().unwrap()),
+            );
         }
-        (sum, zeros) = crate::utils::add_to_window(sum, zeros, volume, warmup);
+        sum += volume;
+        zeros = if volume == 0. { zeros + 1 } else { 0 };
         count += 1;
         value
     })
@@ -57,4 +64,11 @@ fn fractional_volume_expires_before_a_zero_window() {
     long[100..106].copy_from_slice(&v);
     assert!(rvol_dense(&long, 2).is_none());
     assert_eq!(rvol_iter(&long, 2).nth(104), Some(None));
+}
+
+#[test]
+fn rvol_recovers_after_successive_drops_in_volume() {
+    let v = [1e9, 15.00000005, 3e-7, 3e-7, 3e-7, 3e-7].map(Some);
+    assert_eq!(rvol(&v, 2)[4], Some(1.));
+    assert_eq!(rvol(&v, 3)[5], Some(1.));
 }
