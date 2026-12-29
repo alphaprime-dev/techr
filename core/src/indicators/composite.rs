@@ -1,5 +1,5 @@
-use super::{adaptive::runs, MaType};
-use crate::utils::{for_each_finite_run, for_each_rolling_block};
+use super::{adaptive::studies, FinitePrices, MaType};
+use crate::utils::for_each_rolling_block;
 type Line = Vec<Option<f64>>;
 
 /// Know Sure Thing and its simple moving average signal.
@@ -21,67 +21,108 @@ pub fn kstext(
     roc_ma: MaType,
     signal_ma: MaType,
 ) -> (Line, Line) {
-    let mut line = vec![None; data.len()];
-    let mut sig = line.clone();
-    if !roc.iter().all(|p| (1..=100000).contains(p))
-        || !periods
-            .into_iter()
-            .chain([signal])
-            .all(|p| (1..=10000).contains(&p))
-    {
-        return (line, sig);
-    }
-    let back = periods.map(|n| warmup(n, roc_ma));
-    let first = roc.iter().zip(back).map(|(r, b)| r + b).max().unwrap();
-    let delay = warmup(signal, signal_ma);
-    for_each_finite_run(data, first + delay + 1, |start, x| {
-        let mut sums = vec![0.; x.len() - first];
-        for j in 0..4 {
-            let weight = (j + 1) as f64;
-            let rate = |i: usize| {
-                let old = x[i - roc[j]];
-                if old == 0. {
-                    0.
-                } else {
-                    (x[i] / old - 1.) * 100.
-                }
-            };
+    let [line, sig] = studies([data], |_, [data]| {
+        data.kstext(roc, periods, signal, roc_ma, signal_ma)
+    });
+    (line, sig)
+}
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`kstext`].
+    /// NaN represents unavailable values after intermediate overflow.
+    pub fn kstext(
+        &self,
+        roc: [usize; 4],
+        periods: [usize; 4],
+        signal: usize,
+        roc_ma: MaType,
+        signal_ma: MaType,
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        let data = self.0;
+        if !roc.iter().all(|p| (1..=100000).contains(p))
+            || !periods
+                .into_iter()
+                .chain([signal])
+                .all(|p| (1..=10000).contains(&p))
+        {
+            return None;
+        }
+        let back = periods.map(|n| warmup(n, roc_ma));
+        let first = roc.iter().zip(back).map(|(r, b)| r + b).max().unwrap();
+        let delay = warmup(signal, signal_ma);
+        let len_rows = data.len();
+        if len_rows < first + delay + 1 {
+            return None;
+        }
+        let mut line = vec![0.; len_rows];
+        let mut sig = vec![0.; len_rows];
+        let x = data;
+        let sums = &mut line[first..];
+        let component = |j: usize, values: &mut [f64]| {
             let begin = first - back[j];
+            let weight = (j + 1) as f64;
+            let rates = x[begin..]
+                .iter()
+                .zip(&x[begin - roc[j]..])
+                .map(|(&v, &old)| if old == 0. { 0. } else { (v / old - 1.) * 100. });
             if matches!(roc_ma, MaType::Sma | MaType::Default) {
-                let rates: Vec<_> = (begin..x.len()).map(rate).collect();
+                let rates: Vec<_> = rates.collect();
                 let mut sum = rates[..back[j]].iter().sum::<f64>();
                 for (value, (&new, &old)) in
-                    sums.iter_mut().zip(rates[back[j]..].iter().zip(&rates))
+                    values.iter_mut().zip(rates[back[j]..].iter().zip(&rates))
                 {
                     sum += new;
                     *value += weight * (sum / periods[j] as f64);
                     sum -= old;
                 }
             } else {
-                let values: Line = (begin..x.len()).map(|i| Some(rate(i))).collect();
-                let smoothed = smooth(&values, periods[j], roc_ma);
-                for (out, v) in sums.iter_mut().zip(&smoothed[back[j]..]) {
+                let raw: Line = rates.map(Some).collect();
+                let smoothed = smooth(&raw, periods[j], roc_ma);
+                for (out, v) in values.iter_mut().zip(&smoothed[back[j]..]) {
                     *out += weight * v.unwrap_or(f64::NAN);
                 }
             }
+        };
+        #[cfg(feature = "parallel")]
+        if crate::utils::parallel_chunk_size(sums.len(), 1).is_some() {
+            use rayon::prelude::*;
+            // Reuse both output buffers, then combine the four ROC lines in fixed order.
+            let second = &mut sig[first..];
+            let mut third = vec![0.; sums.len()];
+            let mut fourth = vec![0.; sums.len()];
+            [&mut *sums, &mut *second, &mut third[..], &mut fourth[..]]
+                .into_par_iter()
+                .enumerate()
+                .for_each(|(j, rows)| component(j, rows));
+            for i in 0..sums.len() {
+                sums[i] = sums[i] + second[i] + third[i] + fourth[i];
+            }
+        } else {
+            for j in 0..4 {
+                component(j, sums);
+            }
+        }
+        #[cfg(not(feature = "parallel"))]
+        for j in 0..4 {
+            component(j, sums);
         }
         if matches!(signal_ma, MaType::Sma | MaType::Default) {
             let mut total = sums[..delay].iter().sum::<f64>();
             for i in delay..sums.len() {
                 total += sums[i];
-                line[start + first + i] = Some(sums[i]);
-                sig[start + first + i] = Some(total / signal as f64);
+                sig[first + i] = total / signal as f64;
                 total -= sums[i - delay];
             }
-            return;
+            return Some(([line, sig], first + delay));
         }
-        let src: Line = sums.into_iter().map(Some).collect();
+        let src: Line = sums.iter().copied().map(Some).collect();
         let averaged = smooth(&src, signal, signal_ma);
-        let rows = start + first + delay..start + x.len();
-        line[rows.clone()].copy_from_slice(&src[delay..]);
-        sig[rows].copy_from_slice(&averaged[delay..]);
-    });
-    (line, sig)
+        let rows = first + delay..len_rows;
+
+        for (v, s) in sig[rows].iter_mut().zip(&averaged[delay..]) {
+            *v = s.unwrap_or(f64::NAN);
+        }
+        Some(([line, sig], first + delay))
+    }
 }
 
 fn smooth(x: &[Option<f64>], period: usize, ma: MaType) -> Line {
@@ -112,19 +153,37 @@ fn warmup(n: usize, ma: MaType) -> usize {
 
 /// Schaff Trend Cycle with two smoothed stochastic stages.
 pub fn stc(data: &[Option<f64>], fast_period: usize, slow_period: usize, cycle: usize) -> Line {
-    let mut out = vec![None; data.len()];
-    if ![fast_period, slow_period, cycle]
-        .iter()
-        .all(|n| (2..=100000).contains(n))
-    {
-        return out;
-    }
-    let (fast, slow) = (fast_period.min(slow_period), fast_period.max(slow_period));
-    let lookback = slow - 1 + 2 * (cycle - 1);
-    for_each_finite_run(data, lookback + 1, |start, x| {
+    let [out] = studies([data], |_, [data]| {
+        data.stc(fast_period, slow_period, cycle)
+    });
+    out
+}
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`stc`].
+    pub fn stc(
+        &self,
+        fast_period: usize,
+        slow_period: usize,
+        cycle: usize,
+    ) -> Option<([Vec<f64>; 1], usize)> {
+        let data = self.0;
+        if ![fast_period, slow_period, cycle]
+            .iter()
+            .all(|n| (2..=100000).contains(n))
+        {
+            return None;
+        }
+        let (fast, slow) = (fast_period.min(slow_period), fast_period.max(slow_period));
+        let lookback = slow - 1 + 2 * (cycle - 1);
+        let len_rows = data.len();
+        if len_rows < lookback + 1 {
+            return None;
+        }
+        let mut out = vec![0.; len_rows];
+        let x = data;
         let mut a = x[slow - fast..slow].iter().sum::<f64>() / fast as f64;
         let mut b = x[..slow].iter().sum::<f64>() / slow as f64;
-        let mut line = Vec::with_capacity(x.len() - slow + 1);
+        let mut line = Vec::with_capacity(len_rows - slow + 1);
         line.push(a - b);
         let f = decay(fast);
         let s = decay(slow);
@@ -136,10 +195,10 @@ pub fn stc(data: &[Option<f64>], fast_period: usize, slow_period: usize, cycle: 
         let first = stochastic(&line, cycle);
         let second = stochastic(&first, cycle);
         for (i, v) in second.into_iter().enumerate() {
-            out[start + lookback + i] = Some(v);
+            out[lookback + i] = v;
         }
-    });
-    out
+        Some(([out], lookback))
+    }
 }
 
 fn decay(n: usize) -> f64 {
@@ -182,22 +241,50 @@ pub fn wavetrend(
     average: usize,
     signal: usize,
 ) -> (Line, Line) {
-    let mut a = vec![None; high.len()];
-    let mut b = a.clone();
-    if channel < 2
-        || ![channel, average, signal]
-            .iter()
-            .all(|p| (1..=100000).contains(p))
-    {
-        return (a, b);
-    }
-    let f = decay(channel);
-    let s = decay(average);
-    let first = 2 * (channel - 1) + average - 1;
-    runs([high, low, close], first + signal, |start, x| {
+    let [a, b] = studies([high, low, close], |_, [high, low, close]| {
+        high.wavetrend(&low, &close, channel, average, signal)
+    });
+    (a, b)
+}
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`wavetrend`].
+    pub fn wavetrend(
+        &self,
+        low: &Self,
+        close: &Self,
+        channel: usize,
+        average: usize,
+        signal: usize,
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        let high = self.0;
+        let low = low.0;
+        if low.len() != high.len() {
+            return None;
+        }
+        let close = close.0;
+        if close.len() != high.len() {
+            return None;
+        }
+        if channel < 2
+            || ![channel, average, signal]
+                .iter()
+                .all(|p| (1..=100000).contains(p))
+        {
+            return None;
+        }
+        let f = decay(channel);
+        let s = decay(average);
+        let first = 2 * (channel - 1) + average - 1;
+        let len_rows = high.len();
+        if len_rows < first + signal {
+            return None;
+        }
+        let mut a = vec![0.; len_rows];
+        let mut b = vec![0.; len_rows];
         let (mut esa, mut dev, mut wave, mut sum, mut prev) = (0., 0., 0., 0., 0.);
         let mut buffer = vec![0.; signal];
-        for (i, &[h, l, c]) in x.iter().enumerate() {
+        for i in 0..len_rows {
+            let (h, l, c) = (high[i], low[i], close[i]);
             let price = (h + l + c) / 3.;
             let last = esa;
             if i < channel - 1 {
@@ -242,13 +329,13 @@ pub fn wavetrend(
             sum += wave;
             buffer[i % signal] = wave;
             if i + 1 >= first + signal {
-                a[start + i] = Some(wave);
-                b[start + i] = Some(sum / signal as f64);
+                a[i] = wave;
+                b[i] = sum / signal as f64;
                 sum -= buffer[(i + 1) % signal];
             }
         }
-    });
-    (a, b)
+        Some(([a, b], first + signal - 1))
+    }
 }
 
 /// Squeeze momentum and compression level using wide, normal and narrow channel factors.
@@ -261,46 +348,75 @@ pub fn sqzmom(
     kc: usize,
     factors: [f64; 3],
 ) -> (Line, Line) {
-    let mut a = vec![None; high.len()];
-    let mut b = a.clone();
-    if factors[1] > factors[0]
-        || factors[2] > factors[1]
-        || ![bb, kc].iter().all(|p| (2..=100000).contains(p))
-        || !factors
-            .into_iter()
-            .chain([dev])
-            .all(|v| v.is_finite() && v >= 0.)
-    {
-        return (a, b);
-    }
-    let first = (bb - 1).max(2 * (kc - 1));
-    runs([high, low, close], first + 1, |start, x| {
+    let [a, b] = studies([high, low, close], |_, [high, low, close]| {
+        high.sqzmom(&low, &close, bb, dev, kc, factors)
+    });
+    (a, b)
+}
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`sqzmom`].
+    /// NaN represents unavailable momentum after intermediate overflow.
+    pub fn sqzmom(
+        &self,
+        low: &Self,
+        close: &Self,
+        bb: usize,
+        dev: f64,
+        kc: usize,
+        factors: [f64; 3],
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        let high = self.0;
+        let low = low.0;
+        if low.len() != high.len() {
+            return None;
+        }
+        let close = close.0;
+        if close.len() != high.len() {
+            return None;
+        }
+        if factors[1] > factors[0]
+            || factors[2] > factors[1]
+            || ![bb, kc].iter().all(|p| (2..=100000).contains(p))
+            || !factors
+                .into_iter()
+                .chain([dev])
+                .all(|v| v.is_finite() && v >= 0.)
+        {
+            return None;
+        }
+        let first = (bb - 1).max(2 * (kc - 1));
+        let len_rows = high.len();
+        if len_rows < first + 1 {
+            return None;
+        }
+        let mut a = vec![0.; len_rows];
+        let mut b = vec![0.; len_rows];
         let stage = first + 1 - kc;
-        let mut diff = Vec::with_capacity(x.len() - stage);
-        let mut mean = (stage + 1 - kc..stage).map(|i| x[i][2]).sum::<f64>();
+        let mut diff = Vec::with_capacity(len_rows - stage);
+        let mut mean = (stage + 1 - kc..stage).map(|i| close[i]).sum::<f64>();
         let mut tr = 0.;
         let mut sum = 0.;
         let mut squares = 0.;
-        let range = |i: usize| x[i][0].max(x[i - 1][2]) - x[i][1].min(x[i - 1][2]);
-        for v in &x[first + 1 - bb..first] {
-            sum += v[2];
-            squares += v[2] * v[2];
+        let range = |i: usize| high[i].max(close[i - 1]) - low[i].min(close[i - 1]);
+        for &v in &close[first + 1 - bb..first] {
+            sum += v;
+            squares += v * v;
         }
         for_each_rolling_block(
-            x.len(),
+            len_rows,
             kc,
-            |i| Some((x[i][0], x[i][1])),
+            |i| Some((high[i], low[i])),
             |(h, l), (u, d)| (h.max(u), l.min(d)),
             |i, (h, l)| {
                 if i < stage {
                     return;
                 }
-                let c = x[i][2];
+                let c = close[i];
                 mean += c;
                 tr += range(i);
                 let center = mean / kc as f64;
                 diff.push(c - ((h + l) / 2. + center) / 2.);
-                mean -= x[i + 1 - kc][2];
+                mean -= close[i + 1 - kc];
                 if i < first {
                     return;
                 }
@@ -312,7 +428,7 @@ pub fn sqzmom(
                 let band = tr / kc as f64;
                 let inside =
                     |k: f64| mid - width > center - k * band && mid + width < center + k * band;
-                b[start + i] = Some(if inside(factors[2]) {
+                b[i] = if inside(factors[2]) {
                     3.
                 } else if inside(factors[1]) {
                     2.
@@ -324,19 +440,23 @@ pub fn sqzmom(
                     -1.
                 } else {
                     0.
-                });
-                let old = x[i + 1 - bb][2];
+                };
+                let old = close[i + 1 - bb];
                 sum -= old;
                 squares -= old * old;
                 tr -= range(i + 1 - kc);
             },
         );
-        let Some((reg, warm)) = super::Regression::Value.dense(&diff, kc) else {
-            return;
-        };
-        for (i, &v) in reg.iter().enumerate().skip(warm) {
-            a[start + stage + i] = Some(v);
+        // A non-finite intermediate invalidates only its regression windows.
+        // The squeeze level is independent and remains available.
+        if diff.iter().fold(true, |ok, x| ok & x.is_finite()) {
+            super::Regression::Value.compute(&diff, kc, &mut a[first..]);
+        } else {
+            let values: Line = diff.into_iter().map(Some).collect();
+            for (dst, v) in a[stage..].iter_mut().zip(super::linearreg(&values, kc)) {
+                *dst = v.unwrap_or(f64::NAN);
+            }
         }
-    });
-    (a, b)
+        Some(([a, b], first))
+    }
 }

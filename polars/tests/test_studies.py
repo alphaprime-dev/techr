@@ -51,6 +51,8 @@ def test_study_restarts_after_gap(
         pl.concat([frame, gap, frame], rechunk=False).lazy().select(columns).collect()
     )
     assert isinstance(result, pl.DataFrame)
+    dense = frame.rechunk().select(columns)
+    assert dense.equals(result.head(len(rows)))
     for line in result:
         expected = json.loads(
             (data / "expected" / f"{line.name}_{symbol}.json").read_text()
@@ -60,3 +62,15 @@ def test_study_restarts_after_gap(
         )
         assert line.slice(len(rows), warmup + 1).null_count() == warmup + 1
         assert line[len(rows) + 1 + warmup] is not None
+
+
+def test_sqzmom_overflow_keeps_prior_values() -> None:
+    df = pl.DataFrame(
+        {"x": [1.0, 1.0, 1.0, 1.7976931348623157e308, 1.7976931348623157e308]}
+    )
+    result = df.select(
+        ta.sqzmom("x", "x", "x", bb_period=2, kc_period=2).struct.unnest()
+    )
+    assert result["momentum"][2] == 0.0
+    assert result["momentum"][4] is None
+    assert result["squeeze"][2] == 0.0

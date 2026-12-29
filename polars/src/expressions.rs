@@ -17,6 +17,28 @@ use techr_core::{
     stochf_percent_k as techr_stochf_percent_k, wma as techr_wma,
 };
 
+fn dense_studies<const N: usize, const M: usize>(
+    inputs: &[Series],
+    compute: impl FnOnce([core::FinitePrices<'_>; N]) -> Option<([Vec<f64>; M], usize)>,
+) -> Option<[Series; M]> {
+    let cols = dense_columns::<N>(inputs)?;
+    let finite = cols.map(core::FinitePrices::new);
+    if finite.iter().any(Option::is_none) {
+        return None;
+    }
+    let (values, warmup) = compute(finite.map(Option::unwrap))?;
+    Some(values.map(|v| {
+        if v.iter().fold(false, |missing, x| missing | x.is_nan()) {
+            return v
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| (i >= warmup && !x.is_nan()).then_some(x))
+                .collect();
+        }
+        with_warmup(v, warmup)
+    }))
+}
+
 macro_rules! study_fields {
     ($schema:ident, $convert:ident, $( $key:ident ),+) => {
         fn $schema(inputs: &[Field]) -> PolarsResult<Field> {
@@ -25,14 +47,17 @@ macro_rules! study_fields {
             ])))
         }
         fn $convert(($($key),+): ($(study_fields!(@column $key)),+)) -> PolarsResult<Series> {
-            let fields = [$(option_vec_to_series($key).with_name(stringify!($key).into())),+];
+            let fields = [$($key.with_name(stringify!($key).into())),+];
             Ok(StructChunked::from_series("".into(), &fields)?.into_series())
         }
     };
-    (@column $name:ident) => { Vec<Option<f64>> };
+    (@column $name:ident) => { Series };
 }
 #[polars_expr(output_type=Float64)]
 fn ht_dcperiod(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([a]) = dense_studies(inputs, |[x]| x.ht_dcperiod()) {
+        return Ok(a);
+    }
     let column = broadcast_columns(inputs);
     let result = core::ht_dcperiod(&column(&inputs[0])?);
     Ok(option_vec_to_series(result))
@@ -46,16 +71,25 @@ fn ht_dcphase(inputs: &[Series]) -> PolarsResult<Series> {
 study_fields!(ht_phasor_fields, ht_phasor_output, inphase, quadrature);
 #[polars_expr(output_type_func=ht_phasor_fields)]
 fn ht_phasor(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([a, b]) = dense_studies(inputs, |[x]| x.ht_phasor()) {
+        return ht_phasor_output((a, b));
+    }
     let column = broadcast_columns(inputs);
     let result = core::ht_phasor(&column(&inputs[0])?);
-    ht_phasor_output(result)
+    ht_phasor_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 study_fields!(ht_sine_fields, ht_sine_output, sine, leadsine);
 #[polars_expr(output_type_func=ht_sine_fields)]
 fn ht_sine(inputs: &[Series]) -> PolarsResult<Series> {
     let column = broadcast_columns(inputs);
     let result = core::ht_sine(&column(&inputs[0])?);
-    ht_sine_output(result)
+    ht_sine_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[polars_expr(output_type=Float64)]
 fn ht_trendmode(inputs: &[Series]) -> PolarsResult<Series> {
@@ -71,6 +105,9 @@ fn ht_trendline(inputs: &[Series]) -> PolarsResult<Series> {
 }
 #[polars_expr(output_type=Float64)]
 fn swak_2php(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.swak_2php(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let column = broadcast_columns(inputs);
     let result = core::swak_2php(&column(&inputs[0])?, kwargs.period as usize);
     Ok(option_vec_to_series(result))
@@ -82,24 +119,37 @@ struct SwakBpKwargs {
 }
 #[polars_expr(output_type=Float64)]
 fn swak_bp(inputs: &[Series], kwargs: SwakBpKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.swak_bp(kwargs.period as usize, kwargs.delta))
+    {
+        return Ok(series);
+    }
     let column = broadcast_columns(inputs);
     let result = core::swak_bp(&column(&inputs[0])?, kwargs.period as usize, kwargs.delta);
     Ok(option_vec_to_series(result))
 }
 #[polars_expr(output_type=Float64)]
 fn swak_hp(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.swak_hp(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let column = broadcast_columns(inputs);
     let result = core::swak_hp(&column(&inputs[0])?, kwargs.period as usize);
     Ok(option_vec_to_series(result))
 }
 #[polars_expr(output_type=Float64)]
 fn swak_butter(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.swak_butter(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let column = broadcast_columns(inputs);
     let result = core::swak_butter(&column(&inputs[0])?, kwargs.period as usize);
     Ok(option_vec_to_series(result))
 }
 #[polars_expr(output_type=Float64)]
 fn swak_gauss(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some(series) = dense_filter(inputs, |x| x.swak_gauss(kwargs.period as usize)) {
+        return Ok(series);
+    }
     let column = broadcast_columns(inputs);
     let result = core::swak_gauss(&column(&inputs[0])?, kwargs.period as usize);
     Ok(option_vec_to_series(result))
@@ -117,22 +167,31 @@ struct SarextKwargs {
 }
 #[polars_expr(output_type=Float64)]
 fn sarext(inputs: &[Series], kwargs: SarextKwargs) -> PolarsResult<Series> {
+    let start_value = kwargs.start_value;
+    let offset_on_reverse = kwargs.offset_on_reverse;
+    let long = [
+        kwargs.acceleration_init_long,
+        kwargs.acceleration_long,
+        kwargs.acceleration_max_long,
+    ];
+    let short = [
+        kwargs.acceleration_init_short,
+        kwargs.acceleration_short,
+        kwargs.acceleration_max_short,
+    ];
+    if let Some([a]) = dense_studies(inputs, |[x, low]| {
+        x.sarext(&low, start_value, offset_on_reverse, long, short)
+    }) {
+        return Ok(a);
+    }
     let column = broadcast_columns(inputs);
     let result = core::sarext(
         &column(&inputs[0])?,
         &column(&inputs[1])?,
-        kwargs.start_value,
-        kwargs.offset_on_reverse,
-        [
-            kwargs.acceleration_init_long,
-            kwargs.acceleration_long,
-            kwargs.acceleration_max_long,
-        ],
-        [
-            kwargs.acceleration_init_short,
-            kwargs.acceleration_short,
-            kwargs.acceleration_max_short,
-        ],
+        start_value,
+        offset_on_reverse,
+        long,
+        short,
     );
     Ok(option_vec_to_series(result))
 }
@@ -144,23 +203,34 @@ struct ZigzagKwargs {
 study_fields!(zigzag_fields, zigzag_output, zigzag, trend, pivotidx);
 #[polars_expr(output_type_func=zigzag_fields)]
 fn zigzag(inputs: &[Series], kwargs: ZigzagKwargs) -> PolarsResult<Series> {
+    let sensitivity = kwargs.sensitivity;
+    let min_trend_length = kwargs.min_trend_length as usize;
+    if let Some([a, b, c]) = dense_studies(inputs, |[x, low]| {
+        x.zigzag(&low, sensitivity, min_trend_length)
+    }) {
+        return zigzag_output((a, b, c));
+    }
     let column = broadcast_columns(inputs);
     let result = core::zigzag(
         &column(&inputs[0])?,
         &column(&inputs[1])?,
-        kwargs.sensitivity,
-        kwargs.min_trend_length as usize,
+        sensitivity,
+        min_trend_length,
     );
-    zigzag_output(result)
+    zigzag_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+        option_vec_to_series(result.2),
+    ))
 }
 #[polars_expr(output_type=Float64)]
 fn frama(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    let period = kwargs.period as usize;
+    if let Some([a]) = dense_studies(inputs, |[x, low]| x.frama(&low, period)) {
+        return Ok(a);
+    }
     let column = broadcast_columns(inputs);
-    let result = core::frama(
-        &column(&inputs[0])?,
-        &column(&inputs[1])?,
-        kwargs.period as usize,
-    );
+    let result = core::frama(&column(&inputs[0])?, &column(&inputs[1])?, period);
     Ok(option_vec_to_series(result))
 }
 #[derive(Deserialize)]
@@ -172,17 +242,21 @@ struct AlligatorKwargs {
 study_fields!(alligator_fields, alligator_output, jaw, teeth, lips);
 #[polars_expr(output_type_func=alligator_fields)]
 fn alligator(inputs: &[Series], kwargs: AlligatorKwargs) -> PolarsResult<Series> {
+    let periods = [
+        kwargs.jaw_period as usize,
+        kwargs.teeth_period as usize,
+        kwargs.lips_period as usize,
+    ];
+    if let Some([a, b, c]) = dense_studies(inputs, |[x, low]| x.alligator(&low, periods)) {
+        return alligator_output((a, b, c));
+    }
     let column = broadcast_columns(inputs);
-    let result = core::alligator(
-        &column(&inputs[0])?,
-        &column(&inputs[1])?,
-        [
-            kwargs.jaw_period as usize,
-            kwargs.teeth_period as usize,
-            kwargs.lips_period as usize,
-        ],
-    );
-    alligator_output(result)
+    let result = core::alligator(&column(&inputs[0])?, &column(&inputs[1])?, periods);
+    alligator_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+        option_vec_to_series(result.2),
+    ))
 }
 #[derive(Deserialize)]
 struct GatorKwargs {
@@ -196,22 +270,25 @@ struct GatorKwargs {
 study_fields!(gator_fields, gator_output, upper, lower);
 #[polars_expr(output_type_func=gator_fields)]
 fn gator(inputs: &[Series], kwargs: GatorKwargs) -> PolarsResult<Series> {
+    let periods = [
+        kwargs.jaw_period as usize,
+        kwargs.teeth_period as usize,
+        kwargs.lips_period as usize,
+    ];
+    let shifts = [
+        kwargs.jaw_shift as usize,
+        kwargs.teeth_shift as usize,
+        kwargs.lips_shift as usize,
+    ];
+    if let Some([a, b]) = dense_studies(inputs, |[x, low]| x.gator(&low, periods, shifts)) {
+        return gator_output((a, b));
+    }
     let column = broadcast_columns(inputs);
-    let result = core::gator(
-        &column(&inputs[0])?,
-        &column(&inputs[1])?,
-        [
-            kwargs.jaw_period as usize,
-            kwargs.teeth_period as usize,
-            kwargs.lips_period as usize,
-        ],
-        [
-            kwargs.jaw_shift as usize,
-            kwargs.teeth_shift as usize,
-            kwargs.lips_shift as usize,
-        ],
-    );
-    gator_output(result)
+    let result = core::gator(&column(&inputs[0])?, &column(&inputs[1])?, periods, shifts);
+    gator_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[derive(Deserialize)]
 struct KstKwargs {
@@ -228,24 +305,36 @@ struct KstKwargs {
 study_fields!(kst_fields, kst_output, kst, kstsignal);
 #[polars_expr(output_type_func=kst_fields)]
 fn kst(inputs: &[Series], kwargs: KstKwargs) -> PolarsResult<Series> {
+    let roc = [
+        kwargs.roc1_period as usize,
+        kwargs.roc2_period as usize,
+        kwargs.roc3_period as usize,
+        kwargs.roc4_period as usize,
+    ];
+    let periods = [
+        kwargs.sma1_period as usize,
+        kwargs.sma2_period as usize,
+        kwargs.sma3_period as usize,
+        kwargs.sma4_period as usize,
+    ];
+    let signal_period = kwargs.signal_period as usize;
+    if let Some([a, b]) = dense_studies(inputs, |[x]| {
+        x.kstext(
+            roc,
+            periods,
+            signal_period,
+            core::MaType::Sma,
+            core::MaType::Sma,
+        )
+    }) {
+        return kst_output((a, b));
+    }
     let column = broadcast_columns(inputs);
-    let result = core::kst(
-        &column(&inputs[0])?,
-        [
-            kwargs.roc1_period as usize,
-            kwargs.roc2_period as usize,
-            kwargs.roc3_period as usize,
-            kwargs.roc4_period as usize,
-        ],
-        [
-            kwargs.sma1_period as usize,
-            kwargs.sma2_period as usize,
-            kwargs.sma3_period as usize,
-            kwargs.sma4_period as usize,
-        ],
-        kwargs.signal_period as usize,
-    );
-    kst_output(result)
+    let result = core::kst(&column(&inputs[0])?, roc, periods, signal_period);
+    kst_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[derive(Deserialize)]
 struct KstextKwargs {
@@ -264,28 +353,41 @@ struct KstextKwargs {
 study_fields!(kstext_fields, kstext_output, kst, kstsignal);
 #[polars_expr(output_type_func=kstext_fields)]
 fn kstext(inputs: &[Series], kwargs: KstextKwargs) -> PolarsResult<Series> {
+    let roc = [
+        kwargs.roc1_period as usize,
+        kwargs.roc2_period as usize,
+        kwargs.roc3_period as usize,
+        kwargs.roc4_period as usize,
+    ];
+    let periods = [
+        kwargs.ma1_period as usize,
+        kwargs.ma2_period as usize,
+        kwargs.ma3_period as usize,
+        kwargs.ma4_period as usize,
+    ];
+    let signal_period = kwargs.signal_period as usize;
+    let roc_ma = core::MaType::from_code(kwargs.roc_ma_type)
+        .ok_or_else(|| polars_err!(ComputeError:"invalid ma_type"))?;
+    let signal_ma = core::MaType::from_code(kwargs.signal_ma_type)
+        .ok_or_else(|| polars_err!(ComputeError:"invalid ma_type"))?;
+    if let Some([a, b]) = dense_studies(inputs, |[x]| {
+        x.kstext(roc, periods, signal_period, roc_ma, signal_ma)
+    }) {
+        return kstext_output((a, b));
+    }
     let column = broadcast_columns(inputs);
     let result = core::kstext(
         &column(&inputs[0])?,
-        [
-            kwargs.roc1_period as usize,
-            kwargs.roc2_period as usize,
-            kwargs.roc3_period as usize,
-            kwargs.roc4_period as usize,
-        ],
-        [
-            kwargs.ma1_period as usize,
-            kwargs.ma2_period as usize,
-            kwargs.ma3_period as usize,
-            kwargs.ma4_period as usize,
-        ],
-        kwargs.signal_period as usize,
-        core::MaType::from_code(kwargs.roc_ma_type)
-            .ok_or_else(|| polars_err!(ComputeError:"invalid ma_type"))?,
-        core::MaType::from_code(kwargs.signal_ma_type)
-            .ok_or_else(|| polars_err!(ComputeError:"invalid ma_type"))?,
+        roc,
+        periods,
+        signal_period,
+        roc_ma,
+        signal_ma,
     );
-    kstext_output(result)
+    kstext_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[derive(Deserialize)]
 struct StcKwargs {
@@ -295,13 +397,14 @@ struct StcKwargs {
 }
 #[polars_expr(output_type=Float64)]
 fn stc(inputs: &[Series], kwargs: StcKwargs) -> PolarsResult<Series> {
+    let fast_period = kwargs.fast_period as usize;
+    let slow_period = kwargs.slow_period as usize;
+    let cycle_period = kwargs.cycle_period as usize;
+    if let Some([a]) = dense_studies(inputs, |[x]| x.stc(fast_period, slow_period, cycle_period)) {
+        return Ok(a);
+    }
     let column = broadcast_columns(inputs);
-    let result = core::stc(
-        &column(&inputs[0])?,
-        kwargs.fast_period as usize,
-        kwargs.slow_period as usize,
-        kwargs.cycle_period as usize,
-    );
+    let result = core::stc(&column(&inputs[0])?, fast_period, slow_period, cycle_period);
     Ok(option_vec_to_series(result))
 }
 #[derive(Deserialize)]
@@ -316,21 +419,33 @@ struct SqzmomKwargs {
 study_fields!(sqzmom_fields, sqzmom_output, momentum, squeeze);
 #[polars_expr(output_type_func=sqzmom_fields)]
 fn sqzmom(inputs: &[Series], kwargs: SqzmomKwargs) -> PolarsResult<Series> {
+    let bb_period = kwargs.bb_period as usize;
+    let nb_dev = kwargs.nb_dev;
+    let kc_period = kwargs.kc_period as usize;
+    let factors = [
+        kwargs.factor_wide,
+        kwargs.factor_normal,
+        kwargs.factor_narrow,
+    ];
+    if let Some([a, b]) = dense_studies(inputs, |[x, low, close]| {
+        x.sqzmom(&low, &close, bb_period, nb_dev, kc_period, factors)
+    }) {
+        return sqzmom_output((a, b));
+    }
     let column = broadcast_columns(inputs);
     let result = core::sqzmom(
         &column(&inputs[0])?,
         &column(&inputs[1])?,
         &column(&inputs[2])?,
-        kwargs.bb_period as usize,
-        kwargs.nb_dev,
-        kwargs.kc_period as usize,
-        [
-            kwargs.factor_wide,
-            kwargs.factor_normal,
-            kwargs.factor_narrow,
-        ],
+        bb_period,
+        nb_dev,
+        kc_period,
+        factors,
     );
-    sqzmom_output(result)
+    sqzmom_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[derive(Deserialize)]
 struct WavetrendKwargs {
@@ -341,16 +456,27 @@ struct WavetrendKwargs {
 study_fields!(wavetrend_fields, wavetrend_output, wt1, wt2);
 #[polars_expr(output_type_func=wavetrend_fields)]
 fn wavetrend(inputs: &[Series], kwargs: WavetrendKwargs) -> PolarsResult<Series> {
+    let channel_period = kwargs.channel_period as usize;
+    let average_period = kwargs.average_period as usize;
+    let signal_period = kwargs.signal_period as usize;
+    if let Some([a, b]) = dense_studies(inputs, |[x, low, close]| {
+        x.wavetrend(&low, &close, channel_period, average_period, signal_period)
+    }) {
+        return wavetrend_output((a, b));
+    }
     let column = broadcast_columns(inputs);
     let result = core::wavetrend(
         &column(&inputs[0])?,
         &column(&inputs[1])?,
         &column(&inputs[2])?,
-        kwargs.channel_period as usize,
-        kwargs.average_period as usize,
-        kwargs.signal_period as usize,
+        channel_period,
+        average_period,
+        signal_period,
     );
-    wavetrend_output(result)
+    wavetrend_output((
+        option_vec_to_series(result.0),
+        option_vec_to_series(result.1),
+    ))
 }
 #[derive(Deserialize)]
 struct VidyaKwargs {

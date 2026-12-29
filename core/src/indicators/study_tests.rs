@@ -150,3 +150,30 @@ fn sarext_stays_long_when_the_low_is_one_ulp_above_the_stop() {
         [None, Some(1.), Some(1.14)]
     );
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn frama_and_kst_preserve_order_across_parallel_windows() {
+    let high: Vec<_> = (0..35027)
+        .map(|i| Some(2.0 + ((i * 37) % 101) as f64 / 7.0))
+        .collect();
+    let low: Vec<_> = high.iter().map(|x| x.map(|v| v - 1.)).collect();
+    let run = || {
+        (
+            frama(&high, &low, 18),
+            kst(&high, [10, 15, 20, 30], [10, 10, 10, 15], 9),
+        )
+    };
+    // Nested work stays sequential, providing a reference for each boundary.
+    let sequential = rayon::join(run, || ()).0;
+    assert_eq!(run(), sequential);
+}
+
+#[test]
+fn sqzmom_overflow_preserves_prior_momentum_and_squeeze_level() {
+    let x = [1., 1., 1., f64::MAX, f64::MAX].map(Some);
+    let (momentum, squeeze) = sqzmom(&x, &x, &x, 2, 2., 2, [2., 1.5, 1.]);
+    assert_eq!(momentum[2], Some(0.));
+    assert_eq!(momentum[4], None);
+    assert_eq!(squeeze[2], Some(0.));
+}
