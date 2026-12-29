@@ -1,12 +1,9 @@
+use super::Series;
 use crate::utils::{
     can_sum_integer_prices_exactly, for_each_rolling_mean_strict, for_each_valid_window_sum,
 };
 
-pub fn env(
-    data: &[Option<f64>],
-    period: usize,
-    shift_percentage: f64,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+pub fn env(data: &[Option<f64>], period: usize, shift_percentage: f64) -> (Series, Series, Series) {
     let len = data.len();
     let mut env_upper = vec![None; len];
     let mut env_lower = vec![None; len];

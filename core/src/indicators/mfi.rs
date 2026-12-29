@@ -19,12 +19,10 @@ pub fn mfi(
     let mut previous_price = typical_price_at(0);
     let mut flows = Vec::with_capacity(len - 1);
     let mut result = Vec::with_capacity(len);
-    for i in 1..len {
+    for (i, &volume) in volumes.iter().enumerate().skip(1) {
         let current_price = typical_price_at(i);
         let preceding_price = std::mem::replace(&mut previous_price, current_price);
-        if let (Some(prev), Some(price), Some(volume)) =
-            (preceding_price, current_price, volumes[i])
-        {
+        if let (Some(prev), Some(price), Some(volume)) = (preceding_price, current_price, volume) {
             let amount = price * volume;
             flows.push((
                 if price > prev { amount } else { 0.0 },

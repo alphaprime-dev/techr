@@ -1,11 +1,8 @@
 use super::stddev::for_each_mean_stddev;
+use super::Series;
 use crate::utils::{can_sum_integer_prices_exactly, for_each_rolling_block, rolling_mean_strict};
 
-pub fn bband(
-    data: &[Option<f64>],
-    period: usize,
-    sigma: Option<f64>,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+pub fn bband(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> (Series, Series, Series) {
     let sigma = sigma.unwrap_or(2.0);
     let mut upper = vec![None; data.len()];
     let mut center = vec![None; data.len()];

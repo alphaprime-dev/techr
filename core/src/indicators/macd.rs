@@ -1,3 +1,4 @@
+use super::Series;
 use crate::indicators::ema::ema;
 
 pub fn macd(
@@ -5,7 +6,7 @@ pub fn macd(
     fast_period: usize,
     slow_period: usize,
     signal_period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     let macd_line = macd_line(data, fast_period, slow_period);
     let signal_line = macd_signal_from_line(&macd_line, fast_period, slow_period, signal_period);
     let histogram = macd_line

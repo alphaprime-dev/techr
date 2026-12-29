@@ -1,4 +1,4 @@
-use super::{atr, ema};
+use super::{atr, ema, Series};
 
 /// Keltner channels around the typical-price EMA, using Techr ATR.
 /// The same period controls both averages; gaps follow EMA and ATR rules.
@@ -8,7 +8,7 @@ pub fn kc(
     close: &[Option<f64>],
     period: usize,
     multiplier: f64,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     if high.len() != low.len()
         || high.len() != close.len()
         || !multiplier.is_finite()
