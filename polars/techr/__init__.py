@@ -1,5 +1,5 @@
+import numbers
 from functools import lru_cache
-from numbers import Integral, Real
 from pathlib import Path
 from typing import Any
 
@@ -230,6 +230,27 @@ __all__ = [
 ]
 
 
+def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
+    for name, value in options.items():
+        if (
+            not isinstance(value, numbers.Integral)
+            or isinstance(value, bool)
+            or not minimum <= value <= maximum
+        ):
+            raise ValueError(
+                f"{name} must be an integer between {minimum} and {maximum}"
+            )
+
+
+def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a real number")
+    result = float(value)
+    if not minimum <= result <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return result
+
+
 def _register(
     function_name: str,
     args: list[IntoExpr],
@@ -237,7 +258,9 @@ def _register(
 ) -> pl.Expr:
     # Polars plugin kwargs must serialize as built-in numbers, including enum codes.
     for key, value in kwargs.items():
-        if type(value) not in (int, float, bool) and isinstance(value, Integral):
+        if type(value) not in (int, float, bool) and isinstance(
+            value, numbers.Integral
+        ):
             kwargs[key] = int(value)
     return register_plugin_function(
         plugin_path=LIB,
@@ -309,30 +332,9 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
     return _register("tsf", [expr], {"period": period})
 
 
-def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
-    for name, value in options.items():
-        if (
-            not isinstance(value, Integral)
-            or isinstance(value, bool)
-            or not minimum <= value <= maximum
-        ):
-            raise ValueError(
-                f"{name} must be an integer between {minimum} and {maximum}"
-            )
-
-
-def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name} must be a real number")
-    result = float(value)
-    if not minimum <= result <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return result
-
-
 def _ma_type(value: int) -> int:
     if (
-        not isinstance(value, Integral)
+        not isinstance(value, numbers.Integral)
         or isinstance(value, bool)
         or not 0 <= value <= 16
     ):
