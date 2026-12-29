@@ -3,6 +3,35 @@ pub fn apo(data: &[Option<f64>], fast_period: usize, slow_period: usize) -> Vec<
     apo_from_iter(data.iter().copied(), fast_period, slow_period)
 }
 
+/// Return the shorter moving average minus the longer one. The default is EMA.
+pub fn apo_with_ma(
+    data: &[Option<f64>],
+    fast_period: usize,
+    slow_period: usize,
+    ma_type: super::MaType,
+) -> Vec<Option<f64>> {
+    if matches!(ma_type, super::MaType::Default | super::MaType::Ema) {
+        return apo(data, fast_period, slow_period);
+    }
+    let (fast, slow) = (fast_period.min(slow_period), fast_period.max(slow_period));
+    if fast < 2
+        || (slow > data.len()
+            && !matches!(
+                ma_type,
+                super::MaType::Identity | super::MaType::Mama | super::MaType::Vidya
+            ))
+    {
+        return vec![None; data.len()];
+    }
+    let prices: Vec<_> = data.iter().map(|p| p.filter(|v| v.is_finite())).collect();
+    ma_type
+        .apply(&prices, fast)
+        .into_iter()
+        .zip(ma_type.apply(&prices, slow))
+        .map(|(a, b)| Some(a? - b?))
+        .collect()
+}
+
 /// Compute [`apo`] from a stream of nullable prices.
 pub fn apo_from_iter(
     rows: impl ExactSizeIterator<Item = Option<f64>>,
@@ -74,4 +103,16 @@ fn compute<O: From<f64> + Default + Clone>(
             O::from(short - long)
         }))
         .collect()
+}
+
+#[test]
+fn apo_uses_the_selected_average_and_its_warmup() {
+    use super::MaType;
+    let x = [1., 2., 4., 8.].map(Some);
+    assert_eq!(
+        apo_with_ma(&x, 3, 2, MaType::Sma),
+        [None, None, Some(3. - 7. / 3.), Some(6. - 14. / 3.)]
+    );
+    assert_eq!(apo_with_ma(&x, 2, 3, MaType::Default), apo(&x, 2, 3));
+    assert_eq!(apo_with_ma(&x, 2, 3, MaType::Identity), [Some(0.); 4]);
 }

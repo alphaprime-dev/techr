@@ -40,6 +40,12 @@ struct AtrMultiplierKwargs {
 }
 
 #[derive(Deserialize)]
+struct ApoKwargs {
+    fast_period: u32,
+    slow_period: u32,
+    ma_type: u8,
+}
+#[derive(Deserialize)]
 struct FastSlowKwargs {
     fast_period: u32,
     slow_period: u32,
@@ -1321,8 +1327,8 @@ macro_rules! regression_expr {
         fn $name(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
             let period = kwargs.period as usize;
             if let Some([x]) = dense_columns(inputs) {
-                if let Some(out) = core::Regression::$kind.dense(x, period) {
-                    return Ok(with_warmup(out, period - 1));
+                if let Some((out, warmup)) = core::Regression::$kind.dense(x, period) {
+                    return Ok(with_warmup(out, warmup));
                 }
             }
             Ok(option_vec_to_series(core::$name(
@@ -1339,7 +1345,17 @@ regression_expr!(linearreg_intercept, Intercept);
 regression_expr!(tsf, Forecast);
 
 #[polars_expr(output_type=Float64)]
-fn apo(inputs: &[Series], kwargs: FastSlowKwargs) -> PolarsResult<Series> {
+fn apo(inputs: &[Series], kwargs: ApoKwargs) -> PolarsResult<Series> {
+    let ma = core::MaType::from_code(kwargs.ma_type)
+        .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?;
+    if !matches!(ma, core::MaType::Default | core::MaType::Ema) {
+        return Ok(option_vec_to_series(core::apo_with_ma(
+            &series_to_f64_vec(&inputs[0])?,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+            ma,
+        )));
+    }
     if let Some(series) = dense_filter(inputs, |x| {
         x.apo(kwargs.fast_period as usize, kwargs.slow_period as usize)
     }) {
@@ -1540,8 +1556,8 @@ fn imi(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([o, c]) = dense_columns(inputs) {
         let period = kwargs.period as usize;
-        if let Some(values) = core::average_difference_dense(c, o, period) {
-            return Ok(with_warmup(values, period - 1));
+        if let Some((values, warmup)) = core::average_difference_dense(c, o, period) {
+            return Ok(with_warmup(values, warmup));
         }
         return Ok(core::average_difference_iter(c, o, period).collect());
     }
@@ -1557,8 +1573,8 @@ fn qstick(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([h, l]) = dense_columns(inputs) {
         let period = kwargs.period as usize;
-        if let Some(values) = core::average_difference_dense(h, l, period) {
-            return Ok(with_warmup(values, period - 1));
+        if let Some((values, warmup)) = core::average_difference_dense(h, l, period) {
+            return Ok(with_warmup(values, warmup));
         }
         return Ok(core::average_difference_iter(h, l, period).collect());
     }
@@ -1574,8 +1590,8 @@ fn adr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 fn rvol(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     if let Some([x]) = dense_columns(inputs) {
         let period = kwargs.period as usize;
-        if let Some(values) = core::rvol_dense(x, period) {
-            return Ok(with_warmup(values, period));
+        if let Some((values, warmup)) = core::rvol_dense(x, period) {
+            return Ok(with_warmup(values, warmup));
         }
         return Ok(core::rvol_iter(x, period).collect());
     }

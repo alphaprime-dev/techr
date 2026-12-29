@@ -208,10 +208,24 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
     return _register("tsf", [expr], {"period": period})
 
 
-def apo(expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26) -> pl.Expr:
-    """Return the Absolute Price Oscillator as the shorter EMA minus the longer EMA."""
+def _ma_type(value: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 16:
+        raise ValueError("ma_type must be a TA-Lib moving average code from 0 to 16")
+    return value
+
+
+def apo(
+    expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26, ma_type: int = 1
+) -> pl.Expr:
+    """Subtract the long moving average from the short one using a TA-Lib MA code (default EMA)."""
     return _register(
-        "apo", [expr], {"fast_period": fast_period, "slow_period": slow_period}
+        "apo",
+        [expr],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "ma_type": _ma_type(ma_type),
+        },
     )
 
 

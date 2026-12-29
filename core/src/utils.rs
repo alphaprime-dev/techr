@@ -85,9 +85,15 @@ pub(crate) fn parallel_rolling_sum(
     let seed = |start: usize| (start..start + period - 1).fold(0., |sum, i| sum + value(i));
     verified_chunks(len, period, warmup, seed, |start, out| {
         let mut sum = seed(start);
+        let mut zeros = (start..start + period - 1)
+            .rev()
+            .take_while(|&i| value(i) == 0.)
+            .count();
         for (j, slot) in out.iter_mut().enumerate() {
             let i = start + j;
-            sum += value(i + period - 1);
+            let next = value(i + period - 1);
+            zeros = if next == 0. { zeros + 1 } else { 0 };
+            sum = if zeros >= period { 0. } else { sum + next };
             if !sum.is_finite() {
                 return None;
             }
