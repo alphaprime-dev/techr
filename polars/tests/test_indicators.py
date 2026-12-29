@@ -51,6 +51,17 @@ def assert_values_close(
         assert actual_value == pytest.approx(expected_value, abs=abs_tol)
 
 
+def test_column_expressions_keep_options_and_aliases_independent() -> None:
+    frame = pl.DataFrame({"price": [2.0, 4.0, 6.0]})
+    result = frame.select(
+        ta.sma("price", period=2).alias("short"),
+        ta.sma("price", period=3).alias("long"),
+        ta.sma("price", period=2),
+    )
+    assert result.row(-1, named=True) == {"short": 5.0, "long": 4.0, "price": 5.0}
+    assert frame.select(ta.sma(pl.col("price") * 2, period=2)).item(-1, 0) == 10.0
+
+
 def select_expr(df: pl.DataFrame, expr: pl.Expr, alias: str, lazy: bool) -> pl.Series:
     if lazy:
         result = cast(pl.DataFrame, df.lazy().select(expr.alias(alias)).collect())

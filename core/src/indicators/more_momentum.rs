@@ -942,7 +942,7 @@ fn smi_impl<T: WindowValue>(
     signal: usize,
 ) -> (Vec<T>, Vec<T>) {
     let mut line = vec![T::default(); h.len()];
-    let mut signals = line.clone();
+    let mut signals = vec![T::default(); h.len()];
     if ![period, fast, slow, signal]
         .iter()
         .all(|v| (2..=100_000).contains(v))

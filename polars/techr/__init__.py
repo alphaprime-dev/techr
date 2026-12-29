@@ -230,25 +230,28 @@ __all__ = [
 ]
 
 
+def _is_integer(value: object) -> bool:
+    return type(value) is int or (
+        not isinstance(value, bool) and isinstance(value, numbers.Integral)
+    )
+
+
 def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
     for name, value in options.items():
-        if (
-            not isinstance(value, numbers.Integral)
-            or isinstance(value, bool)
-            or not minimum <= value <= maximum
-        ):
+        if not _is_integer(value) or not minimum <= value <= maximum:
             raise ValueError(
                 f"{name} must be an integer between {minimum} and {maximum}"
             )
 
 
 def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError(f"{name} must be a real number")
-    result = float(value)
-    if not minimum <= result <= maximum:
+    if type(value) is not float:
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise ValueError(f"{name} must be a real number")
+        value = float(value)
+    if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return result
+    return value
 
 
 def _register(
@@ -256,12 +259,21 @@ def _register(
     args: list[IntoExpr],
     kwargs: dict[str, Any],
 ) -> pl.Expr:
-    # Polars plugin kwargs must serialize as built-in numbers, including enum codes.
+    # Only retain column names and built-in scalar options, never user Series or Expr trees.
+    cacheable = bool(kwargs)
     for key, value in kwargs.items():
-        if type(value) not in (int, float, bool) and isinstance(
-            value, numbers.Integral
-        ):
+        if type(value) is int or type(value) is float:
+            continue
+        if _is_integer(value):
             kwargs[key] = int(value)
+        else:
+            cacheable = False
+    if cacheable and all(type(arg) is str for arg in args):
+        return _column_plugin(function_name, tuple(args), **kwargs)
+    return _plugin(function_name, tuple(args), **kwargs)
+
+
+def _plugin(function_name: str, args: tuple[IntoExpr, ...], **kwargs: Any) -> pl.Expr:
     return register_plugin_function(
         plugin_path=LIB,
         function_name=function_name,
@@ -269,6 +281,9 @@ def _register(
         kwargs=kwargs or None,
         is_elementwise=False,
     )
+
+
+_column_plugin = lru_cache(maxsize=256, typed=True)(_plugin)
 
 
 def sma(expr: IntoExpr, *, period: int) -> pl.Expr:
@@ -333,11 +348,7 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
 
 
 def _ma_type(value: int) -> int:
-    if (
-        not isinstance(value, numbers.Integral)
-        or isinstance(value, bool)
-        or not 0 <= value <= 16
-    ):
+    if not _is_integer(value) or not 0 <= value <= 16:
         raise ValueError("ma_type must be a TA-Lib moving average code from 0 to 16")
     return value
 

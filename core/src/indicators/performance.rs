@@ -242,6 +242,48 @@ fn rvi_warmup(data: &[&[f64]], period: usize, stddev_period: usize) -> Option<us
     finite_window(data, warmup.checked_add(1)?).then_some(warmup)
 }
 
+fn rvi_deviations<T: WindowValue>(data: &[T], stddev_period: usize) -> Vec<T> {
+    // All windows in a block include its first window's last price. Center both
+    // halves on it to retain small spreads and avoid subtracting expired outliers.
+    let n = stddev_period as f64;
+    map_window_chunks(data, stddev_period, |_, prices, out| {
+        let mut suffixes = vec![(0., 0.); stddev_period];
+        for (index, rows) in out.chunks_mut(stddev_period).enumerate() {
+            let block = &prices[index * stddev_period..];
+            let Some(base) = block[stddev_period - 1].finite() else {
+                continue;
+            };
+            let (mut sum, mut squares) = (0., 0.);
+            let mut start = 0;
+            for j in (0..stddev_period - 1).rev() {
+                let Some(price) = block[j].finite() else {
+                    start = j + 1;
+                    break;
+                };
+                let d = price - base;
+                sum += d;
+                squares += d * d;
+                suffixes[j] = (sum, squares);
+            }
+            let (mut sum, mut squares) = (0., 0.);
+            for (j, (slot, &price)) in rows.iter_mut().zip(&block[stddev_period - 1..]).enumerate()
+            {
+                let Some(price) = price.finite() else {
+                    break;
+                };
+                let d = price - base;
+                sum += d;
+                squares += d * d;
+                if j >= start {
+                    let (a, b) = suffixes[j];
+                    let s = sum + a;
+                    *slot = T::from(((squares + b - s * s / n) / n).max(0.).sqrt());
+                }
+            }
+        }
+    })
+}
+
 fn rvi_impl<T: WindowValue>(data: &[T], period: usize, stddev_period: usize) -> Vec<T> {
     if !(1..=100_000).contains(&period)
         || !(2..=100_000).contains(&stddev_period)
@@ -250,15 +292,13 @@ fn rvi_impl<T: WindowValue>(data: &[T], period: usize, stddev_period: usize) -> 
     {
         return vec![T::default(); data.len()];
     }
-    // Center each window on a price inside it so small moves survive a large price offset.
-    let mut out = super::risk::variance(data, stddev_period);
+    let mut out = rvi_deviations(data, stddev_period);
     let (mut up, mut down, mut count, mut last) = (0., 0., 0, 0);
     let beta = (period - 1) as f64 / period as f64;
     for (i, slot) in out.iter_mut().enumerate().skip(stddev_period - 1) {
-        let Some(variance) = (*slot).into() else {
+        let Some(dev) = (*slot).into() else {
             continue;
         };
-        let dev = variance.sqrt();
         if i != last + 1 {
             up = 0.;
             down = 0.;
@@ -472,6 +512,16 @@ mod tests {
             .collect();
         let centered: Vec<_> = prices.iter().map(|v| v.map(|p| p - 100.)).collect();
         assert_eq!(rvi(&prices, 14, 10), rvi(&centered, 14, 10));
+    }
+
+    #[test]
+    fn rvi_recovers_after_a_gap_and_an_expired_outlier() {
+        let mut prices = [1., 2., 3., 4., 0., 1e40, 1., 2., 1., 2., 3., 4.].map(Some);
+        prices[4] = None;
+        let result = rvi(&prices, 2, 3);
+        assert_eq!(&result[4..8], &[None; 4]);
+        assert_eq!(&result[5..], rvi(&prices[5..], 2, 3));
+        assert_eq!(rvi(&prices, 1, 3)[8], Some(0.));
     }
 
     #[test]
