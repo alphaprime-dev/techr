@@ -15,7 +15,13 @@ pub fn calc_wclprice([h, l, c]: [f64; 3]) -> f64 {
     (h + l + 2.0 * c) / 4.0
 }
 
-window_stream!(Wclprice, wclprice, (highs, lows, closes), (), 0, 1);
+composite_stream!(Wclprice, (highs, lows, closes), (), 1, {}, |_state| {
+    let values = [highs?, lows?, closes?];
+    values
+        .into_iter()
+        .all(f64::is_finite)
+        .then(|| super::calc_wclprice(values))
+});
 
 #[cfg(test)]
 mod tests {

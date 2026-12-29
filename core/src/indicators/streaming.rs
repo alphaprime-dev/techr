@@ -8,9 +8,6 @@ macro_rules! output {
     (3, $t:ty) => {
         ($t, $t, $t)
     };
-    (5, $t:ty) => {
-        ($t, $t, $t, $t, $t)
-    };
 }
 macro_rules! latest {
     (1, $x:ident) => {
@@ -27,15 +24,6 @@ macro_rules! latest {
             $x.0.last().copied().flatten(),
             $x.1.last().copied().flatten(),
             $x.2.last().copied().flatten(),
-        )
-    };
-    (5, $x:ident) => {
-        (
-            $x.0.last().copied().flatten(),
-            $x.1.last().copied().flatten(),
-            $x.2.last().copied().flatten(),
-            $x.3.last().copied().flatten(),
-            $x.4.last().copied().flatten(),
         )
     };
 }
@@ -65,7 +53,7 @@ macro_rules! window_stream {
                 pub fn initialize(&mut self, $first:&[Option<f64>], $($input:&[Option<f64>]),*) -> output!($count, Series) {
                     self.reset();
                     let len = $first.len();
-                    if true $(&& $input.len() == len)* {
+                    if [$first.len(), $($input.len()),*].into_iter().all(|n| n == len) {
                         let start = len.saturating_sub(self.capacity);
                         self.$first.extend_from_slice(&$first[start..]);
                         $(self.$input.extend_from_slice(&$input[start..]);)*
@@ -96,12 +84,12 @@ macro_rules! window_stream {
 
 // Composite indicators own their recurrence. Preview runs it on a snapshot.
 macro_rules! composite_stream {
-    ($name:ident, ($first:ident $(,$input:ident)*),
+    ($name:ident, $(use $path:path;)* ($first:ident $(,$input:ident)*),
      ($($key:ident : $ty:ty = $value:expr => $constant:ident),*), $count:tt,
      { $($field:ident: $state:ty = $initial:expr),* $(,)? },
      |$this:ident| $step:block) => {
         pub mod stream {
-            use crate::stream::*;
+            $(use $path;)*
             type Series = Vec<Option<f64>>;
             #[derive(Clone)]
             pub struct $name {
@@ -119,10 +107,10 @@ macro_rules! composite_stream {
                 pub fn initialize(&mut self, $first:&[Option<f64>], $($input:&[Option<f64>]),*) -> output!($count, Series) {
                     self.reset();
                     let len = $first.len();
-                    (0..len).map(|i| {
-                        if false $(|| $input.len() != len)* {return Default::default();}
-                        self.commit($first[i],$($input[i]),*)
-                    }).collect()
+                    $(if $input.len() != len {
+                        return (0..len).map(|_| <output!($count, Option<f64>)>::default()).collect();
+                    })*
+                    (0..len).map(|i| self.commit($first[i],$($input[i]),*)).collect()
                 }
                 pub fn preview(&self, $first:impl Into<Option<f64>>, $($input:impl Into<Option<f64>>),*) -> output!($count, Option<f64>) {
                     self.clone().commit($first,$($input),*)

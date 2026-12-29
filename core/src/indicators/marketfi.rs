@@ -31,4 +31,6 @@ pub fn marketfi_finite([high, low, volume]: [f64; 3]) -> f64 {
         (high - low) / volume
     }
 }
-window_stream!(Marketfi, marketfi, (highs, lows, volumes), (), 0, 1);
+composite_stream!(Marketfi, (highs, lows, volumes), (), 1, {}, |_state| {
+    super::calc_marketfi(highs?, lows?, volumes?)
+});

@@ -92,7 +92,10 @@ fn band(middle: &[Option<f64>], ranges: &[Option<f64>], factor: f64) -> Vec<Opti
 }
 
 composite_stream!(
-    Kc, (high, low, close),
+    Kc,
+    use crate::stream::Ema;
+    use crate::stream::Atr;
+    (high, low, close),
     (period: usize = 20 => DEFAULT_PERIOD, multiplier: f64 = 2.0 => DEFAULT_MULTIPLIER),
     3,
     {

@@ -41,12 +41,16 @@ function columns(keys, input) {
   return keys.map(key => {
     const value = keys.length === 1 ? input : input[key]
     if (key === 'tradingValue' && value === undefined) return undefined
-    if (!(value instanceof Float64Array) && !Array.isArray(value)) {
+    length ??= value?.length
+    if (value?.length !== length) throw new RangeError('Input columns must have the same length')
+    if (value instanceof Float64Array) return value
+    if (ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Float64Array]') {
+      return value
+    }
+    if (!Array.isArray(value)) {
       throw new TypeError(key + ' must be a number[] or Float64Array')
     }
-    length ??= value.length
-    if (value.length !== length) throw new RangeError('Input columns must have the same length')
-    return value instanceof Float64Array ? value : new Float64Array(value)
+    return new Float64Array(value)
   })
 }
 
@@ -70,6 +74,9 @@ export function indicator(Native, inputs, options, result = value => value) {
 
     constructor(config) {
       this.#state = new Native(...parameters(options, config))
+      if (this.#state.displacement) {
+        Object.defineProperty(this, 'displacement', { value: this.#state.displacement() })
+      }
     }
 
     get #active() {

@@ -117,7 +117,9 @@ fn apo_uses_the_selected_average_and_its_warmup() {
     assert_eq!(apo_with_ma(&x, 2, 3, MaType::Identity), [Some(0.); 4]);
 }
 composite_stream!(
-    Apo, (data),
+    Apo,
+    use crate::stream::Ema;
+    (data),
     (fast_period: usize = 12 => DEFAULT_FAST_PERIOD, slow_period: usize = 26 => DEFAULT_SLOW_PERIOD),
     1,
     {

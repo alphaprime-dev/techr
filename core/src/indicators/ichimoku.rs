@@ -149,7 +149,136 @@ pub fn ichimoku(
     )
 }
 
-window_stream!(Ichimoku, ichimoku, (highs, lows, closes), (conversion_line_period: usize = 9 => DEFAULT_CONVERSION_LINE_PERIOD, base_line_period: usize = 26 => DEFAULT_BASE_LINE_PERIOD, leading_span_b_period: usize = 52 => DEFAULT_LEADING_SPAN_B_PERIOD), conversion_line_period + base_line_period + leading_span_b_period + base_line_period, 5);
+pub mod stream {
+    use super::Series;
+
+    type Point = (
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    );
+
+    #[derive(Clone)]
+    pub struct Ichimoku {
+        conversion: usize,
+        base: usize,
+        span: usize,
+        highs: Series,
+        lows: Series,
+    }
+
+    impl Default for Ichimoku {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_CONVERSION_LINE_PERIOD,
+                Self::DEFAULT_BASE_LINE_PERIOD,
+                Self::DEFAULT_LEADING_SPAN_B_PERIOD,
+            )
+        }
+    }
+
+    impl Ichimoku {
+        pub const DEFAULT_CONVERSION_LINE_PERIOD: usize = 9;
+        pub const DEFAULT_BASE_LINE_PERIOD: usize = 26;
+        pub const DEFAULT_LEADING_SPAN_B_PERIOD: usize = 52;
+
+        pub fn new(conversion: usize, base: usize, span: usize) -> Self {
+            Self {
+                conversion,
+                base,
+                span,
+                highs: vec![],
+                lows: vec![],
+            }
+        }
+
+        /// Bars to subtract for the lagging span and add for the two leading spans.
+        pub fn displacement(&self) -> usize {
+            self.base.saturating_sub(1)
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            close: &[Option<f64>],
+        ) -> (Series, Series, Series, Series, Series) {
+            self.reset();
+            if high.len() == low.len() && high.len() == close.len() {
+                let start = high.len().saturating_sub(self.lookback());
+                self.highs.extend_from_slice(&high[start..]);
+                self.lows.extend_from_slice(&low[start..]);
+            }
+            super::ichimoku(high, low, close, self.conversion, self.base, self.span)
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Point {
+            self.clone().commit(high, low, close)
+        }
+
+        /// Return newly computed points at their respective chart offsets.
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Point {
+            self.highs.push(high.into());
+            self.lows.push(low.into());
+            if self.highs.len() > self.lookback() {
+                self.highs.remove(0);
+                self.lows.remove(0);
+            }
+            if self.base == 0 || self.highs.len() < self.base {
+                return Point::default();
+            }
+            let conversion = self.midpoint(self.conversion);
+            let base = self.midpoint(self.base);
+            let a = conversion
+                .zip(base)
+                .map(|(c, b)| (c + b) / 2.)
+                .filter(|v| *v != 0.);
+            let b = self.midpoint(self.span).filter(|v| *v != 0.);
+            if self.base == 1 {
+                return (None, None, None, a, b);
+            }
+            (
+                conversion.filter(|v| *v != 0.),
+                base.filter(|v| *v != 0.),
+                close.into(),
+                a,
+                b,
+            )
+        }
+
+        pub fn reset(&mut self) {
+            self.highs.clear();
+            self.lows.clear();
+        }
+
+        fn lookback(&self) -> usize {
+            self.base.max(self.span).max(self.conversion)
+        }
+
+        fn midpoint(&self, period: usize) -> Option<f64> {
+            let start = self.highs.len().checked_sub(period)?;
+            let h = self.highs[start..]
+                .iter()
+                .try_fold(f64::NEG_INFINITY, |max, &v| Some(max.max(v?)))?;
+            let l = self.lows[start..]
+                .iter()
+                .try_fold(f64::INFINITY, |min, &v| Some(min.min(v?)))?;
+            (period > 0).then_some((h + l) / 2.)
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

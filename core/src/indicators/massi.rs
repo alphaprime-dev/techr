@@ -66,7 +66,9 @@ pub fn massi_line(
 }
 
 composite_stream!(
-    Massi, (highs, lows),
+    Massi,
+    use crate::stream::Ema;
+    (highs, lows),
     (period_ema: usize = 9 => DEFAULT_PERIOD_EMA, period_sum: usize = 25 => DEFAULT_PERIOD_SUM, period_signal: usize = 9 => DEFAULT_PERIOD_SIGNAL),
     2,
     {

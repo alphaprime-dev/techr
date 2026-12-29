@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { Worker } from 'node:worker_threads'
 import * as api from './dist/index.js'
 
@@ -9,7 +10,6 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const camel = key => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
 const catalog = read('./indicators.txt').trim().split(/\r?\n/)
 const batchNames = { var: 'variance' }
-const offsets = { leadingSpanA: 25, leadingSpanB: 25 }
 const index = { open: 1, high: 2, low: 3, close: 4, volume: 5, tradingValue: 6, first: 4, second: 1 }
 
 function fixture(symbol) {
@@ -52,6 +52,9 @@ for (const entry of catalog) {
   test(`${name} preserves history and current values through previews, gaps and reset`, t => {
     const state = new State()
     t.after(() => state.free())
+    const offsets = { leadingSpanA: state.displacement, leadingSpanB: state.displacement }
+    const fromEnd = { laggingSpan: state.displacement }
+    const newest = (line, j) => line[line.length - 1 - (fromEnd[fields[j]] ?? 0)] ?? NaN
     for (const data of [tsla, gapped]) {
       const history = n => inputs(keys, key => data[key].subarray(0, n))
       const point = i => inputs(keys, key => data[key][i])
@@ -68,7 +71,7 @@ for (const entry of catalog) {
       state.reset()
       for (let i = 0; i < n; i++) {
         // Short-history seeds and displaced lines depend on the available prefix.
-        const latest = columns(fields, batch(history(i + 1))).map(line => line.at(-1))
+        const latest = columns(fields, batch(history(i + 1))).map(newest)
         const bar = point(i)
         const preview = columns(fields, state.preview(bar))
         const committed = columns(fields, state.commit(bar))
@@ -80,7 +83,7 @@ for (const entry of catalog) {
       }
       state.initialize(history(n - 1))
       const resumed = columns(fields, state.commit(point(n - 1)))
-      resumed.forEach((value, j) => checkValue(value, expected[j].at(-1), fields[j]))
+      resumed.forEach((value, j) => checkValue(value, newest(expected[j], j), fields[j]))
     }
   })
 }
@@ -162,11 +165,29 @@ test('a Worker can explicitly initialize the manual entry before computing indic
     const assert = require('node:assert/strict')
     import(workerData).then(async ({ init, ema }) => {
       assert.throws(() => ema([1]))
-      await init()
+      await assert.rejects(init(new Uint8Array([0])))
+      assert.throws(() => ema([1]))
+      const loading = init()
+      assert.equal(init(), loading)
+      await loading
       parentPort.postMessage(ema([1, 2, 3], { period: 2 }))
     })
   `, { eval: true, workerData: new URL('./dist/manual.js', import.meta.url).href })
   t.after(() => worker.terminate())
   const [values] = await once(worker, 'message')
   assert.deepEqual(values, new Float64Array([NaN, 1.5, 2.5]))
+})
+
+test('Ichimoku assigns the new close to the displaced lagging span', t => {
+  const state = new api.stream.ICHIMOKU({ baseLinePeriod: 2, conversionLinePeriod: 2, leadingSpanBPeriod: 2 })
+  t.after(() => state.free())
+  state.commit({ high: 2, low: 0, close: 1 })
+  assert.equal(state.displacement, 1)
+  assert.equal(state.commit({ high: 3, low: 1, close: 2 }).laggingSpan, 2)
+})
+
+test('EMA accepts columns from another realm and masks overflowing output', () => {
+  const prices = runInNewContext('new Float64Array([1, 3, 5])')
+  assert.deepEqual(api.ema(prices, { period: 2 }), new Float64Array([NaN, 2, 4]))
+  assert.ok(Number.isNaN(api.ema([Number.MAX_VALUE, Number.MAX_VALUE], { period: 2 })[1]))
 })

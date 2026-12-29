@@ -11,7 +11,9 @@ pub fn dema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 }
 
 composite_stream!(
-    Dema, (data),
+    Dema,
+    use crate::stream::Ema;
+    (data),
     (period: usize = 30 => DEFAULT_PERIOD),
     1,
     {

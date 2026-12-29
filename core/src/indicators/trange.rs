@@ -15,61 +15,18 @@ pub fn calc_trange([h, l, c]: [f64; 3]) -> f64 {
     h.max(c) - l.min(c)
 }
 
-pub mod stream {
-
-    #[derive(Clone, Default)]
-    pub struct Trange {
-        previous: Option<f64>,
+composite_stream!(
+    Trange, (high, low, close), (), 1,
+    { previous: Option<f64> = None },
+    |s| {
+        let previous = std::mem::replace(&mut s.previous, close);
+        let values = [high?, low?, previous?];
+        values
+            .into_iter()
+            .all(f64::is_finite)
+            .then(|| super::calc_trange(values))
     }
-
-    impl Trange {
-        pub fn new() -> Self {
-            Self::default()
-        }
-
-        pub fn reset(&mut self) {
-            self.previous = None;
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return vec![None; highs.len()];
-            }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let previous = std::mem::replace(&mut self.previous, close.into());
-            let values = [high.into()?, low.into()?, previous?];
-            values
-                .into_iter()
-                .all(f64::is_finite)
-                .then(|| super::calc_trange(values))
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

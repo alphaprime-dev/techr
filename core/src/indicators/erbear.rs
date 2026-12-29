@@ -20,7 +20,9 @@ pub fn erbear(lows: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Ve
 }
 
 composite_stream!(
-    Erbear, (lows, closes),
+    Erbear,
+    use crate::stream::Ema;
+    (lows, closes),
     (period: usize = 13 => DEFAULT_PERIOD),
     1,
     {

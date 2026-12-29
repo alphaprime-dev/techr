@@ -9,74 +9,18 @@ pub fn ad(
     stream::Ad::new().initialize(highs, lows, closes, volumes)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Ad {
-        total: f64,
+composite_stream!(
+    Ad, (high, low, close, volume), (), 1,
+    { total: f64 = 0. },
+    |s| {
+        let (high, low, close, volume) = (high?, low?, close?, volume?);
+        if high == low {
+            return None;
+        }
+        s.total += super::calc_clv(high, low, close) * volume;
+        Some(s.total)
     }
-
-    impl Default for Ad {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    impl Ad {
-        pub fn new() -> Self {
-            Self { total: 0. }
-        }
-
-        pub fn initialize(
-            &mut self,
-            high: &[Option<f64>],
-            low: &[Option<f64>],
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
-                return vec![None; high.len()];
-            }
-
-            (0..high.len())
-                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-            let volume = volume.into();
-            let (high, low, close, volume) = (high?, low?, close?, volume?);
-            if high == low {
-                return None;
-            }
-            self.total += super::calc_clv(high, low, close) * volume;
-            Some(self.total)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new();
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod stream_tests {

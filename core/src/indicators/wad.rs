@@ -25,67 +25,24 @@ pub fn wad_iter<'a, T: Copy + Into<Option<f64>>>(
         .map(move |((&h, &l), &c)| state.commit(h, l, c))
 }
 
-pub mod stream {
-    #[derive(Clone, Default)]
-    pub struct Wad {
-        previous: Option<f64>,
-        total: f64,
+composite_stream!(
+    Wad, (h, l, c), (), 1,
+    { total: f64 = 0., previous: Option<f64> = None },
+    |s| {
+        let current = c.filter(|x| x.is_finite());
+        let before = std::mem::replace(&mut s.previous, current);
+        let close = current?;
+        let high = h.filter(|x| x.is_finite())?;
+        let low = l.filter(|x| x.is_finite())?;
+        let prev = before.unwrap_or(close);
+        if close > prev {
+            s.total += close - low.min(prev);
+        } else if close < prev {
+            s.total += close - high.max(prev);
+        }
+        Some(s.total)
     }
-
-    impl Wad {
-        pub fn new() -> Self {
-            Self::default()
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new();
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return vec![None; highs.len()];
-            }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            h: impl Into<Option<f64>>,
-            l: impl Into<Option<f64>>,
-            c: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(h, l, c)
-        }
-
-        pub fn commit(
-            &mut self,
-            h: impl Into<Option<f64>>,
-            l: impl Into<Option<f64>>,
-            c: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let current = c.into().filter(|x| x.is_finite());
-            let before = std::mem::replace(&mut self.previous, current);
-            let close = current?;
-            let high = h.into().filter(|x| x.is_finite())?;
-            let low = l.into().filter(|x| x.is_finite())?;
-            let prev = before.unwrap_or(close);
-            if close > prev {
-                self.total += close - low.min(prev);
-            } else if close < prev {
-                self.total += close - high.max(prev);
-            }
-            Some(self.total)
-        }
-    }
-}
+);
 
 #[test]
 fn preview_does_not_accumulate_wad() {

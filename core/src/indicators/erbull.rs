@@ -20,7 +20,9 @@ pub fn erbull(highs: &[Option<f64>], closes: &[Option<f64>], period: usize) -> V
 }
 
 composite_stream!(
-    Erbull, (highs, closes),
+    Erbull,
+    use crate::stream::Ema;
+    (highs, closes),
     (period: usize = 13 => DEFAULT_PERIOD),
     1,
     {

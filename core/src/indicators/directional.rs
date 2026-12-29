@@ -81,7 +81,7 @@ fn accumulate<O: From<f64> + Default + Copy>(
 
 #[derive(Clone)]
 pub(super) struct Movement {
-    pub(super) period: usize,
+    period: usize,
     decay: f64,
     previous: Option<(f64, f64)>,
     plus: f64,

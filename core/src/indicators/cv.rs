@@ -32,7 +32,9 @@ pub fn cv(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Opt
 }
 
 composite_stream!(
-    Cv, (highs, lows),
+    Cv,
+    use crate::stream::Ema;
+    (highs, lows),
     (period: usize = 10 => DEFAULT_PERIOD),
     1,
     {

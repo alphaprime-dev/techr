@@ -52,7 +52,10 @@ pub fn stochrsi_percent_k(
 }
 
 composite_stream!(
-    Stochrsi, (closes),
+    Stochrsi,
+    use crate::stream::Sma;
+    use crate::stream::Rsi;
+    (closes),
     (period_rsi: usize = 14 => DEFAULT_PERIOD_RSI, period_k: usize = 5 => DEFAULT_PERIOD_K, period_d: usize = 3 => DEFAULT_PERIOD_D),
     2,
     {

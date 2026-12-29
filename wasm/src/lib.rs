@@ -10,7 +10,7 @@ fn series(values: &[f64]) -> Vec<Option<f64>> {
 }
 
 fn number<T: Into<f64>>(value: Option<T>) -> f64 {
-    value.map_or(f64::NAN, Into::into)
+    value.and_then(|v| nullable(v.into())).unwrap_or(f64::NAN)
 }
 
 fn column<T: Into<f64>>(values: Vec<Option<T>>) -> Vec<f64> {
@@ -80,3 +80,10 @@ macro_rules! bind {
 }
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+
+#[wasm_bindgen]
+impl Ichimoku {
+    pub fn displacement(&self) -> usize {
+        self.0.displacement()
+    }
+}

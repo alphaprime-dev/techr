@@ -10,7 +10,7 @@ const binary = join(process.env.CARGO_TARGET_DIR ?? '../target', target, 'releas
 mkdirSync('dist', { recursive: true })
 execFileSync('wasm-bindgen', [
   '--target', 'web', '--out-name', 'native', '--out-dir', 'dist',
-  '--no-typescript', '--omit-default-module-path', binary,
+  '--remove-name-section', '--no-typescript', '--omit-default-module-path', binary,
 ], { stdio: 'inherit' })
 
 const camel = key => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
@@ -56,7 +56,7 @@ for (const row of readFileSync('indicators.txt', 'utf8').trim().split(/\r?\n/)) 
   const point = shape(outputs, 'number')
   types.push(`export function ${name}(input: ${history}${config && ', ' + config}): ${series}`)
   classes.push(`  class ${stream} {
-    constructor(${config})
+    constructor(${config})${key === 'ichimoku' ? '\n    readonly displacement: number' : ''}
     initialize(input: ${history}): ${series}
     preview(input: ${rowType}): ${point}
     commit(input: ${rowType}): ${point}

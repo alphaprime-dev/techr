@@ -11,7 +11,13 @@ pub fn calc_medprice([h, l]: [f64; 2]) -> f64 {
     (h + l) / 2.0
 }
 
-window_stream!(Medprice, medprice, (highs, lows), (), 0, 1);
+composite_stream!(Medprice, (highs, lows), (), 1, {}, |_state| {
+    let values = [highs?, lows?];
+    values
+        .into_iter()
+        .all(f64::is_finite)
+        .then(|| super::calc_medprice(values))
+});
 
 #[cfg(test)]
 mod tests {

@@ -92,7 +92,9 @@ pub fn cci_signal(
 }
 
 composite_stream!(
-    Cci, (highs, lows, closes),
+    Cci,
+    use crate::stream::Ema;
+    (highs, lows, closes),
     (period: usize = 14 => DEFAULT_PERIOD, signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD),
     2,
     {

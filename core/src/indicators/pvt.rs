@@ -18,72 +18,20 @@ pub fn pvt_iter<'a, T: Copy + Into<Option<f64>>>(
         .map(move |(&c, &v)| state.commit(c, v))
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Pvt {
-        total: f64,
-        previous: f64,
+composite_stream!(
+    Pvt, (close, volume), (), 1,
+    { total: f64 = 0., previous: f64 = 0. },
+    |s| {
+        let current = close.filter(|v| v.is_finite());
+        let previous = std::mem::replace(&mut s.previous, current.unwrap_or(0.));
+        let close = current?;
+        let volume = volume.filter(|v| v.is_finite())?;
+        if previous != 0. {
+            s.total += ((close - previous) / previous) * volume;
+        }
+        Some(s.total)
     }
-
-    impl Default for Pvt {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    impl Pvt {
-        pub fn new() -> Self {
-            Self {
-                total: 0.,
-                previous: 0.,
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if volume.len() != close.len() {
-                return vec![None; close.len()];
-            }
-
-            (0..close.len())
-                .map(|i| self.commit(close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let close = close.into();
-            let volume = volume.into();
-            let current = close.filter(|v| v.is_finite());
-            let previous = std::mem::replace(&mut self.previous, current.unwrap_or(0.));
-            let close = current?;
-            let volume = volume.filter(|v| v.is_finite())?;
-            if previous != 0. {
-                self.total += ((close - previous) / previous) * volume;
-            }
-            Some(self.total)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new();
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod stream_tests {

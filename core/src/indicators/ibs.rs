@@ -29,4 +29,6 @@ pub fn ibs_finite([high, low, close]: [f64; 3]) -> f64 {
         (close - low) / (high - low)
     }
 }
-window_stream!(Ibs, ibs, (highs, lows, closes), (), 0, 1);
+composite_stream!(Ibs, (highs, lows, closes), (), 1, {}, |_state| {
+    super::calc_ibs(highs?, lows?, closes?)
+});
