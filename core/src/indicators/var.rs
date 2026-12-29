@@ -37,8 +37,6 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::X;
-
     #[test]
     fn variance_recovers_when_an_outlier_leaves_the_window() {
         let x = [Some(1e10), Some(1.0), Some(2.0), Some(3.0)];
@@ -47,8 +45,18 @@ mod tests {
 
     #[test]
     fn var_divides_by_the_full_window_size_and_recovers_after_a_gap() {
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(2.),
+            None,
+            Some(4.),
+            Some(4.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            var(&X, 2),
+            var(&prices, 2),
             [None, Some(0.25), Some(0.), None, None, Some(0.), Some(0.)]
         );
     }

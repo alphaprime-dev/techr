@@ -36,8 +36,6 @@ fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::DATA;
-
     #[test]
     fn batched_windows_keep_the_scalar_order_across_gaps_and_tails() {
         let mut data: Vec<_> = (0..131).map(|i| Some((i % 17) as f64 / 7.)).collect();
@@ -52,8 +50,20 @@ mod tests {
 
     #[test]
     fn avgdev_recomputes_the_mean_after_a_gap() {
+        let prices = [
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(1.),
+            Some(3.),
+            Some(2.),
+            Some(4.),
+        ];
+
         assert_eq!(
-            avgdev(&DATA, 4),
+            avgdev(&prices, 4),
             [None, None, None, Some(2.), None, None, None, None, Some(1.)]
         );
     }

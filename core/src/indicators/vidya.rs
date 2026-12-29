@@ -104,11 +104,19 @@ fn a_single_new_move_has_full_efficiency_after_fractional_moves_expire() {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::OSC_PRICES;
-
     #[test]
     fn vidya_restarts_after_a_gap_and_handles_flat_prices() {
-        let values = vidya(&OSC_PRICES, 3, 2);
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
+        let values = vidya(&prices, 3, 2);
         assert_eq!(&values[..2], &[None; 2]);
         assert!((values[2].unwrap() - (2.75)).abs() < 1e-10);
         assert_eq!(&values[3..], &[None, None, None, Some(2.)]);

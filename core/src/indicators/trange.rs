@@ -19,12 +19,13 @@ pub fn calc_trange([h, l, c]: [f64; 3]) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{H, L};
-
     #[test]
     fn trange_includes_overnight_moves_and_uses_the_previous_close() {
+        let high = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+        let low = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
         assert_eq!(
-            trange(&H, &L, &L),
+            trange(&high, &low, &low),
             [None, Some(7.), None, Some(2.), Some(2.)]
         );
     }

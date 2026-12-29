@@ -16,12 +16,29 @@ pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec<f
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{X, Y};
-
     #[test]
     fn beta_needs_two_returns_after_a_gap_and_handles_a_flat_base() {
+        let first = [
+            Some(1.),
+            Some(2.),
+            Some(2.),
+            None,
+            Some(4.),
+            Some(4.),
+            Some(4.),
+        ];
+        let second = [
+            Some(1.),
+            Some(3.),
+            Some(3.),
+            Some(2.),
+            Some(1.),
+            Some(1.),
+            Some(2.),
+        ];
+
         assert_eq!(
-            beta(&X, &Y, 2),
+            beta(&first, &second, 2),
             [None, None, Some(2.), None, None, None, Some(0.)]
         );
     }

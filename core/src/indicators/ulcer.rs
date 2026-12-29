@@ -56,8 +56,6 @@ pub(super) fn drawdown_squared(price: f64, peak: f64) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::PEAK;
-
     #[test]
     fn ulcer_matches_individual_windows_across_batches_and_gaps() {
         let mut data: Vec<_> = (0..187).map(|i| Some((i * 7 % 19) as f64 - 9.0)).collect();
@@ -70,8 +68,18 @@ mod tests {
 
     #[test]
     fn ulcer_discards_the_peak_outside_the_window() {
+        let prices = [
+            Some(10.),
+            Some(5.),
+            Some(5.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
         assert_eq!(
-            ulcer(&PEAK, 2),
+            ulcer(&prices, 2),
             [
                 None,
                 Some(1250.0_f64.sqrt()),

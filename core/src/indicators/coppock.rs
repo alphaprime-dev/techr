@@ -66,8 +66,6 @@ impl super::FinitePrices<'_> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::OSC_PRICES;
-
     #[test]
     fn coppock_preserves_warmup_and_weight_order_across_partial_batches() {
         let x: Vec<_> = (0..40_013).map(|i| (i % 71) as f64 / 7.).collect();
@@ -87,7 +85,17 @@ mod tests {
 
     #[test]
     fn coppock_restarts_after_a_gap_and_handles_flat_prices() {
-        let values = coppock(&OSC_PRICES, 1, 1, 2);
+        let prices = [
+            Some(1.),
+            Some(2.),
+            Some(4.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
+        let values = coppock(&prices, 1, 1, 2);
         assert_eq!(&values[..2], &[None; 2]);
         assert!((values[2].unwrap() - (400.)).abs() < 1e-10);
         assert_eq!(&values[3..], &[None, None, None, Some(0.)]);

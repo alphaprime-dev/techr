@@ -20,12 +20,13 @@ pub fn calc_avgprice([o, h, l, c]: [f64; 4]) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{H, L};
-
     #[test]
     fn avgprice_preserves_zero_and_skips_a_missing_high() {
+        let high = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+        let low = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
         assert_eq!(
-            avgprice(&L, &H, &L, &L),
+            avgprice(&low, &high, &low, &low),
             [Some(2.5), Some(8.25), None, Some(2.5), Some(0.)]
         );
     }

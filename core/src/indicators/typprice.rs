@@ -19,12 +19,13 @@ pub fn calc_typprice([h, l, c]: [f64; 3]) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::{H, L};
-
     #[test]
     fn typprice_preserves_zero_and_skips_a_missing_high() {
+        let high = [Some(4.), Some(9.), None, Some(4.), Some(0.)];
+        let low = [Some(2.), Some(8.), Some(2.), Some(2.), Some(0.)];
+
         assert_eq!(
-            typprice(&H, &L, &L),
+            typprice(&high, &low, &low),
             [Some(8. / 3.), Some(25. / 3.), None, Some(8. / 3.), Some(0.)]
         );
     }

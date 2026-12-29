@@ -19,12 +19,12 @@ pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::ROC_PRICES;
-
     #[test]
     fn rocr_uses_only_endpoints_and_returns_zero_for_a_zero_base() {
+        let prices = [Some(0.), Some(2.), Some(3.), None, Some(6.), Some(8.)];
+
         assert_eq!(
-            rocr(&ROC_PRICES, 2),
+            rocr(&prices, 2),
             [None, None, Some(0.), None, Some(2.), None]
         );
     }

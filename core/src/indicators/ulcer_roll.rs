@@ -30,12 +30,20 @@ pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 mod tests {
     use super::*;
 
-    use super::super::test_samples::PEAK;
-
     #[test]
     fn ulcer_roll_retains_the_previous_peak_and_restarts_after_a_gap() {
+        let prices = [
+            Some(10.),
+            Some(5.),
+            Some(5.),
+            None,
+            Some(2.),
+            Some(2.),
+            Some(2.),
+        ];
+
         assert_eq!(
-            ulcer_roll(&PEAK, 2),
+            ulcer_roll(&prices, 2),
             [
                 None,
                 None,

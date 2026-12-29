@@ -100,8 +100,6 @@ mod stochs;
 mod supertrend;
 mod t3;
 mod tema;
-#[cfg(test)]
-mod test_samples;
 mod trange;
 mod trima;
 mod trix;
