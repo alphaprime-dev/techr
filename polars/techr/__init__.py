@@ -21,24 +21,33 @@ __all__ = [
     "aroon_up",
     "aroonosc",
     "atr",
+    "avgdev",
+    "avgprice",
     "bband_lower",
     "bband_middle",
     "bband_upper",
+    "bbw",
+    "beta",
     "bop",
     "cci",
     "cci_line",
     "cci_signal",
+    "cg",
     "chop",
     "cmf",
     "cmo",
     "cmou",
     "co",
+    "coppock",
+    "correl",
+    "cti",
     "cv",
     "dema",
     "disparity",
     "dmi_minus",
     "dmi_plus",
     "dpo",
+    "dx",
     "efi",
     "ema",
     "env_lower",
@@ -50,6 +59,7 @@ __all__ = [
     "erbear",
     "erbull",
     "fama",
+    "fosc",
     "hma",
     "ibs",
     "ichimoku_base_line",
@@ -75,7 +85,12 @@ __all__ = [
     "marketfi",
     "massi_line",
     "massi_signal",
+    "median",
+    "medprice",
     "mfi",
+    "midpoint",
+    "midprice",
+    "minus_dm",
     "mom",
     "natr",
     "nvi_line",
@@ -85,6 +100,10 @@ __all__ = [
     "pchan_lower",
     "pchan_middle",
     "pchan_upper",
+    "percentb",
+    "percentile",
+    "percentrank",
+    "plus_dm",
     "ppo_histogram",
     "ppo_line",
     "ppo_signal",
@@ -99,6 +118,9 @@ __all__ = [
     "qstick",
     "rma",
     "roc",
+    "rocp",
+    "rocr",
+    "rocr100",
     "rsi",
     "rsi_line",
     "rsi_signal",
@@ -117,16 +139,24 @@ __all__ = [
     "supertrend",
     "t3",
     "tema",
+    "trange",
     "trima",
     "trix_line",
     "trix_signal",
     "tsf",
     "tsi",
+    "typprice",
+    "ulcer",
+    "ulcer_roll",
     "ultosc",
+    "var",
+    "vhf",
+    "vidya",
     "vr",
     "vwap",
     "vwma",
     "wad",
+    "wclprice",
     "willr",
     "wma",
     "zlema",
@@ -435,6 +465,261 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
     for zero volume.
     """
     return _register("marketfi", [high, low, volume], {})
+
+
+def avgprice(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Return the arithmetic mean of open, high, low and close for each bar."""
+    return _register("avgprice", [open, high, low, close], {})
+
+
+def medprice(high: IntoExpr, low: IntoExpr) -> pl.Expr:
+    """Return the midpoint of each bar's high and low."""
+    return _register("medprice", [high, low], {})
+
+
+def typprice(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Return the typical price as the mean of high, low and close."""
+    return _register("typprice", [high, low, close], {})
+
+
+def wclprice(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """
+    Return the weighted close, giving the close twice the weight of the high or low.
+    """
+    return _register("wclprice", [high, low, close], {})
+
+
+def trange(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Return the true range spanning the current high, low and previous close."""
+    return _register("trange", [high, low, close], {})
+
+
+def midpoint(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the midpoint between the highest and lowest values in each window."""
+    return _register("midpoint", [expr], {"period": period})
+
+
+def midprice(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the midpoint between the highest high and lowest low in each window."""
+    return _register("midprice", [high, low], {"period": period})
+
+
+def rocp(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """
+    Return the fractional change from the price one period ago, or zero if that price
+    was zero.
+    """
+    return _register("rocp", [expr], {"period": period})
+
+
+def rocr(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """
+    Return the current price divided by the price one period ago, or zero for a zero
+    denominator.
+    """
+    return _register("rocr", [expr], {"period": period})
+
+
+def rocr100(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """
+    Return the price ratio scaled to a base of 100, or zero for a zero denominator.
+    """
+    return _register("rocr100", [expr], {"period": period})
+
+
+def plus_dm(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return positive directional movement with Wilder smoothing."""
+    return _register("plus_dm", [high, low], {"period": period})
+
+
+def minus_dm(high: IntoExpr, low: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return negative directional movement as a nonnegative magnitude with Wilder
+    smoothing.
+    """
+    return _register("minus_dm", [high, low], {"period": period})
+
+
+def dx(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the Directional Movement Index as the absolute spread of the directional
+    indicators divided by their sum, in percent.
+    """
+    return _register("dx", [high, low, close], {"period": period})
+
+
+def cg(expr: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """
+    Return the Center of Gravity oscillator using negative price-weighted bar positions,
+    counting the newest as one.
+    """
+    return _register("cg", [expr], {"period": period})
+
+
+def cti(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
+    """
+    Return the Correlation Trend Indicator as the rolling Pearson correlation of price
+    with time.
+    """
+    return _register("cti", [expr], {"period": period})
+
+
+def fosc(expr: IntoExpr, *, period: int = 5) -> pl.Expr:
+    """
+    Return the Forecast Oscillator as the current price minus the prior forecast, in
+    percent of the current price.
+    """
+    return _register("fosc", [expr], {"period": period})
+
+
+def vhf(expr: IntoExpr, *, period: int = 28) -> pl.Expr:
+    """
+    Return the Vertical Horizontal Filter as the window's price range divided by total
+    absolute movement.
+    """
+    return _register("vhf", [expr], {"period": period})
+
+
+def avgdev(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return the mean absolute deviation from the arithmetic mean of each window."""
+    return _register("avgdev", [expr], {"period": period})
+
+
+def median(expr: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """Return the rolling median, averaging the two middle values for even windows."""
+    return _register("median", [expr], {"period": period})
+
+
+def percentile(
+    expr: IntoExpr, *, period: int = 100, percentile: float = 50.0
+) -> pl.Expr:
+    """Return the rolling nearest-rank percentile on a scale from 0 to 100."""
+    return _register("percentile", [expr], {"period": period, "percentile": percentile})
+
+
+def percentrank(expr: IntoExpr, *, period: int = 100) -> pl.Expr:
+    """
+    Return the percentage of preceding values in the window strictly below the current
+    value.
+    """
+    return _register("percentrank", [expr], {"period": period})
+
+
+def correl(first: IntoExpr, second: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """
+    Return the rolling Pearson correlation of two series, or zero when either has zero
+    variance.
+    """
+    return _register("correl", [first, second], {"period": period})
+
+
+def beta(first: IntoExpr, second: IntoExpr, *, period: int = 5) -> pl.Expr:
+    """
+    Return the regression slope of the second series' fractional returns against the
+    first series' returns.
+    """
+    return _register("beta", [first, second], {"period": period})
+
+
+def var(expr: IntoExpr, *, period: int = 5) -> pl.Expr:
+    """
+    Return the rolling population variance using the full window size as the divisor.
+    """
+    return _register("var", [expr], {"period": period})
+
+
+def bbw(
+    expr: IntoExpr,
+    *,
+    period: int = 20,
+    dev_up: float = 2.0,
+    dev_down: float = 2.0,
+    ma_type: int = 0,
+) -> pl.Expr:
+    """
+    Return Bollinger Band width as a percentage of the moving average, or zero for a
+    zero mean.
+    Set ma_type to a TA-Lib moving average code for the center (default SMA).
+    """
+    return _register(
+        "bbw",
+        [expr],
+        {
+            "period": period,
+            "dev_up": dev_up,
+            "dev_down": dev_down,
+            "ma_type": _ma_type(ma_type),
+        },
+    )
+
+
+def percentb(
+    expr: IntoExpr,
+    *,
+    period: int = 20,
+    dev_up: float = 2.0,
+    dev_down: float = 2.0,
+    ma_type: int = 0,
+) -> pl.Expr:
+    """
+    Return the price's fractional position between the Bollinger Bands, or 0.5 when they
+    coincide.
+    Set ma_type to a TA-Lib moving average code for the center (default SMA).
+    """
+    return _register(
+        "percentb",
+        [expr],
+        {
+            "period": period,
+            "dev_up": dev_up,
+            "dev_down": dev_down,
+            "ma_type": _ma_type(ma_type),
+        },
+    )
+
+
+def ulcer(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the Ulcer Index using drawdowns from a running peak restarted in each window.
+    """
+    return _register("ulcer", [expr], {"period": period})
+
+
+def ulcer_roll(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """
+    Return the root mean square of percentage drawdowns from each bar's trailing peak.
+    """
+    return _register("ulcer_roll", [expr], {"period": period})
+
+
+def coppock(
+    expr: IntoExpr,
+    *,
+    wma_period: int = 10,
+    roc1_period: int = 11,
+    roc2_period: int = 14,
+) -> pl.Expr:
+    """
+    Return the Coppock Curve as a weighted moving average of two summed percentage rates
+    of change.
+    """
+    return _register(
+        "coppock",
+        [expr],
+        {
+            "wma_period": wma_period,
+            "roc1_period": roc1_period,
+            "roc2_period": roc2_period,
+        },
+    )
+
+
+def vidya(expr: IntoExpr, *, period: int = 12, cmo_period: int = 9) -> pl.Expr:
+    """
+    Return the Variable Index Dynamic Average with smoothing scaled by absolute price
+    efficiency.
+    """
+    return _register("vidya", [expr], {"period": period, "cmo_period": cmo_period})
 
 
 def vwma(expr: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:

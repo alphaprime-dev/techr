@@ -1,8 +1,8 @@
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use std::collections::VecDeque;
 
 pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -> Vec<Option<f64>> {
-    #[cfg(feature = "parallel")]
-    use rayon::prelude::*;
     #[cfg(feature = "parallel")]
     if len >= 32_768 && rayon::current_thread_index().is_none() && rayon::current_num_threads() > 1
     {
@@ -48,8 +48,6 @@ pub(crate) fn verified_chunks(
     seed: impl Fn(usize) -> f64 + Sync,
     compute: impl Fn(usize, &mut [f64]) -> Option<f64> + Sync,
 ) -> Option<Vec<f64>> {
-    #[cfg(feature = "parallel")]
-    use rayon::prelude::*;
     let rows = len.checked_sub(warmup)?;
     let chunk = parallel_chunk_size(rows, period)?;
     let checked = |start, out: &mut [f64]| {
@@ -310,6 +308,63 @@ pub(crate) fn can_sum_integer_prices_exactly(data: &[Option<f64>], max_terms: f6
         .all(|&price| !price.is_sign_negative() && price <= max_price && price.fract() == 0.0)
 }
 
+// Split on block boundaries so centered sums use the same operation order
+// regardless of input length or thread count.
+// Each callback gets the starting input offset, overlapping prices and
+// one output slot per complete window (excluding the warm-up).
+pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
+    data: &[T],
+    period: usize,
+    compute: impl Fn(usize, &[T], &mut [O]) + Sync,
+) -> Vec<O> {
+    let mut out = vec![O::default(); data.len()];
+    if period == 0 || period > data.len() {
+        return out;
+    }
+    let results = &mut out[period - 1..];
+    #[cfg(feature = "parallel")]
+    if let Some(chunk) = parallel_chunk_size(results.len(), period) {
+        results
+            .par_chunks_mut(chunk)
+            .enumerate()
+            .for_each(|(i, rows)| {
+                let start = i * chunk;
+                compute(start, &data[start..start + rows.len() + period - 1], rows);
+            });
+        return out;
+    }
+    compute(0, data, results);
+    out
+}
+
+// A dense window has only leading nulls, which the caller masks separately.
+pub(crate) trait WindowValue:
+    Copy + Sync + Send + Default + From<f64> + Into<Option<f64>>
+{
+    fn finite(self) -> Option<f64>;
+}
+impl WindowValue for f64 {
+    // Dense callers validate each input slice before computing its windows.
+    #[inline]
+    fn finite(self) -> Option<f64> {
+        Some(self)
+    }
+}
+impl WindowValue for Option<f64> {
+    #[inline]
+    fn finite(self) -> Option<f64> {
+        self.filter(|x| x.is_finite())
+    }
+}
+
+pub(crate) fn finite_window(columns: &[&[f64]], period: usize) -> bool {
+    period > 0
+        && period <= columns[0].len()
+        && columns
+            .iter()
+            .all(|x| x.len() == columns[0].len() && x.iter().fold(true, |ok, v| ok & v.is_finite()))
+}
+
 // A window spans a suffix of one block and a prefix of the next.
 // Combining these avoids subtracting expired values from floating-point sums.
 pub(crate) fn for_each_rolling_block<T: Copy>(
@@ -334,17 +389,18 @@ pub(crate) fn for_each_rolling_block<T: Copy>(
         if let Some(value) = suffix {
             write(end, value);
         }
+        let count = period.min(len - end);
         let mut prefix = None;
-        for j in 1..period.min(len - end) {
-            let next = value(end + j);
-            prefix = if j == 1 {
-                next
-            } else {
-                prefix.zip(next).map(|(a, b)| combine(a, b))
+        for (j, &suffix) in suffixes[..count].iter().enumerate().skip(1) {
+            // Every remaining window includes this row.
+            let Some(next) = value(end + j) else {
+                break;
             };
-            if let (Some(a), Some(b)) = (suffixes[j], prefix) {
-                write(end + j, combine(a, b));
+            let current = prefix.map_or(next, |prev| combine(prev, next));
+            if let Some(left) = suffix {
+                write(end + j, combine(left, current));
             }
+            prefix = Some(current);
         }
     }
 }

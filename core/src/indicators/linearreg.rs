@@ -27,6 +27,10 @@ pub fn tsf(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     Regression::Forecast.nullable(data, period)
 }
 
+pub(super) fn regression_block_size(period: usize) -> usize {
+    period.max(256)
+}
+
 /// Output selected from a rolling least-squares regression on bar positions.
 #[derive(Clone, Copy)]
 pub enum Regression {
@@ -64,7 +68,7 @@ impl Regression {
         Some((out, period - 1))
     }
 
-    fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
+    pub(super) fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
         let project = |mean: f64, slope: f64, mid: f64| match self {
             Self::Value => mean + slope * mid,
             Self::Slope => slope,
@@ -75,7 +79,7 @@ impl Regression {
         let n = period as f64;
         let mid = (n - 1.0) / 2.0;
         let scale = 12.0 / (n * (n * n - 1.0));
-        let block_size = period.max(256);
+        let block_size = regression_block_size(period);
 
         // Each block starts at the same recentering point as the serial scan.
         let compute_block = |(block, rows): (usize, &mut [O])| {

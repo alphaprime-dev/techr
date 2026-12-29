@@ -90,6 +90,36 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "linearreg_intercept",
     ),
     ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
+    ("avgprice", lambda: ta.avgprice("open", "high", "low", "close"), "avgprice"),
+    ("medprice", lambda: ta.medprice("high", "low"), "medprice"),
+    ("typprice", lambda: ta.typprice("high", "low", "close"), "typprice"),
+    ("wclprice", lambda: ta.wclprice("high", "low", "close"), "wclprice"),
+    ("trange", lambda: ta.trange("high", "low", "close"), "trange"),
+    ("midpoint", lambda: ta.midpoint("close"), "midpoint"),
+    ("midprice", lambda: ta.midprice("high", "low"), "midprice"),
+    ("rocp", lambda: ta.rocp("close"), "rocp"),
+    ("rocr", lambda: ta.rocr("close"), "rocr"),
+    ("rocr100", lambda: ta.rocr100("close"), "rocr100"),
+    ("plus_dm", lambda: ta.plus_dm("high", "low"), "plus_dm"),
+    ("minus_dm", lambda: ta.minus_dm("high", "low"), "minus_dm"),
+    ("dx", lambda: ta.dx("high", "low", "close"), "dx"),
+    ("cg", lambda: ta.cg("close"), "cg"),
+    ("cti", lambda: ta.cti("close"), "cti"),
+    ("fosc", lambda: ta.fosc("close"), "fosc"),
+    ("vhf", lambda: ta.vhf("close"), "vhf"),
+    ("avgdev", lambda: ta.avgdev("close"), "avgdev"),
+    ("median", lambda: ta.median("close"), "median"),
+    ("percentile", lambda: ta.percentile("close"), "percentile"),
+    ("percentrank", lambda: ta.percentrank("close"), "percentrank"),
+    ("correl", lambda: ta.correl("close", "high"), "correl"),
+    ("beta", lambda: ta.beta("close", "high"), "beta"),
+    ("var", lambda: ta.var("close"), "var"),
+    ("bbw", lambda: ta.bbw("close"), "bbw"),
+    ("percentb", lambda: ta.percentb("close"), "percentb"),
+    ("ulcer", lambda: ta.ulcer("close"), "ulcer"),
+    ("ulcer_roll", lambda: ta.ulcer_roll("close"), "ulcer_roll"),
+    ("coppock", lambda: ta.coppock("close"), "coppock"),
+    ("vidya", lambda: ta.vidya("close"), "vidya"),
     ("cmo", lambda: ta.cmo("close"), "cmo"),
     ("kama", lambda: ta.kama("close"), "kama"),
     ("trima", lambda: ta.trima("close"), "trima"),
@@ -1021,6 +1051,56 @@ def test_filters_restart_after_gaps_but_continue_across_chunks(name: str) -> Non
     assert_values_close(result.to_list(), expected + [None, None] + expected)
 
 
+def test_asymmetric_bands_and_percentiles_use_custom_parameters() -> None:
+    frame = pl.DataFrame({"x": [1, 2, 3, 4]})
+    result = frame.select(
+        ta.percentb("x", period=2, dev_up=1.0, dev_down=3.0).alias("position"),
+        ta.percentile("x", period=4, percentile=75.0).alias("upper"),
+        ta.midprice("x", pl.lit(0), period=2).alias("mid"),
+    )
+    assert result["position"].to_list() == [None, 1.0, 1.0, 1.0]
+    assert result["upper"].to_list() == [None, None, None, 3.0]
+    assert result["mid"].to_list() == [None, 1.0, 1.5, 2.0]
+
+
+def test_price_averages_distinguish_finite_overflow_from_invalid_inputs() -> None:
+    prices = pl.DataFrame({"x": [1e308, float("inf"), float("nan"), 2.0]})
+    result = prices.select(
+        ta.avgprice("x", "x", "x", "x").alias("average"),
+        ta.medprice("x", "x").alias("median"),
+        ta.typprice("x", "x", "x").alias("typical"),
+        ta.wclprice("x", "x", "x").alias("weighted"),
+    )
+    for column in result:
+        assert column.to_list() == [float("inf"), None, None, 2.0]
+
+
+def test_price_transforms_preserve_lags_and_zero_bases_on_dense_columns() -> None:
+    prices = pl.DataFrame({"x": [0.0, 4.0, 2.0, 8.0]})
+    result = prices.select(
+        ta.trange("x", "x", "x").alias("range"),
+        ta.rocp("x", period=2).alias("change"),
+        ta.rocr100("x", period=1).alias("ratio"),
+    )
+    assert result["range"].to_list() == [None, 4.0, 2.0, 6.0]
+    assert result["change"].to_list() == [None, None, 0.0, 1.0]
+    assert result["ratio"].to_list() == [None, 0.0, 50.0, 400.0]
+
+
+def test_price_transforms_broadcast_and_exclude_only_invalid_endpoints() -> None:
+    prices = pl.DataFrame({"x": [2.0, float("nan"), 4.0, float("inf"), 8.0]})
+    result = prices.select(
+        ta.avgprice("x", pl.lit(6), pl.lit(2), "x").alias("price"),
+        ta.medprice("x", "x").alias("median"),
+        ta.rocr("x", period=2).alias("ratio"),
+        ta.dx("x", "x", "x", period=2).alias("dx"),
+    )
+    assert result["price"].to_list() == [3.0, None, 4.0, None, 6.0]
+    assert result["median"].to_list() == [2.0, None, 4.0, None, 8.0]
+    assert result["ratio"].to_list() == [None, None, 2.0, None, 2.0]
+    assert result["dx"].to_list() == [None] * 5
+
+
 @pytest.mark.parametrize(
     ("values", "rvol", "means"),
     [
@@ -1062,3 +1142,17 @@ def test_apo_moving_average_selector() -> None:
     assert values(10) == [0.0] * 4
     with pytest.raises(ValueError, match="ma_type"):
         ta.apo("x", ma_type=17)
+
+
+def test_band_ma_selector_preserves_price_dispersion() -> None:
+    df = pl.DataFrame({"x": [1.0, 2.0, 4.0, 8.0]})
+    scores = df.select(
+        ta.bbw("x", period=3, ma_type=1).alias("width"),
+        ta.percentb("x", period=3, ma_type=1).alias("position"),
+        ta.percentb("x", period=3, ma_type=3).alias("dema"),
+    )
+    mean = (7.0 / 3.0 + 8.0) / 2.0
+    std = (56.0 / 9.0) ** 0.5
+    assert scores["width"][-1] == pytest.approx(400.0 * std / mean)
+    assert scores["position"][-1] == pytest.approx(0.5 + (8.0 - mean) / (4.0 * std))
+    assert scores["dema"].null_count() == 4
