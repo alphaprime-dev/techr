@@ -16,6 +16,8 @@ pub fn calc_avgprice([o, h, l, c]: [f64; 4]) -> f64 {
     (o + h + l + c) / 4.0
 }
 
+window_stream!(Avgprice, avgprice, (opens, highs, lows, closes), (), 0, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

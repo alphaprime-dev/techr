@@ -37,3 +37,4 @@ fn run(x: &[f64], period: usize, mut emit: impl FnMut(usize, f64)) {
         sum -= x[i + 1 - period];
     }
 }
+window_stream!(Dpo, dpo, (data), (period: usize = 20 => DEFAULT_PERIOD), period.saturating_mul(2), 1);

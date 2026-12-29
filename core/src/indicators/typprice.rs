@@ -15,6 +15,8 @@ pub fn calc_typprice([h, l, c]: [f64; 3]) -> f64 {
     (h + l + c) / 3.0
 }
 
+window_stream!(Typprice, typprice, (highs, lows, closes), (), 0, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

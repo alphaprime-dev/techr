@@ -85,11 +85,140 @@ pub fn macd_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) -
     macd_line
 }
 
+pub mod stream {
+
+    use super::Series;
+    use crate::indicators::ema::stream::Ema;
+    #[derive(Clone)]
+    pub struct Macd {
+        fast: Ema,
+        slow: Ema,
+        signal: Ema,
+        fast_period: usize,
+        slow_period: usize,
+        seen: usize,
+    }
+
+    impl Default for Macd {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_FAST_PERIOD,
+                Self::DEFAULT_SLOW_PERIOD,
+                Self::DEFAULT_SIGNAL_PERIOD,
+            )
+        }
+    }
+
+    impl Macd {
+        pub const DEFAULT_FAST_PERIOD: usize = 12;
+        pub const DEFAULT_SLOW_PERIOD: usize = 26;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
+
+        pub fn new(fast_period: usize, slow_period: usize, signal_period: usize) -> Self {
+            Self {
+                fast: Ema::new(fast_period),
+                slow: Ema::new(slow_period),
+                signal: Ema::new(signal_period),
+                fast_period,
+                slow_period,
+                seen: 0,
+            }
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> (Series, Series, Series) {
+            self.reset();
+            // Equal-period MACD fills the warmup with zeros once enough bars exist.
+            if self.fast_period == self.slow_period {
+                self.seen = data.len();
+                return super::macd(data, self.fast_period, self.slow_period, 0);
+            }
+            let mut lines = Vec::with_capacity(data.len());
+            let mut signals = Vec::with_capacity(data.len());
+            let mut histograms = Vec::with_capacity(data.len());
+            for &value in data {
+                let (line, signal, histogram) = self.commit(value);
+                lines.push(line);
+                signals.push(signal);
+                histograms.push(histogram);
+            }
+            (lines, signals, histograms)
+        }
+
+        pub fn preview(
+            &self,
+            value: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>, Option<f64>) {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(
+            &mut self,
+            value: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>, Option<f64>) {
+            if self.fast_period == 0 || self.fast_period > self.slow_period {
+                return (None, None, None);
+            }
+            let value = value.into();
+            if self.fast_period == self.slow_period {
+                self.seen = self.seen.saturating_add(1);
+                return (
+                    value.filter(|_| self.seen >= self.slow_period).map(|_| 0.),
+                    None,
+                    None,
+                );
+            }
+            let line = self
+                .fast
+                .commit(value)
+                .zip(self.slow.commit(value))
+                .map(|(f, s)| f - s);
+            let signal = self.signal.commit(line);
+            (line, signal, line.zip(signal).map(|(v, s)| v - s))
+        }
+
+        pub fn reset(&mut self) {
+            self.seen = 0;
+            self.fast.reset();
+            self.slow.reset();
+            self.signal.reset();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn stream_resumes_macd_from_history_and_keeps_signal_across_previews() {
+        let data = [
+            Some(2.),
+            None,
+            Some(4.),
+            Some(3.),
+            Some(2.),
+            Some(5.),
+            Some(1.),
+            None,
+            Some(1.),
+            Some(2.),
+        ];
+        for fast in [0, 2, 3, 4] {
+            let mut state = super::stream::Macd::new(fast, 3, 2);
+            assert_eq!(
+                state.initialize(&data[..4]),
+                super::macd(&data[..4], fast, 3, 2)
+            );
+            let (line, signal, hist) = super::macd(&data, fast, 3, 2);
+            for (i, &v) in data.iter().enumerate().skip(4) {
+                state.preview(500.);
+                assert_eq!(state.preview(v), (line[i], signal[i], hist[i]));
+                assert_eq!(state.commit(v), (line[i], signal[i], hist[i]));
+            }
+        }
+    }
 
     /// Verifies the standard MACD outputs against fixture data.
     #[test]

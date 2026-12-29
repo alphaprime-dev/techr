@@ -37,6 +37,8 @@ pub fn psl(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+window_stream!(Psl, psl, (closes), (period: usize = 12 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

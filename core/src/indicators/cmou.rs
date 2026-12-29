@@ -19,3 +19,4 @@ impl super::FinitePrices<'_> {
         self.independent_efficiency(period, cmou_step)
     }
 }
+window_stream!(Cmou, cmou, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);

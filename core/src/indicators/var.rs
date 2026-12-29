@@ -33,6 +33,8 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+window_stream!(Var, var, (data), (period: usize = 5 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,8 @@ pub fn calc_medprice([h, l]: [f64; 2]) -> f64 {
     (h + l) / 2.0
 }
 
+window_stream!(Medprice, medprice, (highs, lows), (), 0, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,8 @@ pub fn calc_rocr100(prices: [f64; 2]) -> f64 {
     calc_rocr(prices) * 100.0
 }
 
+window_stream!(Rocr100, rocr100, (data), (period: usize = 10 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

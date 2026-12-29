@@ -149,6 +149,8 @@ pub fn ichimoku(
     )
 }
 
+window_stream!(Ichimoku, ichimoku, (highs, lows, closes), (conversion_line_period: usize = 9 => DEFAULT_CONVERSION_LINE_PERIOD, base_line_period: usize = 26 => DEFAULT_BASE_LINE_PERIOD, leading_span_b_period: usize = 52 => DEFAULT_LEADING_SPAN_B_PERIOD), conversion_line_period + base_line_period + leading_span_b_period + base_line_period, 5);
+
 #[cfg(test)]
 mod tests {
     use super::*;

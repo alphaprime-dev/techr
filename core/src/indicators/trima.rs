@@ -80,6 +80,8 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
     }
 }
 
+window_stream!(Trima, trima, (data), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::trima;

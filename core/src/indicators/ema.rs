@@ -44,11 +44,110 @@ pub(super) fn smooth<O: Default + From<f64> + Clone>(
     }
     result
 }
+
+pub mod stream {
+
+    #[derive(Clone)]
+    pub struct Ema {
+        period: usize,
+        alpha: f64,
+        count: usize,
+        sum: f64,
+        average: Option<f64>,
+    }
+
+    impl Default for Ema {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Ema {
+        pub const DEFAULT_PERIOD: usize = 30;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                alpha: 2. / (period as f64 + 1.),
+                count: 0,
+                sum: 0.,
+                average: None,
+            }
+        }
+        pub(in crate::indicators) fn wilder(period: usize) -> Self {
+            Self {
+                alpha: 1. / period as f64,
+                ..Self::new(period)
+            }
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
+            self.reset();
+            data.iter().map(|&v| self.commit(v)).collect()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
+            let price = value.into().filter(|x| x.is_finite())?;
+            match self.period {
+                0 => return None,
+                1 => return Some(price),
+                _ => {}
+            }
+            if let Some(previous) = self.average {
+                self.average = Some(price * self.alpha + previous * (1. - self.alpha));
+            } else {
+                self.sum += price;
+                self.count += 1;
+                if self.count == self.period {
+                    self.average = Some(self.sum / self.period as f64);
+                }
+            }
+            self.average
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self {
+                alpha: self.alpha,
+                ..Self::new(self.period)
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn stream_tracks_latest_average_through_gaps_and_reinitialization() {
+        let data = [
+            Some(0.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(5.),
+            Some(6.),
+            Some(7.),
+            Some(0.),
+        ];
+        for period in [0, 1, 3, 10] {
+            let mut state = super::stream::Ema::new(period);
+            for (i, &v) in data.iter().enumerate() {
+                let expected = super::ema(&data[..=i], period)[i];
+                state.preview(500.);
+                assert_eq!(state.preview(v), expected);
+                assert_eq!(state.commit(v), expected);
+            }
+            assert_eq!(state.initialize(&data[..6]), super::ema(&data[..6], period));
+            assert_eq!(state.commit(7.), super::ema(&data[..7], period)[6]);
+        }
+    }
 
     /// Verifies the standard EMA output against fixture data.
     #[test]

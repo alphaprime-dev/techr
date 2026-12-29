@@ -31,6 +31,8 @@ fn aroon_side<const MAX: bool>(
     result
 }
 
+window_stream!(Aroon, aroon, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 2);
+
 #[cfg(test)]
 mod tests {
     use super::*;

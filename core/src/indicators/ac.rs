@@ -74,3 +74,4 @@ pub(super) fn accelerator<O: From<f64>>(
         }
     }
 }
+window_stream!(Ac, ac, (highs, lows), (fast_period: usize = 5 => DEFAULT_FAST_PERIOD, slow_period: usize = 34 => DEFAULT_SLOW_PERIOD, signal_period: usize = 5 => DEFAULT_SIGNAL_PERIOD), fast_period + slow_period + signal_period, 1);

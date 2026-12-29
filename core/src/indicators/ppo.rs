@@ -61,13 +61,119 @@ pub fn ppo_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) ->
 
     for i in (slow_period - 1)..data.len() {
         if let (Some(fast), Some(slow)) = (fast_ema[i], slow_ema[i]) {
-            if slow != 0.0 {
-                ppo_line[i] = Some((fast - slow) * 100.0 / slow);
-            }
+            ppo_line[i] = percentage(fast, slow);
         }
     }
 
     ppo_line
+}
+
+fn percentage(fast: f64, slow: f64) -> Option<f64> {
+    (slow != 0.).then(|| (fast - slow) * 100. / slow)
+}
+
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    use super::Series;
+    #[derive(Clone)]
+    pub struct Ppo {
+        fast_period: usize,
+        slow_period: usize,
+        signal_period: usize,
+        fast: Ema,
+        slow: Ema,
+        signal: Ema,
+    }
+
+    impl Default for Ppo {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_FAST_PERIOD,
+                Self::DEFAULT_SLOW_PERIOD,
+                Self::DEFAULT_SIGNAL_PERIOD,
+            )
+        }
+    }
+
+    impl Ppo {
+        pub const DEFAULT_FAST_PERIOD: usize = 12;
+        pub const DEFAULT_SLOW_PERIOD: usize = 26;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
+
+        pub fn new(fast_period: usize, slow_period: usize, signal_period: usize) -> Self {
+            Self {
+                fast_period,
+                slow_period,
+                signal_period,
+                fast: Ema::new(fast_period),
+                slow: Ema::new(slow_period),
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(&mut self, value: &[Option<f64>]) -> (Series, Series, Series) {
+            self.reset();
+
+            let mut line = Vec::with_capacity(value.len());
+            let mut signal = Vec::with_capacity(value.len());
+            let mut histogram = Vec::with_capacity(value.len());
+            for &row in value {
+                let (p, s, h) = self.commit(row);
+                line.push(p);
+                signal.push(s);
+                histogram.push(h);
+            }
+            (line, signal, histogram)
+        }
+
+        pub fn preview(
+            &self,
+            value: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>, Option<f64>) {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(
+            &mut self,
+            value: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>, Option<f64>) {
+            let value = value.into();
+            if self.fast_period > self.slow_period {
+                return (None, None, None);
+            }
+            let fast = self.fast.commit(value);
+            let slow = self.slow.commit(value);
+            let line = fast
+                .zip(slow)
+                .and_then(|(fast, slow)| super::percentage(fast, slow));
+            let signal = self.signal.commit(line);
+            (line, signal, line.zip(signal).map(|(p, s)| p - s))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.fast_period, self.slow_period, self.signal_period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+
+        let expected = super::ppo(&values, 2, 3, 2);
+        let mut state = super::stream::Ppo::new(2, 3, 2);
+        assert_eq!(state.initialize(&values), expected);
+        state.reset();
+        for (i, &value) in values.iter().enumerate() {
+            let expected = super::ppo(&values[..=i], 2, 3, 2);
+            let point = (expected.0[i], expected.1[i], expected.2[i]);
+            assert_eq!(state.preview(value), point);
+            assert_eq!(state.commit(value), point);
+        }
+    }
 }
 
 #[cfg(test)]

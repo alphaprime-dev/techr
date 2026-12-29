@@ -39,6 +39,8 @@ pub fn percentb_with_ma(
     bands_with_ma(data, period, up, down, ma, band_position)
 }
 
+window_stream!(Percentb, percentb, (data), (period: usize = 20 => DEFAULT_PERIOD, dev_up: f64 = 2.0 => DEFAULT_DEV_UP, dev_down: f64 = 2.0 => DEFAULT_DEV_DOWN), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

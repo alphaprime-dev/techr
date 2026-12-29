@@ -22,6 +22,8 @@ pub fn hma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
+window_stream!(Hma, hma, (data), (period: usize = 20 => DEFAULT_PERIOD), period.saturating_mul(2), 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

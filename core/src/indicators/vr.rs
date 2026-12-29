@@ -4,25 +4,13 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
     if len != volumes.len() || period == 0 || len <= period {
         return result;
     }
-    let classify = |i: usize| {
-        let close = closes[i]?;
-        let previous = closes[i - 1]?;
-        let volume = volumes[i]?;
-        let category = if close > previous {
-            0
-        } else if close < previous {
-            1
-        } else {
-            2
-        };
-        Some((category, volume))
-    };
+    let at = |i: usize| classify(closes[i], closes[i - 1], volumes[i]);
     let mut sums = [0.0; 3];
     let mut last_nonzero = [0; 3];
     let mut run = 0;
 
     for (i, value) in result.iter_mut().enumerate().skip(1) {
-        let Some((category, volume)) = classify(i) else {
+        let Some((category, volume)) = at(i) else {
             sums = [0.0; 3];
             last_nonzero = [0; 3];
             run = 0;
@@ -35,13 +23,9 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
         run += 1;
 
         if run >= period {
-            let half_flat = sums[2] * 0.5;
-            let denominator = sums[1] + half_flat;
-            if denominator != 0.0 {
-                *value = Some(((sums[0] + half_flat) / denominator) * 100.0);
-            }
+            *value = ratio(sums);
             let start = i + 1 - period;
-            let (outgoing, volume) = classify(start).unwrap();
+            let (outgoing, volume) = at(start).unwrap();
             sums[outgoing] = if last_nonzero[outgoing] <= start {
                 0.
             } else {
@@ -51,6 +35,150 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
     }
 
     result
+}
+
+fn classify(
+    close: Option<f64>,
+    previous: Option<f64>,
+    volume: Option<f64>,
+) -> Option<(usize, f64)> {
+    let (close, previous) = (close?, previous?);
+    Some((
+        if close > previous {
+            0
+        } else if close < previous {
+            1
+        } else {
+            2
+        },
+        volume?,
+    ))
+}
+
+fn ratio(sums: [f64; 3]) -> Option<f64> {
+    let half_flat = sums[2] * 0.5;
+    let denominator = sums[1] + half_flat;
+    (denominator != 0.).then(|| ((sums[0] + half_flat) / denominator) * 100.)
+}
+
+pub mod stream {
+    use std::collections::VecDeque;
+    #[derive(Clone)]
+    pub struct Vr {
+        period: usize,
+        previous: Option<f64>,
+        window: VecDeque<(usize, f64)>,
+        sums: [f64; 3],
+        nonzero: [usize; 3],
+    }
+
+    impl Default for Vr {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Vr {
+        pub const DEFAULT_PERIOD: usize = 20;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                previous: None,
+                window: VecDeque::new(),
+                sums: [0.; 3],
+                nonzero: [0; 3],
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if volume.len() != close.len() {
+                return vec![None; close.len()];
+            }
+
+            (0..close.len())
+                .map(|i| self.commit(close[i], volume[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            if self.window.len() + 1 != self.period {
+                return None;
+            }
+            let (category, volume) = super::classify(close.into(), self.previous, volume.into())?;
+            let mut sums = self.sums;
+            sums[category] += volume;
+            super::ratio(sums)
+        }
+
+        pub fn commit(
+            &mut self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let close = close.into();
+            let volume = volume.into();
+            let previous = std::mem::replace(&mut self.previous, close);
+            if self.period == 0 {
+                return None;
+            }
+            let Some((category, volume)) = super::classify(close, previous, volume) else {
+                self.window.clear();
+                self.sums = [0.; 3];
+                self.nonzero = [0; 3];
+                return None;
+            };
+            self.window.push_back((category, volume));
+            self.sums[category] += volume;
+            self.nonzero[category] += usize::from(volume != 0.);
+            if self.window.len() < self.period {
+                return None;
+            }
+            let result = super::ratio(self.sums);
+            let (idx, old) = self.window.pop_front().unwrap();
+            self.nonzero[idx] -= usize::from(old != 0.);
+            self.sums[idx] = if self.nonzero[idx] == 0 {
+                0.
+            } else {
+                self.sums[idx] - old
+            };
+            result
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::vr(&values, &low, 2);
+        let mut state = super::stream::Vr::new(2);
+        assert_eq!(state.initialize(&values, &low), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::vr(&values[..=i], &low[..=i], 2);
+            let point = expected[i];
+            assert_eq!(state.preview(values[i], low[i]), point);
+            assert_eq!(state.commit(values[i], low[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

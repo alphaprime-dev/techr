@@ -65,6 +65,33 @@ pub fn massi_line(
     mass
 }
 
+composite_stream!(
+    Massi, (highs, lows),
+    (period_ema: usize = 9 => DEFAULT_PERIOD_EMA, period_sum: usize = 25 => DEFAULT_PERIOD_SUM, period_signal: usize = 9 => DEFAULT_PERIOD_SIGNAL),
+    2,
+    {
+        one: Ema = Ema::new(period_ema),
+        two: Ema = Ema::new(period_ema),
+        ratios: std::collections::VecDeque<Option<f64>> = Default::default(),
+        signal: Ema = Ema::new(period_signal),
+    },
+    |s| {
+        let a = s.one.commit(highs.zip(lows).map(|(h, l)| h - l));
+        let b = s.two.commit(a);
+        s.ratios
+            .push_back(a.zip(b).filter(|(_, b)| *b != 0.).map(|(a, b)| a / b));
+        if s.ratios.len() > s.period_sum {
+            s.ratios.pop_front();
+        }
+        let v = if s.period_sum > 0 && s.ratios.len() == s.period_sum {
+            s.ratios.iter().copied().sum()
+        } else {
+            None
+        };
+        (v, s.signal.commit(v))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

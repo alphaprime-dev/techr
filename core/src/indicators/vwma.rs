@@ -18,6 +18,8 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
     result
 }
 
+window_stream!(Vwma, vwma, (data, volume), (period: usize = 20 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

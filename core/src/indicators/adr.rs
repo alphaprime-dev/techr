@@ -64,3 +64,4 @@ pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<(
     )
     .map(|values| (values, period - 1))
 }
+window_stream!(Adr, adr, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 1);

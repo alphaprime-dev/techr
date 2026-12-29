@@ -185,3 +185,168 @@ fn prefilter_discards_an_extreme_price_before_hilbert_warmup() {
     x[0] = Some(1e20);
     assert_eq!(mama(&x, 0.5, 0.05), expected);
 }
+
+pub mod stream {
+    #[derive(Clone)]
+    pub struct Mama {
+        fast_limit: f64,
+        slow_limit: f64,
+        count: usize,
+        prices: [f64; 4],
+        sum: f64,
+        weighted: f64,
+        filters: [super::Hilbert; 4],
+        period: f64,
+        phase: f64,
+        re: f64,
+        im: f64,
+        prev_i: f64,
+        prev_q: f64,
+        mama: f64,
+        fama: f64,
+    }
+
+    impl Default for Mama {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_FAST_LIMIT, Self::DEFAULT_SLOW_LIMIT)
+        }
+    }
+
+    impl Mama {
+        pub const DEFAULT_FAST_LIMIT: f64 = 0.5;
+        pub const DEFAULT_SLOW_LIMIT: f64 = 0.05;
+        pub fn new(fast_limit: f64, slow_limit: f64) -> Self {
+            Self {
+                fast_limit,
+                slow_limit,
+                count: 0,
+                prices: [0.; 4],
+                sum: 0.,
+                weighted: 0.,
+                filters: Default::default(),
+                period: 0.,
+                phase: 0.,
+                re: 0.,
+                im: 0.,
+                prev_i: 0.,
+                prev_q: 0.,
+                mama: 0.,
+                fama: 0.,
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.fast_limit, self.slow_limit);
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            data.iter().map(|&v| self.commit(v)).unzip()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            if !(0.01..=0.99).contains(&self.fast_limit)
+                || !(0.01..=0.99).contains(&self.slow_limit)
+            {
+                return (None, None);
+            }
+            let Some(price) = value.into().filter(|v| v.is_finite()) else {
+                self.reset();
+                return (None, None);
+            };
+            let i = self.count;
+            self.count += 1;
+            let trailing = std::mem::replace(&mut self.prices[i % 4], price);
+            self.sum += price;
+            if i < 3 {
+                self.weighted += (i + 1) as f64 * price;
+                return (None, None);
+            }
+            self.sum -= trailing;
+            self.weighted += 4. * price;
+            let smooth = self.weighted * 0.1;
+            self.weighted -= self.sum;
+            if i < 12 {
+                return (None, None);
+            }
+            let gain = 0.075_f64.mul_add(self.period, 0.54);
+            let detrended = self.filters[0].apply(smooth, gain);
+            let in_phase = self.filters[1].lag_three();
+            let quadrature = self.filters[1].apply(detrended, gain);
+            let ji = self.filters[2].apply(in_phase, gain);
+            let jq = self.filters[3].apply(quadrature, gain);
+            let next_i = 0.2_f64.mul_add(in_phase - jq, 0.8 * self.prev_i);
+            let next_q = 0.2_f64.mul_add(quadrature + ji, 0.8 * self.prev_q);
+            let angle = if in_phase == 0.0 {
+                0.0
+            } else {
+                (quadrature / in_phase).atan().to_degrees()
+            };
+            let delta = (self.phase - angle).max(1.0);
+            self.phase = angle;
+            let alpha = if delta == 1.0 {
+                self.fast_limit
+            } else {
+                (self.fast_limit / delta).max(self.slow_limit)
+            };
+            self.mama = alpha.mul_add(price, (1.0 - alpha) * self.mama);
+            self.fama = (0.5 * alpha).mul_add(self.mama, (1.0 - 0.5 * alpha) * self.fama);
+
+            self.re = 0.2 * (next_i * self.prev_i + next_q * self.prev_q) + 0.8 * self.re;
+            self.im = 0.2 * (next_i * self.prev_q - next_q * self.prev_i) + 0.8 * self.im;
+            self.prev_i = next_i;
+            self.prev_q = next_q;
+            let estimate = if self.re != 0.0 && self.im != 0.0 {
+                let ratio = self.im / self.re;
+                // Negative estimates (including division by -0) hit the lower bound.
+                // For positive r, atan(r) <= r, so r * self.period <= 4 guarantees
+                // 2π / atan(r) >= 1.5 * self.period before the final clamp.
+                if ratio.is_sign_negative() {
+                    0.0
+                } else if ratio * self.period <= 4.0 {
+                    50.0
+                } else {
+                    360.0 / ratio.atan().to_degrees()
+                }
+            } else {
+                self.period
+            };
+            self.period = 0.2
+                * estimate
+                    .max(0.67 * self.period)
+                    .min(1.5 * self.period)
+                    .clamp(6.0, 50.0)
+                + 0.8 * self.period;
+            if i >= 32 {
+                (Some(self.mama), Some(self.fama))
+            } else {
+                (None, None)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn stream_tracks_changes_across_gaps_and_reinitialization() {
+        let mut data: Vec<_> = (0..100)
+            .map(|i| Some(((i * 13) % 29) as f64 / 5.))
+            .collect();
+        data[48] = None;
+        let expected = super::mama(&data, 0.5, 0.05);
+        let mut state = super::stream::Mama::default();
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(999.);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(v), point);
+            assert_eq!(state.commit(v), point);
+        }
+        assert_eq!(state.initialize(&data), expected);
+    }
+}

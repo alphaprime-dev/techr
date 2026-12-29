@@ -10,6 +10,21 @@ pub fn dema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
+composite_stream!(
+    Dema, (data),
+    (period: usize = 30 => DEFAULT_PERIOD),
+    1,
+    {
+        first: Ema = Ema::new(period),
+        second: Ema = Ema::new(period),
+    },
+    |s| {
+        let a = s.first.commit(data);
+        let b = s.second.commit(a);
+        Some(2.0 * a? - b?)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

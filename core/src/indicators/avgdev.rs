@@ -32,6 +32,8 @@ fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+window_stream!(Avgdev, avgdev, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

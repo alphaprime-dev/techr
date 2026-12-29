@@ -15,6 +15,8 @@ pub fn calc_wclprice([h, l, c]: [f64; 3]) -> f64 {
     (h + l + 2.0 * c) / 4.0
 }
 
+window_stream!(Wclprice, wclprice, (highs, lows, closes), (), 0, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

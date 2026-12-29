@@ -12,66 +12,8 @@ pub fn rsi(
 }
 
 pub fn rsi_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut rsi = vec![None; data.len()];
-
-    if data.len() < period || period <= 1 {
-        return rsi;
-    }
-
-    let mut total_up = 0.0;
-    let mut total_down = 0.0;
-    let mut avg_up = None;
-    let mut avg_down = None;
-    let mut seeded_changes = 0usize;
-
-    for i in 1..data.len() {
-        let (Some(current), Some(prev)) = (data[i], data[i - 1]) else {
-            if avg_up.is_none() {
-                total_up = 0.0;
-                total_down = 0.0;
-                seeded_changes = 0;
-            }
-            continue;
-        };
-
-        let change = current - prev;
-
-        if let (Some(current_avg_up), Some(current_avg_down)) = (avg_up, avg_down) {
-            let up = change.max(0.0);
-            let down = change.min(0.0).abs();
-            let next_avg_up = (current_avg_up * (period - 1) as f64 + up) / period as f64;
-            let next_avg_down = (current_avg_down * (period - 1) as f64 + down) / period as f64;
-            avg_up = Some(next_avg_up);
-            avg_down = Some(next_avg_down);
-
-            let rsi_point = if next_avg_up == 0.0 && next_avg_down == 0.0 {
-                None
-            } else if next_avg_down == 0.0 {
-                Some(100.0)
-            } else if next_avg_up == 0.0 {
-                Some(0.0)
-            } else {
-                Some((next_avg_up / (next_avg_up + next_avg_down)) * 100.0)
-            };
-
-            rsi[i] = rsi_point;
-            continue;
-        }
-
-        if change > 0.0 {
-            total_up += change;
-        } else {
-            total_down += change.abs();
-        }
-
-        seeded_changes += 1;
-        if seeded_changes == period - 1 {
-            avg_up = Some(total_up / (period - 1) as f64);
-            avg_down = Some(total_down / (period - 1) as f64);
-        }
-    }
-
-    rsi
+    let mut state = stream::Rsi::new(period, 0);
+    data.iter().map(|&v| state.next_line(v)).collect()
 }
 
 pub fn rsi_signal(data: &[Option<f64>], period: usize, signal_period: usize) -> Vec<Option<f64>> {
@@ -79,11 +21,131 @@ pub fn rsi_signal(data: &[Option<f64>], period: usize, signal_period: usize) -> 
     ema(&line, signal_period)
 }
 
+pub mod stream {
+
+    use crate::indicators::ema::stream::Ema;
+    use crate::indicators::Series;
+    #[derive(Clone)]
+    pub struct Rsi {
+        period: usize,
+        previous: Option<f64>,
+        changes: usize,
+        up: f64,
+        down: f64,
+        signal: Ema,
+    }
+
+    impl Default for Rsi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_SIGNAL_PERIOD)
+        }
+    }
+
+    impl Rsi {
+        pub const DEFAULT_PERIOD: usize = 14;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
+
+        pub fn new(period: usize, signal_period: usize) -> Self {
+            Self {
+                period,
+                previous: None,
+                changes: 0,
+                up: 0.,
+                down: 0.,
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> (Series, Series) {
+            self.reset();
+            data.iter().map(|&v| self.commit(v)).unzip()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            let line = self.next_line(value.into());
+            (line, self.signal.commit(line))
+        }
+
+        pub fn reset(&mut self) {
+            self.previous = None;
+            self.changes = 0;
+            self.up = 0.;
+            self.down = 0.;
+            self.signal.reset();
+        }
+        pub(super) fn next_line(&mut self, value: Option<f64>) -> Option<f64> {
+            if self.period <= 1 {
+                return None;
+            }
+            let seed = self.period - 1;
+            let previous = std::mem::replace(&mut self.previous, value);
+            let (Some(current), Some(prev)) = (value, previous) else {
+                if self.changes < seed {
+                    self.changes = 0;
+                    self.up = 0.;
+                    self.down = 0.;
+                }
+                return None;
+            };
+            let change = current - prev;
+            if self.changes < seed {
+                if change > 0. {
+                    self.up += change;
+                } else {
+                    self.down += change.abs();
+                }
+                self.changes += 1;
+                if self.changes == seed {
+                    self.up /= seed as f64;
+                    self.down /= seed as f64;
+                }
+                return None;
+            }
+            self.up = (self.up * seed as f64 + change.max(0.)) / self.period as f64;
+            self.down = (self.down * seed as f64 + change.min(0.).abs()) / self.period as f64;
+            match (self.up, self.down) {
+                (0., 0.) => None,
+                (_, 0.) => Some(100.),
+                (0., _) => Some(0.),
+                (up, down) => Some(up / (up + down) * 100.),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn preview_preserves_rsi_seed_and_signal_across_gaps() {
+        let data = [
+            Some(2.),
+            None,
+            Some(4.),
+            Some(3.),
+            Some(2.),
+            Some(5.),
+            Some(1.),
+            None,
+            Some(1.),
+            Some(2.),
+        ];
+        let (line, signal) = super::rsi(&data, 3, 2);
+        let mut state = super::stream::Rsi::new(3, 2);
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(500.);
+            assert_eq!(state.preview(v), (line[i], signal[i]));
+            assert_eq!(state.commit(v), (line[i], signal[i]));
+        }
+        assert_eq!(state.initialize(&data), (line, signal));
+    }
 
     #[test]
     fn test_rsi() {

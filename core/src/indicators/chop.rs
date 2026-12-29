@@ -34,6 +34,8 @@ pub fn chop(
     result
 }
 
+window_stream!(Chop, chop, (high, low, close), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

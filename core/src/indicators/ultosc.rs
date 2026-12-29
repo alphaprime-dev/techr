@@ -125,6 +125,8 @@ impl RangeSum {
     }
 }
 
+window_stream!(Ultosc, ultosc, (highs, lows, closes), (period_short: usize = 7 => DEFAULT_PERIOD_SHORT, period_medium: usize = 14 => DEFAULT_PERIOD_MEDIUM, period_long: usize = 28 => DEFAULT_PERIOD_LONG), period_short + period_medium + period_long, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

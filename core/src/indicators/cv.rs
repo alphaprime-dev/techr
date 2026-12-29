@@ -31,6 +31,27 @@ pub fn cv(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> Vec<Opt
     cv
 }
 
+composite_stream!(
+    Cv, (highs, lows),
+    (period: usize = 10 => DEFAULT_PERIOD),
+    1,
+    {
+        ema: Ema = Ema::new(period), history: std::collections::VecDeque<Option<f64>>=Default::default(),
+    },
+    |s| {
+        let v = s.ema.commit(highs.zip(lows).map(|(h, l)| h - l));
+        s.history.push_back(v);
+        if s.history.len() <= s.period {
+            return None;
+        }
+        let old = s.history.pop_front()??;
+        if old == 0.0 {
+            return None;
+        }
+        Some((v? - old) / old * 100.)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

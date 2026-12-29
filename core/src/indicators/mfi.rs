@@ -15,19 +15,15 @@ pub fn mfi(
     {
         return vec![None; len];
     }
-    let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
+    let typical_price_at = |i: usize| typical(highs[i], lows[i], closes[i]);
     let mut previous_price = typical_price_at(0);
     let mut flows = Vec::with_capacity(len - 1);
     let mut result = Vec::with_capacity(len);
     for (i, &volume) in volumes.iter().enumerate().skip(1) {
         let current_price = typical_price_at(i);
         let preceding_price = std::mem::replace(&mut previous_price, current_price);
-        if let (Some(prev), Some(price), Some(volume)) = (preceding_price, current_price, volume) {
-            let amount = price * volume;
-            flows.push((
-                if price > prev { amount } else { 0.0 },
-                if price < prev { amount } else { 0.0 },
-            ));
+        if let Some(amounts) = flow(preceding_price, current_price, volume) {
+            flows.push(amounts);
         } else {
             write_money_flows(&flows, period, i, &mut result);
             flows.clear();
@@ -36,6 +32,19 @@ pub fn mfi(
     write_money_flows(&flows, period, len, &mut result);
     result.resize(len, None);
     result
+}
+
+fn typical(high: Option<f64>, low: Option<f64>, close: Option<f64>) -> Option<f64> {
+    Some((high? + low? + close?) / 3.)
+}
+
+fn flow(previous: Option<f64>, current: Option<f64>, volume: Option<f64>) -> Option<(f64, f64)> {
+    let (prev, price) = (previous?, current?);
+    let amount = price * volume?;
+    Some((
+        if price > prev { amount } else { 0. },
+        if price < prev { amount } else { 0. },
+    ))
 }
 
 fn write_money_flows(
@@ -77,6 +86,129 @@ fn write_money_flows(
 fn flow_index(positive: f64, negative: f64) -> Option<f64> {
     let total = positive + negative;
     (total > 0.0).then(|| (positive / total) * 100.0)
+}
+
+pub mod stream {
+    use std::collections::VecDeque;
+    #[derive(Clone)]
+    pub struct Mfi {
+        period: usize,
+        previous: Option<f64>,
+        flows: VecDeque<(f64, f64)>,
+    }
+
+    impl Default for Mfi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Mfi {
+        pub const DEFAULT_PERIOD: usize = 14;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                previous: None,
+                flows: VecDeque::new(),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
+                return vec![None; high.len()];
+            }
+
+            (0..high.len())
+                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let current = super::typical(high.into(), low.into(), close.into());
+            self.index(super::flow(self.previous, current, volume.into())?)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+            let volume = volume.into();
+            let current = super::typical(high, low, close);
+            let previous = std::mem::replace(&mut self.previous, current);
+            let Some(flow) = super::flow(previous, current, volume) else {
+                self.flows.clear();
+                return None;
+            };
+            if self.period <= 1 {
+                return None;
+            }
+            let result = self.index(flow);
+            self.flows.push_back(flow);
+            if self.flows.len() == self.period {
+                self.flows.pop_front();
+            }
+            result
+        }
+
+        fn index(&self, flow: (f64, f64)) -> Option<f64> {
+            if self.period <= 1 || self.flows.len() + 1 != self.period {
+                return None;
+            }
+            let (up, down) = self
+                .flows
+                .iter()
+                .fold((0., 0.), |(u, d), &(a, b)| (u + a, d + b));
+            super::flow_index(up + flow.0, down + flow.1)
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+        let volume = values.map(|x| x.map(|v| v * 100.));
+        let expected = super::mfi(&values, &low, &values, &volume, 2);
+        let mut state = super::stream::Mfi::new(2);
+        assert_eq!(state.initialize(&values, &low, &values, &volume), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::mfi(&values[..=i], &low[..=i], &values[..=i], &volume[..=i], 2);
+            let point = expected[i];
+            assert_eq!(
+                state.preview(values[i], low[i], values[i], volume[i]),
+                point
+            );
+            assert_eq!(state.commit(values[i], low[i], values[i], volume[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

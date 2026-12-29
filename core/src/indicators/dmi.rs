@@ -1,17 +1,10 @@
-use crate::utils::{calc_true_ranges_aligned, wilders_smoothing_aligned};
-
 pub fn dmi(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
     closes: &[Option<f64>],
     period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let trs = calc_true_ranges_aligned(highs, lows, closes);
-    let tr_sum = wilders_smoothing_aligned(&trs, period);
-    (
-        direction::<true>(highs, lows, &trs, &tr_sum, period),
-        direction::<false>(highs, lows, &trs, &tr_sum, period),
-    )
+    stream::Dmi::new(period).initialize(highs, lows, closes)
 }
 
 pub fn dmi_plus(
@@ -38,47 +31,121 @@ fn dmi_side<const PLUS: bool>(
     closes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let trs = calc_true_ranges_aligned(highs, lows, closes);
-    let tr_sum = wilders_smoothing_aligned(&trs, period);
-    direction::<PLUS>(highs, lows, &trs, &tr_sum, period)
+    if highs.len() != lows.len() || highs.len() != closes.len() {
+        return vec![None; highs.len()];
+    }
+    let mut state = stream::Dmi::new(period);
+    (0..highs.len())
+        .map(|i| {
+            let (p, m) = state.commit(highs[i], lows[i], closes[i]);
+            if PLUS {
+                p
+            } else {
+                m
+            }
+        })
+        .collect()
 }
 
-fn direction<const PLUS: bool>(
-    highs: &[Option<f64>],
-    lows: &[Option<f64>],
-    trs: &[Option<f64>],
-    tr_sum: &[Option<f64>],
-    period: usize,
-) -> Vec<Option<f64>> {
-    let len = highs.len();
-    let mut movement = vec![None; len];
-    if len != lows.len() || len != trs.len() || period == 0 {
-        return movement;
-    }
-    for i in 1..len {
-        let (Some(prev_high), Some(high), Some(prev_low), Some(low), Some(_)) =
-            (highs[i - 1], highs[i], lows[i - 1], lows[i], trs[i])
-        else {
-            continue;
-        };
+pub mod stream {
 
-        let delta_high = (high - prev_high).max(0.0);
-        let delta_low = (prev_low - low).max(0.0);
+    #[derive(Clone)]
+    pub struct Dmi {
+        period: usize,
+        previous: Option<(f64, f64, f64)>,
+        count: usize,
+        totals: [f64; 3],
+    }
 
-        let (delta, opposite) = if PLUS {
-            (delta_high, delta_low)
-        } else {
-            (delta_low, delta_high)
-        };
-        movement[i] = Some(if delta > opposite { delta } else { 0.0 });
+    impl Default for Dmi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
     }
-    let mut line = wilders_smoothing_aligned(&movement, period);
-    for (point, &total) in line.iter_mut().zip(tr_sum) {
-        *point = point
-            .zip(total)
-            .and_then(|(dm, tr)| (tr != 0.0).then(|| dm / tr * 100.0));
+
+    impl Dmi {
+        pub const DEFAULT_PERIOD: usize = 14;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                previous: None,
+                count: 0,
+                totals: [0.; 3],
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return (vec![None; highs.len()], vec![None; highs.len()]);
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .unzip()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(high, low, close)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+
+            let prev = self.previous;
+            self.previous = high.zip(low).zip(close).map(|((h, l), c)| (h, l, c));
+            let (Some((ph, pl, pc)), Some(h), Some(l)) = (prev, high, low) else {
+                if self.count < self.period {
+                    self.count = 0;
+                    self.totals = [0.; 3];
+                }
+                return (None, None);
+            };
+            if self.period == 0 {
+                return (None, None);
+            }
+            let up = (h - ph).max(0.);
+            let down = (pl - l).max(0.);
+            let changes = [
+                if up > down { up } else { 0. },
+                if down > up { down } else { 0. },
+                h.max(pc) - l.min(pc),
+            ];
+            self.count += 1;
+            for (sum, value) in self.totals.iter_mut().zip(changes) {
+                if self.count >= self.period {
+                    *sum -= *sum / self.period as f64;
+                }
+                *sum += value;
+            }
+            let [plus, minus, tr] = self.totals;
+            if self.count < self.period || tr == 0. {
+                return (None, None);
+            }
+            (Some(plus / tr * 100.), Some(minus / tr * 100.))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
     }
-    line
 }
 
 #[cfg(test)]

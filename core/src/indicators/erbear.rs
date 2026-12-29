@@ -19,6 +19,19 @@ pub fn erbear(lows: &[Option<f64>], closes: &[Option<f64>], period: usize) -> Ve
     erbear
 }
 
+composite_stream!(
+    Erbear, (lows, closes),
+    (period: usize = 13 => DEFAULT_PERIOD),
+    1,
+    {
+        ema: Ema = Ema::new(period),
+    },
+    |s| {
+        let avg = s.ema.commit(closes);
+        Some(lows? - avg?)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

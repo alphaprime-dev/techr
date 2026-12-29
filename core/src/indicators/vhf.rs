@@ -32,6 +32,8 @@ impl super::FinitePrices<'_> {
     }
 }
 
+window_stream!(Vhf, vhf, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

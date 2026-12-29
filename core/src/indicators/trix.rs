@@ -24,12 +24,7 @@ pub fn trix_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
                 return None;
             }
 
-            match (current, triple_ema[idx - 1]) {
-                (Some(current), Some(previous)) if previous != 0.0 => {
-                    Some(((current - previous) / previous) * 100.0)
-                }
-                _ => None,
-            }
+            change(current, triple_ema[idx - 1])
         })
         .collect()
 }
@@ -37,6 +32,89 @@ pub fn trix_line(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 pub fn trix_signal(data: &[Option<f64>], period: usize, signal_period: usize) -> Vec<Option<f64>> {
     let line = trix_line(data, period);
     ema(&line, signal_period)
+}
+
+fn change(current: Option<f64>, previous: Option<f64>) -> Option<f64> {
+    let (current, previous) = (current?, previous?);
+    (previous != 0.).then(|| ((current - previous) / previous) * 100.)
+}
+
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    #[derive(Clone)]
+    pub struct Trix {
+        period: usize,
+        signal_period: usize,
+        averages: [Ema; 3],
+        previous: Option<f64>,
+        signal: Ema,
+    }
+
+    impl Default for Trix {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_SIGNAL_PERIOD)
+        }
+    }
+
+    impl Trix {
+        pub const DEFAULT_PERIOD: usize = 30;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
+
+        pub fn new(period: usize, signal_period: usize) -> Self {
+            Self {
+                period,
+                signal_period,
+                averages: std::array::from_fn(|_| Ema::new(period)),
+                previous: None,
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            value: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+
+            (0..value.len()).map(|i| self.commit(value[i])).unzip()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            let value = value.into();
+            let current = self.averages.iter_mut().fold(value, |v, avg| avg.commit(v));
+            let previous = std::mem::replace(&mut self.previous, current);
+            let line = super::change(current, previous);
+            (line, self.signal.commit(line))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period, self.signal_period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+
+        let expected = super::trix(&values, 2, 2);
+        let mut state = super::stream::Trix::new(2, 2);
+        assert_eq!(state.initialize(&values), expected);
+        state.reset();
+        for (i, &value) in values.iter().enumerate() {
+            let expected = super::trix(&values[..=i], 2, 2);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(value), point);
+            assert_eq!(state.commit(value), point);
+        }
+    }
 }
 
 #[cfg(test)]

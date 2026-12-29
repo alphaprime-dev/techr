@@ -24,3 +24,4 @@ pub fn calc_bop(open: f64, high: f64, low: f64, close: f64) -> Option<f64> {
     }
     Some(if range <= 0.0 { 0.0 } else { body / range })
 }
+window_stream!(Bop, bop, (opens, highs, lows, closes), (), 0, 1);

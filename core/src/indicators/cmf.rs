@@ -7,63 +7,145 @@ pub fn cmf(
     volumes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let mut cmf = vec![None; highs.len()];
-    let len = highs.len();
+    stream::Cmf::new(period).initialize(highs, lows, closes, volumes)
+}
 
-    if len != lows.len()
-        || len != closes.len()
-        || len != volumes.len()
-        || len < period
-        || period == 0
-    {
-        return cmf;
+pub mod stream {
+    #[derive(Clone)]
+    pub struct Cmf {
+        period: usize,
+        window: Vec<(f64, f64)>,
+        flow: f64,
+        volume: f64,
+        count: usize,
+        last_nonzero: usize,
+        run: usize,
     }
 
-    let mut window = vec![(0.0, 0.0); period];
-    let mut sum_money_flow = 0.0;
-    let mut sum_volume = 0.0;
-    let mut valid_start = 0;
-    let mut last_nonzero_volume_end = 0;
-
-    let rows = highs.iter().zip(lows).zip(closes).zip(volumes);
-    for (i, ((((high, low), close), volume), result)) in rows.zip(&mut cmf).enumerate() {
-        let slot = i % period;
-        let (old_flow, old_volume) = std::mem::take(&mut window[slot]);
-        let empty = last_nonzero_volume_end <= i.saturating_sub(period - 1);
-        sum_money_flow = crate::utils::remaining_sum(sum_money_flow, old_flow, empty, || {
-            window.iter().map(|x| x.0)
-        });
-        sum_volume = crate::utils::remaining_sum(sum_volume, old_volume, empty, || {
-            window.iter().map(|x| x.1)
-        });
-
-        let (Some(high), Some(low), Some(close), Some(volume)) = (
-            *high,
-            *low,
-            *close,
-            volume.filter(|volume| volume.is_finite()),
-        ) else {
-            valid_start = i + 1;
-            continue;
-        };
-        let (flow, volume) = if high == low {
-            (0.0, 0.0)
-        } else {
-            (calc_clv(high, low, close) * volume, volume)
-        };
-        window[slot] = (flow, volume);
-        sum_money_flow += flow;
-        sum_volume += volume;
-        if volume != 0.0 {
-            last_nonzero_volume_end = i + 1;
-        }
-
-        if i + 1 - valid_start >= period && sum_volume != 0.0 {
-            *result = Some(sum_money_flow / sum_volume);
+    impl Default for Cmf {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
         }
     }
 
-    cmf
+    impl Cmf {
+        pub const DEFAULT_PERIOD: usize = 20;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                window: Vec::new(),
+                flow: 0.,
+                volume: 0.,
+                count: 0,
+                last_nonzero: 0,
+                run: 0,
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
+                return vec![None; high.len()];
+            }
+
+            (0..high.len())
+                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+            let volume = volume.into();
+            if self.period == 0 {
+                return None;
+            }
+            let slot = self.count % self.period;
+            self.count += 1;
+            if self.window.len() < self.period {
+                self.window.push((0., 0.));
+            }
+            let (old_flow, old_volume) = std::mem::take(&mut self.window[slot]);
+            let empty = self.last_nonzero <= self.count.saturating_sub(self.period);
+            self.flow = crate::utils::remaining_sum(self.flow, old_flow, empty, || {
+                self.window.iter().map(|v| v.0)
+            });
+            self.volume = crate::utils::remaining_sum(self.volume, old_volume, empty, || {
+                self.window.iter().map(|v| v.1)
+            });
+            let (Some(high), Some(low), Some(close), Some(volume)) =
+                (high, low, close, volume.filter(|v| v.is_finite()))
+            else {
+                self.run = 0;
+                return None;
+            };
+            let (flow, volume) = if high == low {
+                (0., 0.)
+            } else {
+                (super::calc_clv(high, low, close) * volume, volume)
+            };
+            self.window[slot] = (flow, volume);
+            self.flow += flow;
+            self.volume += volume;
+            if volume != 0. {
+                self.last_nonzero = self.count;
+            }
+            self.run += 1;
+            (self.run >= self.period && self.volume != 0.).then(|| self.flow / self.volume)
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+        let volume = values.map(|x| x.map(|v| v * 100.));
+        let expected = super::cmf(&values, &low, &values, &volume, 2);
+        let mut state = super::stream::Cmf::new(2);
+        assert_eq!(state.initialize(&values, &low, &values, &volume), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::cmf(&values[..=i], &low[..=i], &values[..=i], &volume[..=i], 2);
+            let point = expected[i];
+            assert_eq!(
+                state.preview(values[i], low[i], values[i], volume[i]),
+                point
+            );
+            assert_eq!(state.commit(values[i], low[i], values[i], volume[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

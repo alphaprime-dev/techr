@@ -41,6 +41,8 @@ fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+window_stream!(Percentrank, percentrank, (data), (period: usize = 20 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,3 +27,4 @@ fn dense_regression_preserves_recenter_boundaries() {
             .all(|(&a, b)| a.to_bits() == b.unwrap().to_bits()));
     }
 }
+window_stream!(LinearregAngle, linearreg_angle, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);

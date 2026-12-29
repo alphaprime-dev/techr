@@ -15,6 +15,8 @@ pub fn mom(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+window_stream!(Mom, mom, (closes), (period: usize = 10 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

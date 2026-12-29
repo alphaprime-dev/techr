@@ -140,3 +140,5 @@ fn falling_alternating_values_recover_after_a_pair_of_outliers() {
     assert_eq!(&values[1001..], &fresh[999..]);
     assert!((values.last().unwrap().unwrap() + 1.).abs() < 1e-10);
 }
+
+window_stream!(Linearreg, linearreg, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);

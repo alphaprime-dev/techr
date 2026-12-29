@@ -58,6 +58,8 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<(Vec
     (!invalid.into_inner()).then_some((result, period - 1))
 }
 
+window_stream!(Midprice, midprice, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

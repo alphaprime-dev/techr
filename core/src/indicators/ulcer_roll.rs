@@ -26,6 +26,8 @@ pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     })
 }
 
+window_stream!(UlcerRoll, ulcer_roll, (data), (period: usize = 14 => DEFAULT_PERIOD), period.saturating_mul(2), 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -66,6 +66,8 @@ pub fn bband_lower(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> V
     lower
 }
 
+window_stream!(Bband, bband, (data), (period: usize = 5 => DEFAULT_PERIOD, sigma: f64 = 2.0 => DEFAULT_SIGMA), period, 3);
+
 #[cfg(test)]
 mod tests {
     use super::*;

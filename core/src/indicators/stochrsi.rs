@@ -51,6 +51,36 @@ pub fn stochrsi_percent_k(
     percent_k
 }
 
+composite_stream!(
+    Stochrsi, (closes),
+    (period_rsi: usize = 14 => DEFAULT_PERIOD_RSI, period_k: usize = 5 => DEFAULT_PERIOD_K, period_d: usize = 3 => DEFAULT_PERIOD_D),
+    2,
+    {
+        rsi: Rsi = Rsi::new(period_rsi,1),
+        history: std::collections::VecDeque<Option<f64>> = Default::default(),
+        mean: Sma = Sma::new(period_d),
+    },
+    |s| {
+        let v = s.rsi.commit(closes).0;
+        s.history.push_back(v);
+        if s.history.len() > s.period_k {
+            s.history.pop_front();
+        }
+        let k = (|| {
+            if s.period_k <= 1 || s.history.len() != s.period_k || s.history.contains(&None) {
+                return None;
+            }
+            let hi = s.history.iter().flatten().copied().reduce(f64::max)?;
+            let lo = s.history.iter().flatten().copied().reduce(f64::min)?;
+            if hi - lo <= super::FLAT_RANGE_RELATIVE_TOLERANCE * (hi.abs() + lo.abs()) {
+                return None;
+            }
+            Some((v? - lo) / (hi - lo) * 100.)
+        })();
+        (k, s.mean.commit(k))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

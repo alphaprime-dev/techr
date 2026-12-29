@@ -1,3 +1,6 @@
+#[macro_use]
+mod streaming;
+
 type Series = Vec<Option<f64>>;
 
 mod ac;
@@ -378,6 +381,124 @@ impl<'a> FinitePrices<'a> {
     fn has_large_prices(&self) -> bool {
         self.1
     }
+}
+
+pub mod stream {
+    pub use super::ac::stream::Ac;
+    pub use super::ad::stream::Ad;
+    pub use super::adr::stream::Adr;
+    pub use super::adx::stream::Adx;
+    pub use super::adxr::stream::Adxr;
+    pub use super::alma::stream::Alma;
+    pub use super::ao::stream::Ao;
+    pub use super::apo::stream::Apo;
+    pub use super::aroon::stream::Aroon;
+    pub use super::aroonosc::stream::Aroonosc;
+    pub use super::atr::stream::Atr;
+    pub use super::avgdev::stream::Avgdev;
+    pub use super::avgprice::stream::Avgprice;
+    pub use super::bband::stream::Bband;
+    pub use super::bbw::stream::Bbw;
+    pub use super::beta::stream::Beta;
+    pub use super::bop::stream::Bop;
+    pub use super::candles::stream::*;
+    pub use super::cci::stream::Cci;
+    pub use super::cg::stream::Cg;
+    pub use super::chop::stream::Chop;
+    pub use super::cmf::stream::Cmf;
+    pub use super::cmo::stream::Cmo;
+    pub use super::cmou::stream::Cmou;
+    pub use super::co::stream::Co;
+    pub use super::coppock::stream::Coppock;
+    pub use super::correl::stream::Correl;
+    pub use super::cti::stream::Cti;
+    pub use super::cv::stream::Cv;
+    pub use super::dema::stream::Dema;
+    pub use super::disparity::stream::Disparity;
+    pub use super::dmi::stream::Dmi;
+    pub use super::dpo::stream::Dpo;
+    pub use super::dx::stream::Dx;
+    pub use super::efi::stream::Efi;
+    pub use super::ema::stream::Ema;
+    pub use super::env::stream::Env;
+    pub use super::eom::stream::Eom;
+    pub use super::er::stream::Er;
+    pub use super::erbear::stream::Erbear;
+    pub use super::erbull::stream::Erbull;
+    pub use super::fosc::stream::Fosc;
+    pub use super::hma::stream::Hma;
+    pub use super::ibs::stream::Ibs;
+    pub use super::ichimoku::stream::Ichimoku;
+    pub use super::imi::stream::Imi;
+    pub use super::kama::stream::Kama;
+    pub use super::kc::stream::Kc;
+    pub use super::linearreg::stream::Linearreg;
+    pub use super::linearreg_angle::stream::LinearregAngle;
+    pub use super::linearreg_intercept::stream::LinearregIntercept;
+    pub use super::linearreg_slope::stream::LinearregSlope;
+    pub use super::macd::stream::Macd;
+    pub use super::mama::stream::Mama;
+    pub use super::marketfi::stream::Marketfi;
+    pub use super::massi::stream::Massi;
+    pub use super::median::stream::Median;
+    pub use super::medprice::stream::Medprice;
+    pub use super::mfi::stream::Mfi;
+    pub use super::midpoint::stream::Midpoint;
+    pub use super::midprice::stream::Midprice;
+    pub use super::minus_dm::stream::MinusDm;
+    pub use super::mom::stream::Mom;
+    pub use super::natr::stream::Natr;
+    pub use super::nvi::stream::Nvi;
+    pub use super::obv::stream::Obv;
+    pub use super::pchan::stream::Pchan;
+    pub use super::percentb::stream::Percentb;
+    pub use super::percentile::stream::Percentile;
+    pub use super::percentrank::stream::Percentrank;
+    pub use super::plus_dm::stream::PlusDm;
+    pub use super::ppo::stream::Ppo;
+    pub use super::psar::stream::Psar;
+    pub use super::psl::stream::Psl;
+    pub use super::pvi::stream::Pvi;
+    pub use super::pvo::stream::Pvo;
+    pub use super::pvt::stream::Pvt;
+    pub use super::qstick::stream::Qstick;
+    pub use super::rma::stream::Rma;
+    pub use super::roc::stream::Roc;
+    pub use super::rocp::stream::Rocp;
+    pub use super::rocr::stream::Rocr;
+    pub use super::rocr100::stream::Rocr100;
+    pub use super::rsi::stream::Rsi;
+    pub use super::rvol::stream::Rvol;
+    pub use super::sma::stream::Sma;
+    pub use super::sonar::stream::Sonar;
+    pub use super::ssf::stream::Ssf;
+    pub use super::stddev::stream::Stddev;
+    pub use super::stochf::stream::Stochf;
+    pub use super::stochrsi::stream::Stochrsi;
+    pub use super::stochs::stream::Stochs;
+    pub use super::supertrend::stream::Supertrend;
+    pub use super::t3::stream::T3;
+    pub use super::tema::stream::Tema;
+    pub use super::trange::stream::Trange;
+    pub use super::trima::stream::Trima;
+    pub use super::trix::stream::Trix;
+    pub use super::tsf::stream::Tsf;
+    pub use super::tsi::stream::Tsi;
+    pub use super::typprice::stream::Typprice;
+    pub use super::ulcer::stream::Ulcer;
+    pub use super::ulcer_roll::stream::UlcerRoll;
+    pub use super::ultosc::stream::Ultosc;
+    pub use super::var::stream::Var;
+    pub use super::vhf::stream::Vhf;
+    pub use super::vidya::stream::Vidya;
+    pub use super::vr::stream::Vr;
+    pub use super::vwap::stream::Vwap;
+    pub use super::vwma::stream::Vwma;
+    pub use super::wad::stream::Wad;
+    pub use super::wclprice::stream::Wclprice;
+    pub use super::willr::stream::Willr;
+    pub use super::wma::stream::Wma;
+    pub use super::zlema::stream::Zlema;
 }
 
 #[cfg(test)]

@@ -60,6 +60,8 @@ pub fn pchan_middle(
     middle
 }
 
+window_stream!(Pchan, pchan, (highs, lows), (period: usize = 20 => DEFAULT_PERIOD), period, 3);
+
 #[cfg(test)]
 mod tests {
     use super::*;

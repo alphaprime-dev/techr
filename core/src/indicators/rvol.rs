@@ -72,3 +72,4 @@ fn rvol_recovers_after_successive_drops_in_volume() {
     assert_eq!(rvol(&v, 2)[4], Some(1.));
     assert_eq!(rvol(&v, 3)[5], Some(1.));
 }
+window_stream!(Rvol, rvol, (volumes), (period: usize = 20 => DEFAULT_PERIOD), period, 1);

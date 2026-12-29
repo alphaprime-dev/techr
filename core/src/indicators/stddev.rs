@@ -71,6 +71,8 @@ pub(super) fn for_each_mean_stddev<T: crate::utils::WindowValue>(
     );
 }
 
+window_stream!(Stddev, stddev, (data), (period: usize = 5 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

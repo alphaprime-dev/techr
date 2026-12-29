@@ -33,6 +33,8 @@ pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+window_stream!(Disparity, disparity, (data), (period: usize = 20 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

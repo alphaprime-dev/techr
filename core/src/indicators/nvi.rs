@@ -21,42 +21,169 @@ pub fn nvi_signal(
 }
 
 pub fn nvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64>> {
-    let len = closes.len();
-    let mut nvi_line = vec![None; len];
+    if closes.len() < 2 || closes.len() != volumes.len() {
+        return vec![None; closes.len()];
+    }
+    let mut index = VolumeIndex::default();
+    closes
+        .iter()
+        .zip(volumes)
+        .map(|(&c, &v)| index.next(c, v, std::cmp::Ordering::Less))
+        .collect()
+}
 
-    if len < 2 || len != volumes.len() {
-        return nvi_line;
+#[derive(Clone, Default)]
+pub(super) struct VolumeIndex {
+    previous: Option<(Option<f64>, Option<f64>)>,
+    value: Option<f64>,
+}
+
+impl VolumeIndex {
+    pub(super) fn is_empty(&self) -> bool {
+        self.previous.is_none()
     }
 
-    let mut nvi_point = None;
-    if let (Some(_), Some(_)) = (closes[0], volumes[0]) {
-        nvi_point = Some(1000.0);
-        nvi_line[0] = Some(1000.0);
-    }
-
-    for i in 1..len {
-        let (Some(close), Some(prev_close), Some(volume), Some(prev_volume), Some(current_nvi)) = (
-            closes[i],
-            closes[i - 1],
-            volumes[i],
-            volumes[i - 1],
-            nvi_point,
-        ) else {
-            continue;
+    pub(super) fn next(
+        &mut self,
+        close: Option<f64>,
+        volume: Option<f64>,
+        direction: std::cmp::Ordering,
+    ) -> Option<f64> {
+        let previous = self.previous.replace((close, volume));
+        let (close, volume) = (close?, volume?);
+        let Some((price, previous_volume)) = previous else {
+            self.value = Some(1000.);
+            return self.value;
         };
-
-        let mut next_nvi = current_nvi;
-        if volume < prev_volume {
-            if prev_close == 0.0 {
-                continue;
+        let (price, previous_volume) = (price?, previous_volume?);
+        if volume.partial_cmp(&previous_volume) == Some(direction) {
+            if price == 0. {
+                return None;
             }
-            next_nvi += (close - prev_close) * 100.0 / prev_close;
+            self.value = Some(self.value? + (close - price) * 100. / price);
         }
-        nvi_point = Some(next_nvi);
-        nvi_line[i] = Some(next_nvi);
+        self.value
+    }
+}
+
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    use super::VolumeIndex;
+    #[derive(Clone)]
+    pub struct Nvi {
+        signal_period: usize,
+        index: VolumeIndex,
+        signal: Ema,
     }
 
-    nvi_line
+    impl Default for Nvi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_SIGNAL_PERIOD)
+        }
+    }
+
+    impl Nvi {
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 255;
+
+        pub fn new(signal_period: usize) -> Self {
+            Self {
+                signal_period,
+                index: VolumeIndex::default(),
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            if volume.len() != close.len() {
+                return (vec![None; close.len()], vec![None; close.len()]);
+            }
+            (0..close.len())
+                .map(|i| self.advance(close[i], volume[i], close.len() == 1))
+                .unzip()
+        }
+
+        pub fn preview(
+            &self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(close, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.advance(close.into(), volume.into(), self.index.is_empty())
+        }
+
+        fn advance(
+            &mut self,
+            close: Option<f64>,
+            volume: Option<f64>,
+            single_row: bool,
+        ) -> (Option<f64>, Option<f64>) {
+            let line = self.index.next(close, volume, std::cmp::Ordering::Less);
+            let signal = self.signal.commit(line);
+            // A one-row batch hides both seeds until a second bar arrives.
+            if single_row {
+                (None, None)
+            } else {
+                (line, signal)
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.signal_period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn one_bar_history_seeds_the_next_index_and_signal() {
+        let close = [Some(10.), Some(12.)];
+        let volume = [Some(100.), Some(80.)];
+        let mut state = super::stream::Nvi::new(2);
+        assert_eq!(state.commit(close[0], volume[0]), (None, None));
+        assert_eq!(
+            state.commit(close[1], volume[1]),
+            (Some(1020.), Some(1010.))
+        );
+        assert_eq!(
+            state.initialize(&close[..1], &volume[..1]),
+            (vec![None], vec![None])
+        );
+        assert_eq!(
+            state.commit(close[1], volume[1]),
+            (Some(1020.), Some(1010.))
+        );
+    }
+
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::nvi(&values, &low, 2);
+        let mut state = super::stream::Nvi::new(2);
+        assert_eq!(state.initialize(&values, &low), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::nvi(&values[..=i], &low[..=i], 2);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(values[i], low[i]), point);
+            assert_eq!(state.commit(values[i], low[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

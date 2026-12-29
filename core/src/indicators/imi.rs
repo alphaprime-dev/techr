@@ -75,3 +75,4 @@ fn imi_balances_small_opposing_bodies_after_a_large_gain_expires() {
     let close = [0.3, 0.4, 1e-17, -1e-17].map(Some);
     assert_eq!(imi(&[Some(0.); 4], &close, 2)[3], Some(50.));
 }
+window_stream!(Imi, imi, (opens, closes), (period: usize = 14 => DEFAULT_PERIOD), period, 1);

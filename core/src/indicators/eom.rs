@@ -40,15 +40,7 @@ pub fn eom_line(
         .iter()
         .zip(lows)
         .zip(volumes)
-        .map(|((&high, &low), &volume)| {
-            let (Some(high), Some(low)) = (high, low) else {
-                previous_midpoint = None;
-                return None;
-            };
-            let midpoint = (high + low) / 2.0;
-            let previous = previous_midpoint.replace(midpoint)?;
-            raw_eom(midpoint - previous, high - low, volume?, scale)
-        });
+        .map(|((&high, &low), &volume)| movement(&mut previous_midpoint, high, low, volume, scale));
     eom_sma(raw_values, volumes, period)
 }
 
@@ -63,56 +55,82 @@ fn eom_sma(
         return result;
     }
 
-    let mut window = vec![0.0; period];
-    let mut sum = 0.0;
-    let mut valid_start = 0;
-    let mut last_nonzero_end = 0;
-    let mut previous = None;
-    let mut same_count = 0;
-    let mut end = 0usize;
-
-    for (i, (value, result)) in values.zip(&mut result).enumerate() {
-        if volumes[i] == Some(0.0) {
-            continue;
-        }
-        end += 1;
-        let slot = (end - 1) % period;
-        let old = std::mem::take(&mut window[slot]);
-        sum = crate::utils::remaining_sum(
-            sum,
-            old,
-            last_nonzero_end <= end.saturating_sub(period),
-            || window.iter().copied(),
-        );
-        window[slot] = value.unwrap_or(0.0);
-        if let Some(value) = value {
-            sum += value;
-            same_count = if Some(value) == previous {
-                same_count + 1
-            } else {
-                1
-            };
-            if value != 0.0 {
-                last_nonzero_end = end;
-            }
-        } else {
-            valid_start = end;
-            same_count = 0;
-        }
-
-        previous = value;
-        if same_count >= period {
-            let value = value.unwrap();
-            sum = value * period as f64;
-            *result = Some(value);
-            continue;
-        }
-        if end - valid_start >= period {
-            *result = Some(sum / period as f64);
+    let mut average = Average::default();
+    for ((value, volume), out) in values.zip(volumes).zip(&mut result) {
+        if *volume != Some(0.) {
+            *out = average.next(value, period);
         }
     }
-
     result
+}
+
+fn movement(
+    previous: &mut Option<f64>,
+    high: Option<f64>,
+    low: Option<f64>,
+    volume: Option<f64>,
+    scale: f64,
+) -> Option<f64> {
+    let (Some(high), Some(low)) = (high, low) else {
+        *previous = None;
+        return None;
+    };
+    let midpoint = (high + low) / 2.;
+    let previous = previous.replace(midpoint)?;
+    raw_eom(midpoint - previous, high - low, volume?, scale)
+}
+
+#[derive(Clone, Default)]
+struct Average {
+    window: Vec<f64>,
+    sum: f64,
+    run: usize,
+    last_nonzero: usize,
+    previous: Option<f64>,
+    same: usize,
+    end: usize,
+}
+
+impl Average {
+    fn next(&mut self, value: Option<f64>, period: usize) -> Option<f64> {
+        if period == 0 {
+            return None;
+        }
+        let slot = self.end % period;
+        self.end += 1;
+        if self.window.len() < period {
+            self.window.push(0.);
+        }
+        let old = std::mem::take(&mut self.window[slot]);
+        self.sum = crate::utils::remaining_sum(
+            self.sum,
+            old,
+            self.last_nonzero <= self.end.saturating_sub(period),
+            || self.window.iter().copied(),
+        );
+        self.window[slot] = value.unwrap_or(0.);
+        let previous = std::mem::replace(&mut self.previous, value);
+        let Some(value) = value else {
+            self.run = 0;
+            self.same = 0;
+            return None;
+        };
+        self.run += 1;
+        self.sum += value;
+        self.same = if previous == Some(value) {
+            self.same + 1
+        } else {
+            1
+        };
+        if value != 0. {
+            self.last_nonzero = self.end;
+        }
+        if self.same >= period {
+            self.sum = value * period as f64;
+            return Some(value);
+        }
+        (self.run >= period).then(|| self.sum / period as f64)
+    }
 }
 
 fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
@@ -122,6 +140,112 @@ fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
 
     let raw = (distance * range * scale) / volume;
     raw.is_finite().then_some(raw)
+}
+
+pub mod stream {
+    #[derive(Clone)]
+    pub struct Eom {
+        period: usize,
+        signal_period: usize,
+        scale: f64,
+        previous: Option<f64>,
+        line: super::Average,
+        signal: super::Average,
+    }
+
+    impl Default for Eom {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_PERIOD,
+                Self::DEFAULT_SIGNAL_PERIOD,
+                Self::DEFAULT_SCALE,
+            )
+        }
+    }
+
+    impl Eom {
+        pub const DEFAULT_PERIOD: usize = 14;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 3;
+        pub const DEFAULT_SCALE: f64 = 10000.0;
+
+        pub fn new(period: usize, signal_period: usize, scale: f64) -> Self {
+            Self {
+                period,
+                signal_period,
+                scale,
+                previous: None,
+                line: super::Average::default(),
+                signal: super::Average::default(),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            if low.len() != high.len() || volume.len() != high.len() {
+                return (vec![None; high.len()], vec![None; high.len()]);
+            }
+
+            (0..high.len())
+                .map(|i| self.commit(high[i], low[i], volume[i]))
+                .unzip()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(high, low, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            let high = high.into();
+            let low = low.into();
+            let volume = volume.into();
+            let raw = super::movement(&mut self.previous, high, low, volume, self.scale);
+            if volume == Some(0.) {
+                return (None, None);
+            }
+            let line = self.line.next(raw, self.period);
+            (line, self.signal.next(line, self.signal_period))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period, self.signal_period, self.scale);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::eom(&values, &low, &values, 2, 2, 10000.0);
+        let mut state = super::stream::Eom::new(2, 2, 10000.0);
+        assert_eq!(state.initialize(&values, &low, &values), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::eom(&values[..=i], &low[..=i], &values[..=i], 2, 2, 10000.0);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(values[i], low[i], values[i]), point);
+            assert_eq!(state.commit(values[i], low[i], values[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

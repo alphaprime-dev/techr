@@ -15,6 +15,8 @@ pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
     }
 }
 
+window_stream!(Rocr, rocr, (data), (period: usize = 10 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

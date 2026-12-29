@@ -116,3 +116,19 @@ fn apo_uses_the_selected_average_and_its_warmup() {
     assert_eq!(apo_with_ma(&x, 2, 3, MaType::Default), apo(&x, 2, 3));
     assert_eq!(apo_with_ma(&x, 2, 3, MaType::Identity), [Some(0.); 4]);
 }
+composite_stream!(
+    Apo, (data),
+    (fast_period: usize = 12 => DEFAULT_FAST_PERIOD, slow_period: usize = 26 => DEFAULT_SLOW_PERIOD),
+    1,
+    {
+        fast: Ema = Ema::new(fast_period.min(slow_period)), slow: Ema=Ema::new(fast_period.max(slow_period)),
+    },
+    |s| {
+        if s.fast_period.min(s.slow_period) < 2 {
+            return None;
+        }
+        let a = s.fast.commit(data);
+        let b = s.slow.commit(data);
+        Some(a? - b?)
+    }
+);

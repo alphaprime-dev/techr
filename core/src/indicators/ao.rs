@@ -128,3 +128,4 @@ fn scan(
         }
     }
 }
+window_stream!(Ao, ao, (highs, lows), (fast_period: usize = 5 => DEFAULT_FAST_PERIOD, slow_period: usize = 34 => DEFAULT_SLOW_PERIOD), fast_period + slow_period, 1);

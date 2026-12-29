@@ -21,42 +21,123 @@ pub fn obv_signal(
 }
 
 pub fn obv_line(data: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64>> {
-    let mut obv = vec![None; data.len()];
+    if data.len() != volumes.len() {
+        return vec![None; data.len()];
+    }
+    let mut state = stream::Obv::default();
+    data.iter()
+        .zip(volumes)
+        .map(|(&c, &v)| state.next_line(c, v))
+        .collect()
+}
 
-    let len = data.len();
-
-    if len == 0 || len != volumes.len() {
-        return obv;
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    #[derive(Clone)]
+    pub struct Obv {
+        signal_period: usize,
+        started: bool,
+        previous: Option<f64>,
+        total: Option<f64>,
+        signal: Ema,
     }
 
-    let mut obv_point = None;
-
-    if let (Some(_), Some(volume)) = (data[0], volumes[0]) {
-        obv_point = Some(volume);
-        obv[0] = Some(volume);
+    impl Default for Obv {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_SIGNAL_PERIOD)
+        }
     }
 
-    for i in 1..len {
-        let (Some(current_close), Some(prev_close), Some(volume), Some(current_obv)) =
-            (data[i], data[i - 1], volumes[i], obv_point)
-        else {
-            continue;
-        };
+    impl Obv {
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
 
-        let increment = if prev_close < current_close {
-            volume
-        } else if prev_close > current_close {
-            -volume
-        } else {
-            0.0
-        };
+        pub fn new(signal_period: usize) -> Self {
+            Self {
+                signal_period,
+                started: false,
+                previous: None,
+                total: None,
+                signal: Ema::new(signal_period),
+            }
+        }
 
-        let next_obv = current_obv + increment;
-        obv_point = Some(next_obv);
-        obv[i] = Some(next_obv);
+        pub fn initialize(
+            &mut self,
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            if volume.len() != close.len() {
+                return (vec![None; close.len()], vec![None; close.len()]);
+            }
+
+            (0..close.len())
+                .map(|i| self.commit(close[i], volume[i]))
+                .unzip()
+        }
+
+        pub fn preview(
+            &self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(close, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            let close = close.into();
+            let volume = volume.into();
+            let line = self.next_line(close, volume);
+            (line, self.signal.commit(line))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.signal_period);
+        }
+        pub(super) fn next_line(&mut self, close: Option<f64>, volume: Option<f64>) -> Option<f64> {
+            let previous = std::mem::replace(&mut self.previous, close);
+            if !self.started {
+                self.started = true;
+                self.total = close.and(volume);
+                return self.total;
+            }
+            let (previous, close, volume) = (previous?, close?, volume?);
+            let change = if close > previous {
+                volume
+            } else if close < previous {
+                -volume
+            } else {
+                0.
+            };
+            self.total = Some(self.total? + change);
+            self.total
+        }
     }
+}
 
-    obv
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::obv(&values, &low, 2);
+        let mut state = super::stream::Obv::new(2);
+        assert_eq!(state.initialize(&values, &low), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::obv(&values[..=i], &low[..=i], 2);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(values[i], low[i]), point);
+            assert_eq!(state.commit(values[i], low[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

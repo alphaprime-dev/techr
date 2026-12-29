@@ -55,6 +55,8 @@ impl super::FinitePrices<'_> {
     }
 }
 
+window_stream!(Cg, cg, (data), (period: usize = 10 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

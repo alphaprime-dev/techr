@@ -12,6 +12,8 @@ pub fn median_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
         .then(|| (quantile(data, period, None), period - 1))
 }
 
+window_stream!(Median, median, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

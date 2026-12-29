@@ -24,11 +24,101 @@ pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+pub mod stream {
+
+    #[derive(Clone)]
+    pub struct Wma {
+        period: usize,
+        window: std::collections::VecDeque<Option<f64>>,
+    }
+
+    impl Default for Wma {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Wma {
+        pub const DEFAULT_PERIOD: usize = 30;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                window: Default::default(),
+            }
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
+            self.reset();
+            let start = data.len().saturating_sub(self.period.saturating_sub(1));
+            self.window.extend(&data[start..]);
+            super::wma(data, self.period)
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
+            if self.period == 0 {
+                return None;
+            }
+            // The batch period is capped at the available history.
+            let len = (self.window.len() + 1) as f64;
+            let sum = self
+                .window
+                .iter()
+                .copied()
+                .chain([value.into()])
+                .enumerate()
+                .try_fold(0., |sum, (i, v)| Some(sum + v? * (i + 1) as f64))?;
+            Some(sum / ((len + 1.) / 2. * len))
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
+            let value = value.into();
+            let result = self.preview(value);
+            if self.period > 1 {
+                self.window.push_back(value);
+                if self.window.len() == self.period {
+                    self.window.pop_front();
+                }
+            }
+            result
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn stream_tracks_latest_average_through_gaps_and_reinitialization() {
+        let data = [
+            Some(0.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(5.),
+            Some(6.),
+            Some(7.),
+            Some(0.),
+        ];
+        for period in [0, 1, 3, 10] {
+            let mut state = super::stream::Wma::new(period);
+            for (i, &v) in data.iter().enumerate() {
+                let expected = super::wma(&data[..=i], period)[i];
+                state.preview(500.);
+                assert_eq!(state.preview(v), expected);
+                assert_eq!(state.commit(v), expected);
+            }
+            assert_eq!(state.initialize(&data[..6]), super::wma(&data[..6], period));
+            assert_eq!(state.commit(7.), super::wma(&data[..7], period)[6]);
+        }
+    }
 
     #[test]
     fn test_wma() {

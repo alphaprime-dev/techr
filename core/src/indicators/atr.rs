@@ -4,59 +4,101 @@ pub fn atr(
     closes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let mut atr = vec![None; highs.len()];
-    let len = highs.len();
-
-    if len != lows.len() || len != closes.len() || len < period || period == 0 {
-        return atr;
-    }
-
-    if period == 1 {
-        for i in 1..len {
-            atr[i] = calc_tr(highs[i], lows[i], closes[i - 1]);
-        }
-        return atr;
-    }
-
-    let mut tr_sum = 0.0;
-    let mut seeded_ranges = 0usize;
-    let mut prev_atr = None;
-
-    for i in 1..len {
-        let Some(tr) = calc_tr(highs[i], lows[i], closes[i - 1]) else {
-            if prev_atr.is_none() {
-                tr_sum = 0.0;
-                seeded_ranges = 0;
-            }
-            continue;
-        };
-
-        if let Some(current_atr) = prev_atr {
-            let next_atr = (current_atr * (period - 1) as f64 + tr) / period as f64;
-            prev_atr = Some(next_atr);
-            atr[i] = Some(next_atr);
-        } else {
-            tr_sum += tr;
-            seeded_ranges += 1;
-            if seeded_ranges == period - 1 {
-                let atr_point = tr_sum / seeded_ranges as f64;
-                prev_atr = Some(atr_point);
-                atr[i] = Some(atr_point);
-            }
-        }
-    }
-
-    atr
+    stream::Atr::new(period).initialize(highs, lows, closes)
 }
 
-#[inline]
-fn calc_tr(high: Option<f64>, low: Option<f64>, prev_close: Option<f64>) -> Option<f64> {
-    let (high, low, prev_close) = (high?, low?, prev_close?);
-    if !high.is_finite() || !low.is_finite() || !prev_close.is_finite() {
-        return None;
+pub mod stream {
+
+    use crate::indicators::trange::stream::Trange;
+    #[derive(Clone)]
+    pub struct Atr {
+        period: usize,
+        range: Trange,
+        count: usize,
+        sum: f64,
+        average: Option<f64>,
     }
-    let range = high.max(prev_close) - low.min(prev_close);
-    range.is_finite().then_some(range)
+
+    impl Default for Atr {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Atr {
+        pub const DEFAULT_PERIOD: usize = 14;
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                range: Trange::new(),
+                count: 0,
+                sum: 0.,
+                average: None,
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return vec![None; highs.len()];
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let range = self
+                .range
+                .commit(high, low, close)
+                .filter(|v| v.is_finite());
+            match self.period {
+                0 => return None,
+                1 => return range,
+                _ => {}
+            }
+            let Some(value) = range else {
+                if self.average.is_none() {
+                    self.sum = 0.;
+                    self.count = 0;
+                }
+                return None;
+            };
+            if let Some(avg) = self.average {
+                self.average = Some((avg * (self.period - 1) as f64 + value) / self.period as f64);
+            } else {
+                self.sum += value;
+                self.count += 1;
+                if self.count == self.period - 1 {
+                    self.average = Some(self.sum / self.count as f64);
+                }
+            }
+            self.average
+        }
+    }
 }
 
 #[cfg(test)]
@@ -64,6 +106,38 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn preview_preserves_previous_close_and_recovers_after_gaps() {
+        let high = [
+            Some(4.),
+            Some(9.),
+            None,
+            Some(4.),
+            Some(0.),
+            Some(4.),
+            Some(1.),
+            Some(10.),
+        ];
+        let low = [
+            Some(2.),
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(0.),
+            None,
+            Some(0.),
+            Some(8.),
+        ];
+        let mut state = super::stream::Atr::new(2);
+        let expected = super::atr(&high, &low, &low, 2);
+        for i in 0..high.len() {
+            state.preview(100., 0., 22.);
+            assert_eq!(state.preview(high[i], low[i], low[i]), expected[i]);
+            assert_eq!(state.commit(high[i], low[i], low[i]), expected[i]);
+        }
+        assert_eq!(state.initialize(&high, &low, &low), expected);
+    }
 
     #[test]
     fn test_atr_skips_non_finite_ranges_and_resumes_smoothing() {

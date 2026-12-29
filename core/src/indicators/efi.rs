@@ -1,29 +1,97 @@
-use crate::indicators::ema::ema;
-
 pub fn efi(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = closes.len();
-    let mut efi = vec![None; len];
+    stream::Efi::new(period).initialize(closes, volumes)
+}
 
-    if len != volumes.len() || len < 2 {
-        return efi;
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    #[derive(Clone)]
+    pub struct Efi {
+        period: usize,
+        previous: Option<f64>,
+        average: Ema,
     }
 
-    let mut force = vec![None; len];
-    for i in 1..len {
-        let (Some(close), Some(prev_close), Some(volume)) = (closes[i], closes[i - 1], volumes[i])
-        else {
-            continue;
-        };
-        force[i] = Some((close - prev_close) * volume);
+    impl Default for Efi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
     }
 
-    if period == 1 {
-        efi = force;
-    } else {
-        efi = ema(&force, period);
-    }
+    impl Efi {
+        pub const DEFAULT_PERIOD: usize = 13;
 
-    efi
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                previous: None,
+                average: Ema::new(period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if volume.len() != close.len() {
+                return vec![None; close.len()];
+            }
+
+            (0..close.len())
+                .map(|i| self.commit(close[i], volume[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(close, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let close = close.into();
+            let volume = volume.into();
+            let previous = std::mem::replace(&mut self.previous, close)?;
+            let force = (close? - previous) * volume?;
+            if self.period == 1 {
+                Some(force)
+            } else {
+                self.average.commit(force)
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::efi(&values, &low, 2);
+        let mut state = super::stream::Efi::new(2);
+        assert_eq!(state.initialize(&values, &low), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::efi(&values[..=i], &low[..=i], 2);
+            let point = expected[i];
+            assert_eq!(state.preview(values[i], low[i]), point);
+            assert_eq!(state.commit(values[i], low[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

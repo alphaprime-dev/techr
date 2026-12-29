@@ -95,6 +95,8 @@ pub fn stochs(
     (percent_k, percent_d)
 }
 
+window_stream!(Stochs, stochs, (highs, lows, closes), (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD, slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD, slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD), fastk_period + slowk_period + slowd_period, 2);
+
 #[cfg(test)]
 mod tests {
     use super::*;

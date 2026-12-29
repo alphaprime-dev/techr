@@ -19,6 +19,19 @@ pub fn erbull(highs: &[Option<f64>], closes: &[Option<f64>], period: usize) -> V
     erbull
 }
 
+composite_stream!(
+    Erbull, (highs, closes),
+    (period: usize = 13 => DEFAULT_PERIOD),
+    1,
+    {
+        ema: Ema = Ema::new(period),
+    },
+    |s| {
+        let avg = s.ema.commit(closes);
+        Some(highs? - avg?)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

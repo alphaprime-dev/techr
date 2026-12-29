@@ -1,5 +1,3 @@
-use crate::indicators::dmi::dmi;
-
 pub fn adx(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -7,50 +5,106 @@ pub fn adx(
     dmi_period: usize,
     adx_period: usize,
 ) -> Vec<Option<f64>> {
-    let (plus_di, minus_di) = dmi(highs, lows, closes, dmi_period);
-    let mut adx = vec![None; plus_di.len()];
-    let mut dx_sum = 0.0;
-    let mut seeded = 0usize;
-    let mut adx_point = None;
+    stream::Adx::new(dmi_period, adx_period).initialize(highs, lows, closes)
+}
 
-    if adx_period == 0 || dmi_period <= 1 {
-        return adx;
+pub mod stream {
+    use super::super::dmi::stream::Dmi;
+
+    #[derive(Clone)]
+    pub struct Adx {
+        dmi_period: usize,
+        adx_period: usize,
+        dmi: Dmi,
+        count: usize,
+        sum: f64,
+        average: Option<f64>,
     }
 
-    for i in 0..plus_di.len() {
-        let Some(dx) = (match (plus_di[i], minus_di[i]) {
-            (Some(plus), Some(minus)) if plus + minus != 0.0 => {
-                Some((plus - minus).abs() / (plus + minus) * 100.0)
-            }
-            _ => None,
-        }) else {
-            if adx_point.is_none()
-                && (highs.get(i).is_some_and(Option::is_none)
-                    || lows.get(i).is_some_and(Option::is_none)
-                    || closes.get(i).is_some_and(Option::is_none))
-            {
-                dx_sum = 0.0;
-                seeded = 0;
-            }
-            continue;
-        };
-
-        if let Some(current_adx) = adx_point {
-            let next_adx = (current_adx * (adx_period - 1) as f64 + dx) / adx_period as f64;
-            adx_point = Some(next_adx);
-            adx[i] = Some(next_adx);
-        } else {
-            dx_sum += dx;
-            seeded += 1;
-            if seeded == adx_period {
-                let initial_adx = dx_sum / adx_period as f64;
-                adx_point = Some(initial_adx);
-                adx[i] = Some(initial_adx);
-            }
+    impl Default for Adx {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_DMI_PERIOD, Self::DEFAULT_ADX_PERIOD)
         }
     }
 
-    adx
+    impl Adx {
+        pub const DEFAULT_DMI_PERIOD: usize = 14;
+        pub const DEFAULT_ADX_PERIOD: usize = 14;
+
+        pub fn new(dmi_period: usize, adx_period: usize) -> Self {
+            Self {
+                dmi_period,
+                adx_period,
+                dmi: Dmi::new(dmi_period),
+                count: 0,
+                sum: 0.,
+                average: None,
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return vec![None; highs.len()];
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+
+            if self.adx_period == 0 || self.dmi_period <= 1 {
+                return None;
+            }
+            let (plus, minus) = self.dmi.commit(high, low, close);
+            let Some((p, m)) = plus.zip(minus).filter(|(p, m)| p + m != 0.) else {
+                if self.average.is_none() && (high.is_none() || low.is_none() || close.is_none()) {
+                    self.count = 0;
+                    self.sum = 0.;
+                }
+                return None;
+            };
+            let dx = (p - m).abs() / (p + m) * 100.;
+            if let Some(avg) = self.average {
+                self.average =
+                    Some((avg * (self.adx_period - 1) as f64 + dx) / self.adx_period as f64);
+            } else {
+                self.sum += dx;
+                self.count += 1;
+                if self.count == self.adx_period {
+                    self.average = Some(self.sum / self.adx_period as f64);
+                }
+            }
+            self.average
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.dmi_period, self.adx_period);
+        }
+    }
 }
 
 #[cfg(test)]

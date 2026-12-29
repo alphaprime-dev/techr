@@ -50,24 +50,30 @@ pub fn pvo_signal(
 }
 
 pub fn pvo_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) -> Vec<Option<f64>> {
-    let mut pvo_line = vec![None; data.len()];
+    super::ppo::ppo_line(data, fast_period, slow_period)
+}
 
-    if data.len() < slow_period || fast_period > slow_period || fast_period == 0 {
-        return pvo_line;
-    }
+pub mod stream {
+    pub use super::super::ppo::stream::Ppo as Pvo;
+}
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
 
-    let fast_ema = ema(data, fast_period);
-    let slow_ema = ema(data, slow_period);
-
-    for i in (slow_period - 1)..data.len() {
-        if let (Some(fast), Some(slow)) = (fast_ema[i], slow_ema[i]) {
-            if slow != 0.0 {
-                pvo_line[i] = Some((fast - slow) * 100.0 / slow);
-            }
+        let expected = super::pvo(&values, 2, 3, 2);
+        let mut state = super::stream::Pvo::new(2, 3, 2);
+        assert_eq!(state.initialize(&values), expected);
+        state.reset();
+        for (i, &value) in values.iter().enumerate() {
+            let expected = super::pvo(&values[..=i], 2, 3, 2);
+            let point = (expected.0[i], expected.1[i], expected.2[i]);
+            assert_eq!(state.preview(value), point);
+            assert_eq!(state.commit(value), point);
         }
     }
-
-    pvo_line
 }
 
 #[cfg(test)]

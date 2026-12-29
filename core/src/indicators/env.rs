@@ -54,6 +54,8 @@ fn for_each_mean(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usiz
     );
 }
 
+window_stream!(Env, env, (data), (period: usize = 20 => DEFAULT_PERIOD, shift_percentage: f64 = 5.0 => DEFAULT_SHIFT_PERCENTAGE), period, 3);
+
 #[cfg(test)]
 mod tests {
     use super::*;

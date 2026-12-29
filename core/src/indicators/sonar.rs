@@ -25,7 +25,7 @@ pub fn sonar_signal(
 pub fn sonar_line(data: &[Option<f64>], period: usize, step: usize) -> Vec<Option<f64>> {
     let mut sonar_line = vec![None; data.len()];
 
-    if data.len() < period + step {
+    if period == 0 || period > data.len().saturating_sub(step) {
         return sonar_line;
     }
 
@@ -38,6 +38,118 @@ pub fn sonar_line(data: &[Option<f64>], period: usize, step: usize) -> Vec<Optio
     }
 
     sonar_line
+}
+
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    use std::collections::VecDeque;
+    #[derive(Clone)]
+    pub struct Sonar {
+        period: usize,
+        step: usize,
+        signal_period: usize,
+        average: Ema,
+        history: VecDeque<Option<f64>>,
+        signal: Ema,
+    }
+
+    impl Default for Sonar {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_PERIOD,
+                Self::DEFAULT_STEP,
+                Self::DEFAULT_SIGNAL_PERIOD,
+            )
+        }
+    }
+
+    impl Sonar {
+        pub const DEFAULT_PERIOD: usize = 9;
+        pub const DEFAULT_STEP: usize = 6;
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 5;
+
+        pub fn new(period: usize, step: usize, signal_period: usize) -> Self {
+            Self {
+                period,
+                step,
+                signal_period,
+                average: Ema::new(period),
+                history: VecDeque::new(),
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            value: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+
+            (0..value.len()).map(|i| self.commit(value[i])).unzip()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            let line = self.difference(self.average.preview(value));
+            (line, self.signal.preview(line))
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
+            let value = value.into();
+            let current = self.average.commit(value);
+            let line = self.difference(current);
+            if self.step > 0 {
+                if self.history.len() == self.step {
+                    self.history.pop_front();
+                }
+                self.history.push_back(current);
+            }
+            (line, self.signal.commit(line))
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period, self.step, self.signal_period);
+        }
+        fn difference(&self, current: Option<f64>) -> Option<f64> {
+            if self.step == 0 {
+                return current.map(|_| 0.);
+            }
+            if self.history.len() < self.step {
+                return None;
+            }
+            Some(current? - self.history[0]?)
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn zero_period_and_zero_step_leave_the_line_and_signal_unavailable() {
+        let data = [Some(1.), Some(2.)];
+        let expected = (vec![None; 2], vec![None; 2]);
+        assert_eq!(super::sonar(&data, 0, 0, 1), expected);
+        assert_eq!(
+            super::stream::Sonar::new(0, 0, 1).initialize(&data),
+            expected
+        );
+    }
+
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+
+        let expected = super::sonar(&values, 2, 2, 2);
+        let mut state = super::stream::Sonar::new(2, 2, 2);
+        assert_eq!(state.initialize(&values), expected);
+        state.reset();
+        for (i, &value) in values.iter().enumerate() {
+            let expected = super::sonar(&values[..=i], 2, 2, 2);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(value), point);
+            assert_eq!(state.commit(value), point);
+        }
+    }
 }
 
 #[cfg(test)]

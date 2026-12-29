@@ -80,6 +80,8 @@ pub fn alma_dense(data: &[f64], period: usize, sigma: f64, offset: f64) -> Vec<O
     out
 }
 
+window_stream!(Alma, alma, (data), (period: usize = 9 => DEFAULT_PERIOD, sigma: f64 = 6.0 => DEFAULT_SIGMA, offset: f64 = 0.85 => DEFAULT_OFFSET), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

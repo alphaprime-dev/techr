@@ -9,34 +9,10 @@ pub fn tsi_iter<T: Copy + Into<Option<f64>>>(
     first_period: usize,
     second_period: usize,
 ) -> impl Iterator<Item = Option<f64>> + '_ {
-    let valid = first_period >= 2
-        && second_period >= 2
-        && first_period <= data.len().saturating_sub(second_period);
-    let mut first = MomentumEma::new(first_period);
-    let mut second = MomentumEma::new(second_period);
-    let mut previous = None;
-    data.iter().map(move |&price| {
-        if !valid {
-            return None;
-        }
-        let current = price.into();
-        let prev = previous;
-        previous = current;
-        let change: f64 = current? - prev?;
-        if !change.is_finite() {
-            return None;
-        }
-        let smoothed = first.update([change, change.abs()])?;
-        let [momentum, magnitude] = second.update(smoothed)?;
-        // A subnormal magnitude can persist after a long flat stretch.
-        Some(if magnitude < f64::MIN_POSITIVE {
-            0.0
-        } else {
-            100.0 * (momentum / magnitude)
-        })
-    })
+    let mut state = stream::Tsi::new(first_period, second_period);
+    data.iter().map(move |&v| state.commit(v))
 }
-
+#[derive(Clone)]
 struct MomentumEma {
     values: [f64; 2],
     period: usize,
@@ -72,5 +48,89 @@ impl MomentumEma {
             }
         }
         Some(self.values)
+    }
+}
+
+pub mod stream {
+    #[derive(Clone)]
+    pub struct Tsi {
+        first_period: usize,
+        second_period: usize,
+        first: super::MomentumEma,
+        second: super::MomentumEma,
+        previous: Option<f64>,
+    }
+
+    impl Default for Tsi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_FIRST_PERIOD, Self::DEFAULT_SECOND_PERIOD)
+        }
+    }
+
+    impl Tsi {
+        pub const DEFAULT_FIRST_PERIOD: usize = 25;
+        pub const DEFAULT_SECOND_PERIOD: usize = 13;
+        pub fn new(first_period: usize, second_period: usize) -> Self {
+            Self {
+                first_period,
+                second_period,
+                first: super::MomentumEma::new(first_period),
+                second: super::MomentumEma::new(second_period),
+                previous: None,
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.first_period, self.second_period);
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
+            self.reset();
+            data.iter().map(|&v| self.commit(v)).collect()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
+            self.clone().commit(value)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
+            if self.first_period < 2 || self.second_period < 2 {
+                return None;
+            }
+            let current = value.into();
+            let previous = std::mem::replace(&mut self.previous, current);
+            let change = current? - previous?;
+            if !change.is_finite() {
+                return None;
+            }
+            let smoothed = self.first.update([change, change.abs()])?;
+            let [momentum, magnitude] = self.second.update(smoothed)?;
+            Some(if magnitude < f64::MIN_POSITIVE {
+                0.
+            } else {
+                100. * (momentum / magnitude)
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn stream_tracks_changes_across_gaps_and_reinitialization() {
+        let mut data: Vec<_> = (0..100)
+            .map(|i| Some(((i * 13) % 29) as f64 / 5.))
+            .collect();
+        data[48] = None;
+        let expected = super::tsi(&data, 25, 13);
+        let mut state = super::stream::Tsi::default();
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(999.);
+            let point = expected[i];
+            assert_eq!(state.preview(v), point);
+            assert_eq!(state.commit(v), point);
+        }
+        assert_eq!(state.initialize(&data), expected);
     }
 }

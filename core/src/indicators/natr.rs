@@ -1,5 +1,3 @@
-use super::atr;
-
 /// ATR as a percentage of close, using Techr's ATR warm-up and gap rules.
 /// A zero close produces zero.
 pub fn natr(
@@ -8,18 +6,78 @@ pub fn natr(
     close: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    if high.len() != low.len() || high.len() != close.len() {
-        return vec![None; high.len()];
+    stream::Natr::new(period).initialize(high, low, close)
+}
+
+pub mod stream {
+    use super::super::atr::stream::Atr;
+
+    #[derive(Clone)]
+    pub struct Natr {
+        atr: Atr,
     }
-    atr(high, low, close, period)
-        .into_iter()
-        .zip(close)
-        .map(|(a, c)| {
-            let a = a.filter(|v| v.is_finite())?;
-            let c = c.filter(|v| v.is_finite())?;
-            Some(if c == 0.0 { 0.0 } else { 100.0 * a / c })
-        })
-        .collect()
+
+    impl Default for Natr {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Natr {
+        pub const DEFAULT_PERIOD: usize = 14;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                atr: Atr::new(period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return vec![None; highs.len()];
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+
+            let a = self
+                .atr
+                .commit(high, low, close)
+                .filter(|x| x.is_finite())?;
+            let c = close.filter(|x| x.is_finite())?;
+            Some(if c == 0. { 0. } else { 100. * a / c })
+        }
+
+        pub fn reset(&mut self) {
+            self.atr.reset();
+        }
+    }
 }
 
 #[cfg(test)]

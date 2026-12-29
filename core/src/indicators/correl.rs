@@ -12,6 +12,8 @@ pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec
         .then(|| (paired(first, second, period, false), period - 1))
 }
 
+window_stream!(Correl, correl, (first, second), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

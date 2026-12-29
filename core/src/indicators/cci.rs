@@ -91,6 +91,35 @@ pub fn cci_signal(
     ema(&line, signal_period)
 }
 
+composite_stream!(
+    Cci, (highs, lows, closes),
+    (period: usize = 14 => DEFAULT_PERIOD, signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD),
+    2,
+    {
+        prices: std::collections::VecDeque<Option<f64>> = Default::default(),
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        let price = highs
+            .zip(lows)
+            .zip(closes)
+            .map(|((h, l), c)| (h + l + c) / 3.);
+        s.prices.push_back(price);
+        if s.prices.len() > s.period {
+            s.prices.pop_front();
+        }
+        let v = (|| {
+            if s.period <= 1 || s.prices.len() != s.period || s.prices.iter().all(|p| *p == price) {
+                return None;
+            }
+            let mean = s.prices.iter().copied().sum::<Option<f64>>()? / s.period as f64;
+            let dev = s.prices.iter().flatten().map(|p| (p - mean).abs()).sum();
+            super::cci_point(price?, mean, dev, s.period)
+        })();
+        (v, s.signal.commit(v))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

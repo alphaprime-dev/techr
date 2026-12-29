@@ -37,3 +37,24 @@ impl super::FinitePrices<'_> {
         finite.then_some((output, lag + period - 1))
     }
 }
+composite_stream!(
+    Zlema, (data),
+    (period: usize = 30 => DEFAULT_PERIOD),
+    1,
+    {
+        ema: Ema = Ema::new(period), history: std::collections::VecDeque<Option<f64>>=Default::default(),
+    },
+    |s| {
+        s.history.push_back(data);
+        let lag = s.period.saturating_sub(1) / 2;
+        if s.history.len() <= lag {
+            return None;
+        }
+        let old = s.history.pop_front()?;
+        s.ema.commit(if lag == 0 {
+            data
+        } else {
+            Some(2. * data? - old?)
+        })
+    }
+);

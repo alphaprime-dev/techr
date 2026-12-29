@@ -34,6 +34,8 @@ pub fn willr(
     result
 }
 
+window_stream!(Willr, willr, (highs, lows, closes), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

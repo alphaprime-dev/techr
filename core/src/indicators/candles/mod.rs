@@ -16,6 +16,55 @@ macro_rules! patterns {
             }
         }
 
+        #[test]
+        fn streaming_preserves_each_candle_score_across_gaps() {
+            for symbol in ["005930", "TSLA"] {
+                let [open, high, low, mut close] = ["o", "h", "l", "c"].map(|field| {
+                    crate::testutils::load_data_nullable(&format!("../data/{symbol}.json"), field)
+                });
+                close[30] = None;
+                $(
+                    assert_eq!(
+                        stream::$variant::new().initialize(&open, &high, &low, &close),
+                        $name(&open, &high, &low, &close),
+                        "{} on {symbol}", stringify!($name),
+                    );
+                )+
+            }
+        }
+
+        pub mod stream {
+            use super::{CandlePattern, CandleState};
+
+            $(
+                $(#[doc = $doc])+
+                #[derive(Clone, Default)]
+                pub struct $variant(CandleState);
+
+                impl $variant {
+                    pub fn new() -> Self { Self::default() }
+
+                    pub fn initialize(&mut self, open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i8>> {
+                        self.reset();
+                        if [high, low, close].iter().any(|s| s.len() != open.len()) {
+                            return vec![None; open.len()];
+                        }
+                        (0..open.len()).map(|i| self.commit(open[i], high[i], low[i], close[i])).collect()
+                    }
+
+                    pub fn preview(&self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i8> {
+                        self.clone().commit(open, high, low, close)
+                    }
+
+                    pub fn commit(&mut self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i8> {
+                        self.0.commit(CandlePattern::$variant, [open.into(),high.into(),low.into(),close.into()])
+                    }
+
+                    pub fn reset(&mut self) { *self = Self::new(); }
+                }
+            )+
+        }
+
         $(
         mod $name;
         $(#[doc = $doc])+
@@ -249,12 +298,79 @@ impl CandleScores {
 
 trait Score: From<i16> + Send {
     const DENSE: bool;
+    fn stream(&mut self) -> Option<&mut CandleState> {
+        None
+    }
 }
 impl Score for i16 {
     const DENSE: bool = true;
 }
 impl Score for Option<i16> {
     const DENSE: bool = false;
+}
+
+// Reuse each pattern's classifier while retaining rolling sums in serial order.
+// Re-seeding from a trailing window would change strict threshold comparisons.
+#[derive(Clone, Default)]
+struct CandleState {
+    bars: [Bar; 12], // longest measure is ten bars with up to two bars of lag
+    sums: [f64; 3],
+    count: usize,
+    score: Option<i8>,
+}
+
+impl Score for CandleState {
+    const DENSE: bool = false;
+    fn stream(&mut self) -> Option<&mut CandleState> {
+        Some(self)
+    }
+}
+
+impl From<i8> for CandleState {
+    fn from(score: i8) -> Self {
+        Self {
+            score: Some(score),
+            ..Self::default()
+        }
+    }
+}
+
+impl CandleState {
+    fn commit(&mut self, pattern: CandlePattern, values: [Option<f64>; 4]) -> Option<i8> {
+        let [o, h, l, c] = values.map(|v| v.unwrap_or(f64::NAN));
+        let bar = Bar { o, h, l, c };
+        if !bar.is_finite() {
+            *self = Self::default();
+            return None;
+        }
+        pattern.dispatch(std::slice::from_mut(self), |_| bar);
+        self.score
+    }
+
+    fn advance<const N: usize>(
+        &mut self,
+        bar: Bar,
+        lookback: usize,
+        measures: [Measure; N],
+        classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8,
+    ) {
+        let size = self.bars.len();
+        let prior = |lag: usize| self.bars[(self.count % size + size - lag) % size];
+        if self.count >= lookback {
+            let averages = std::array::from_fn(|i| self.sums[i] / measures[i].period() as f64);
+            self.score = Some(classify(bar, prior(1), prior(2), averages));
+        }
+        for (i, m) in measures.into_iter().enumerate() {
+            let current = m.value(if m.lag() == 0 { bar } else { prior(m.lag()) });
+            if self.count >= lookback {
+                self.sums[i] += current - m.value(prior(m.period() + m.lag()));
+            } else if self.count >= lookback - m.period() {
+                self.sums[i] += current;
+            }
+        }
+        self.bars[self.count % size] = bar;
+        self.count += 1;
+    }
 }
 
 impl CandlePattern {
@@ -580,6 +696,10 @@ fn fixed_window<O: Score>(
     lookback: usize,
     classify: impl Fn(Bar, Bar, Bar) -> i16 + Sync,
 ) -> Option<usize> {
+    if let Some(state) = out.first_mut().and_then(Score::stream) {
+        state.advance(read(0), lookback, [], |b, p, q, _| classify(b, p, q));
+        return None;
+    }
     if out.len() <= lookback {
         return Some(out.len());
     }
@@ -676,6 +796,10 @@ fn scan_five<const N: usize, O: Score>(
         measures().iter().all(|m| lookback >= m.period() + m.lag()),
         "candle warm-up must cover each rolling window and its lag"
     );
+    if let Some(state) = out.first_mut().and_then(Score::stream) {
+        state.advance(read(0), lookback, measures(), classify);
+        return None;
+    }
     if out.len() <= lookback {
         return Some(out.len());
     }
@@ -842,4 +966,25 @@ fn kicking<const BY_LENGTH: bool, O: Score>(
             )
         },
     )
+}
+
+#[test]
+fn streaming_preserves_serial_doji_thresholds_until_a_gap() {
+    let open = [Some(0.); 64];
+    let mut high = [Some(10.); 64];
+    high[14] = Some(1e20);
+    high[40] = None;
+    let close = [Some(1.); 64];
+    let mut state = stream::Doji::new();
+    let scores = cdldoji(&open, &high, &open, &close);
+    assert_eq!(state.initialize(&open, &high, &open, &close), scores);
+    state.reset();
+    for i in 0..64 {
+        state.preview(None, None, None, None);
+        assert_eq!(
+            state.preview(open[i], high[i], open[i], close[i]),
+            scores[i]
+        );
+        assert_eq!(state.commit(open[i], high[i], open[i], close[i]), scores[i]);
+    }
 }

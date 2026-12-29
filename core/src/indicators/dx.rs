@@ -32,6 +32,74 @@ impl super::FinitePrices<'_> {
     }
 }
 
+pub mod stream {
+    use super::super::directional::Movement;
+
+    #[derive(Clone)]
+    pub struct Dx {
+        movement: Movement,
+    }
+
+    impl Default for Dx {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Dx {
+        pub const DEFAULT_PERIOD: usize = 14;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                movement: Movement::new(period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return vec![None; highs.len()];
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+            let bar = high.zip(low).filter(|(h, l)| {
+                h.is_finite() && l.is_finite() && close.is_some_and(f64::is_finite)
+            });
+            self.movement.step(bar, true, super::dx_value)
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.movement.period);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
