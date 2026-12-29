@@ -1,6 +1,5 @@
 import numbers
 from functools import lru_cache
-from numbers import Integral, Real
 from pathlib import Path
 from typing import Any
 
@@ -767,27 +766,6 @@ def wavetrend(
             "signal_period": signal_period,
         },
     )
-
-
-def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
-    for name, value in options.items():
-        if (
-            not isinstance(value, Integral)
-            or isinstance(value, bool)
-            or not minimum <= value <= maximum
-        ):
-            raise ValueError(
-                f"{name} must be an integer between {minimum} and {maximum}"
-            )
-
-
-def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name} must be a real number")
-    result = float(value)
-    if not minimum <= result <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return result
 
 
 def _ma_type(value: int) -> int:
