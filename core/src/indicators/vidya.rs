@@ -1,3 +1,31 @@
+/// Return the Variable Index Dynamic Average with smoothing scaled by absolute price efficiency.
+pub fn vidya(data: &[Option<f64>], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
+    vidya_values(data, period, cmo_period)
+}
+
+/// Compute [`vidya`] on contiguous inputs.
+pub fn vidya_dense(data: &[f64], period: usize, cmo_period: usize) -> Vec<Option<f64>> {
+    vidya_values(data, period, cmo_period)
+}
+
+impl super::FinitePrices<'_> {
+    /// Return the values and warm-up length for [`vidya`].
+    pub fn vidya(&self, period: usize, cmo_period: usize) -> Option<(Vec<f64>, usize)> {
+        if period < 2 || cmo_period < 2 || cmo_period >= self.0.len() {
+            return None;
+        }
+        let mut out = vec![0.; self.0.len()];
+        vidya_run(
+            self.0,
+            cmo_period,
+            2.0 / (period as f64 + 1.0),
+            Some,
+            |i, v| out[i] = v,
+        );
+        Some((out, cmo_period))
+    }
+}
+
 pub(super) fn vidya_values<T: Copy + Into<Option<f64>>>(
     data: &[T],
     period: usize,
@@ -70,4 +98,19 @@ fn a_single_new_move_has_full_efficiency_after_fractional_moves_expire() {
     let prices = [1.1, 0.2, 0., 0., 1e-30].map(Some);
     assert_eq!(super::er(&prices, 2)[4], Some(1.));
     assert!((vidya_values(&prices, 3, 2)[4].unwrap() - 0.08125).abs() < 1e-15);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use super::super::test_samples::OSC_PRICES;
+
+    #[test]
+    fn vidya_restarts_after_a_gap_and_handles_flat_prices() {
+        let values = vidya(&OSC_PRICES, 3, 2);
+        assert_eq!(&values[..2], &[None; 2]);
+        assert!((values[2].unwrap() - (2.75)).abs() < 1e-10);
+        assert_eq!(&values[3..], &[None, None, None, Some(2.)]);
+    }
 }
