@@ -177,3 +177,15 @@ fn sqzmom_overflow_preserves_prior_momentum_and_squeeze_level() {
     assert_eq!(momentum[4], None);
     assert_eq!(squeeze[2], Some(0.));
 }
+
+#[test]
+fn kst_accepts_longer_smoothing_windows_than_kstext() {
+    let prices = vec![Some(1.); 10_002];
+    let periods = [10_001, 1, 1, 1];
+    let (line, signal) = kst(&prices, [1; 4], periods, 1);
+    assert_eq!(&line[10_000..], &[None, Some(0.)]);
+    assert_eq!(&signal[10_000..], &[None, Some(0.)]);
+    let (line, signal) = kstext(&prices, [1; 4], periods, 1, MaType::Sma, MaType::Sma);
+    assert_eq!(line[10_001], None);
+    assert_eq!(signal[10_001], None);
+}

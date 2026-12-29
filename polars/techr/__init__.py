@@ -1,5 +1,6 @@
 import numbers
 from functools import lru_cache
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any
 
@@ -404,26 +405,32 @@ def ht_trendline(expr: IntoExpr) -> pl.Expr:
 
 def swak_2php(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
     """Two-pole high-pass filter."""
+    _check_int_range(2, 10_000, period=period)
     return _register("swak_2php", [expr], {"period": period})
 
 
 def swak_bp(expr: IntoExpr, *, period: int = 20, delta: float = 0.1) -> pl.Expr:
     """Ehlers band-pass filter centered on the requested cycle."""
+    _check_int_range(5, 2_000, period=period)
+    delta = _real_option("delta", delta, 0.05, 0.5)
     return _register("swak_bp", [expr], {"period": period, "delta": delta})
 
 
 def swak_hp(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
     """Ehlers single-pole high-pass filter."""
+    _check_int_range(5, 100_000, period=period)
     return _register("swak_hp", [expr], {"period": period})
 
 
 def swak_butter(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
     """Two-pole Butterworth smoother."""
+    _check_int_range(2, 10_000, period=period)
     return _register("swak_butter", [expr], {"period": period})
 
 
 def swak_gauss(expr: IntoExpr, *, period: int = 20) -> pl.Expr:
     """Two-pole Gaussian smoother."""
+    _check_int_range(2, 10_000, period=period)
     return _register("swak_gauss", [expr], {"period": period})
 
 
@@ -441,6 +448,24 @@ def sarext(
     acceleration_max_short: float = 0.2,
 ) -> pl.Expr:
     """Signed extended parabolic SAR. Each side specifies initial, step and maximum acceleration."""
+    start_value = _real_option("start_value", start_value, -3e37, 3e37)
+    offset_on_reverse = _real_option("offset_on_reverse", offset_on_reverse, 0.0, 3e37)
+    acceleration_init_long = _real_option(
+        "acceleration_init_long", acceleration_init_long, 0.0, 3e37
+    )
+    acceleration_long = _real_option("acceleration_long", acceleration_long, 0.0, 3e37)
+    acceleration_max_long = _real_option(
+        "acceleration_max_long", acceleration_max_long, 0.0, 3e37
+    )
+    acceleration_init_short = _real_option(
+        "acceleration_init_short", acceleration_init_short, 0.0, 3e37
+    )
+    acceleration_short = _real_option(
+        "acceleration_short", acceleration_short, 0.0, 3e37
+    )
+    acceleration_max_short = _real_option(
+        "acceleration_max_short", acceleration_max_short, 0.0, 3e37
+    )
     return _register(
         "sarext",
         [high, low],
@@ -467,6 +492,8 @@ def zigzag(
     """Current ZigZag pivot, direction and absolute pivot row index.
 
     Struct fields: zigzag, trend, pivotidx."""
+    sensitivity = _real_option("sensitivity", sensitivity, 0.0, 100.0)
+    _check_int_range(1, 100_000, min_trend_length=min_trend_length)
     return _register(
         "zigzag",
         [high, low],
@@ -476,6 +503,9 @@ def zigzag(
 
 def frama(high: IntoExpr, low: IntoExpr, *, period: int = 16) -> pl.Expr:
     """Fractal adaptive moving average of the midpoint over an even period."""
+    _check_int_range(2, 100_000, period=period)
+    if period % 2:
+        raise ValueError("period must be even")
     return _register("frama", [high, low], {"period": period})
 
 
@@ -484,12 +514,23 @@ def alligator(
     low: IntoExpr,
     *,
     jaw_period: int = 13,
+    jaw_shift: int = 8,
     teeth_period: int = 8,
+    teeth_shift: int = 5,
     lips_period: int = 5,
+    lips_shift: int = 3,
 ) -> pl.Expr:
-    """Williams Alligator jaw, teeth and lips in calculation order, before chart shifts.
-
-    Struct fields: jaw, teeth, lips."""
+    """Return jaw, teeth and lips aligned with input bars. Shifts affect chart display only."""
+    _check_int_range(
+        1,
+        100_000,
+        jaw_period=jaw_period,
+        teeth_period=teeth_period,
+        lips_period=lips_period,
+    )
+    _check_int_range(
+        0, 100_000, jaw_shift=jaw_shift, teeth_shift=teeth_shift, lips_shift=lips_shift
+    )
     return _register(
         "alligator",
         [high, low],
@@ -515,6 +556,16 @@ def gator(
     """Gator upper and lower histogram distances for displaced Alligator lines.
 
     Struct fields: upper, lower."""
+    _check_int_range(
+        1,
+        100_000,
+        jaw_period=jaw_period,
+        teeth_period=teeth_period,
+        lips_period=lips_period,
+    )
+    _check_int_range(
+        0, 100_000, jaw_shift=jaw_shift, teeth_shift=teeth_shift, lips_shift=lips_shift
+    )
     return _register(
         "gator",
         [high, low],
@@ -545,6 +596,19 @@ def kst(
     """Know Sure Thing and its simple moving average signal.
 
     Struct fields: kst, kstsignal."""
+    _check_int_range(
+        1,
+        100_000,
+        roc1_period=roc1_period,
+        roc2_period=roc2_period,
+        roc3_period=roc3_period,
+        roc4_period=roc4_period,
+        sma1_period=sma1_period,
+        sma2_period=sma2_period,
+        sma3_period=sma3_period,
+        sma4_period=sma4_period,
+        signal_period=signal_period,
+    )
     return _register(
         "kst",
         [expr],
@@ -580,6 +644,23 @@ def kstext(
     """Know Sure Thing with independent rate-of-change and signal smoothers.
 
     Struct fields: kst, kstsignal."""
+    _check_int_range(
+        1,
+        100_000,
+        roc1_period=roc1_period,
+        roc2_period=roc2_period,
+        roc3_period=roc3_period,
+        roc4_period=roc4_period,
+    )
+    _check_int_range(
+        1,
+        10_000,
+        ma1_period=ma1_period,
+        ma2_period=ma2_period,
+        ma3_period=ma3_period,
+        ma4_period=ma4_period,
+        signal_period=signal_period,
+    )
     return _register(
         "kstext",
         [expr],
@@ -607,6 +688,13 @@ def stc(
     cycle_period: int = 10,
 ) -> pl.Expr:
     """Schaff Trend Cycle with two smoothed stochastic stages."""
+    _check_int_range(
+        2,
+        100_000,
+        fast_period=fast_period,
+        slow_period=slow_period,
+        cycle_period=cycle_period,
+    )
     return _register(
         "stc",
         [expr],
@@ -633,6 +721,13 @@ def sqzmom(
     """Squeeze momentum and compression level using wide, normal and narrow channel factors.
 
     Struct fields: momentum, squeeze."""
+    _check_int_range(2, 100_000, bb_period=bb_period, kc_period=kc_period)
+    nb_dev = _real_option("nb_dev", nb_dev, 0.0, 3e37)
+    factor_wide = _real_option("factor_wide", factor_wide, 0.0, 3e37)
+    factor_normal = _real_option("factor_normal", factor_normal, 0.0, 3e37)
+    factor_narrow = _real_option("factor_narrow", factor_narrow, 0.0, 3e37)
+    if not factor_narrow <= factor_normal <= factor_wide:
+        raise ValueError("expected factor_narrow <= factor_normal <= factor_wide")
     return _register(
         "sqzmom",
         [high, low, close],
@@ -659,6 +754,10 @@ def wavetrend(
     """WaveTrend oscillator and its simple moving average.
 
     Struct fields: wt1, wt2."""
+    _check_int_range(2, 100_000, channel_period=channel_period)
+    _check_int_range(
+        1, 100_000, average_period=average_period, signal_period=signal_period
+    )
     return _register(
         "wavetrend",
         [high, low, close],
@@ -668,6 +767,27 @@ def wavetrend(
             "signal_period": signal_period,
         },
     )
+
+
+def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
+    for name, value in options.items():
+        if (
+            not isinstance(value, Integral)
+            or isinstance(value, bool)
+            or not minimum <= value <= maximum
+        ):
+            raise ValueError(
+                f"{name} must be an integer between {minimum} and {maximum}"
+            )
+
+
+def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a real number")
+    result = float(value)
+    if not minimum <= result <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return result
 
 
 def _ma_type(value: int) -> int:

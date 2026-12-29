@@ -318,15 +318,7 @@ fn kst(inputs: &[Series], kwargs: KstKwargs) -> PolarsResult<Series> {
         kwargs.sma4_period as usize,
     ];
     let signal_period = kwargs.signal_period as usize;
-    if let Some([a, b]) = dense_studies(inputs, |[x]| {
-        x.kstext(
-            roc,
-            periods,
-            signal_period,
-            core::MaType::Sma,
-            core::MaType::Sma,
-        )
-    }) {
+    if let Some([a, b]) = dense_studies(inputs, |[x]| x.kst(roc, periods, signal_period)) {
         return kst_output((a, b));
     }
     let column = broadcast_columns(inputs);

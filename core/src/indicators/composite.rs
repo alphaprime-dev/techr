@@ -9,7 +9,8 @@ pub fn kst(
     periods: [usize; 4],
     signal: usize,
 ) -> (Line, Line) {
-    kstext(data, roc, periods, signal, MaType::Sma, MaType::Sma)
+    let [line, sig] = studies([data], |_, [data]| data.kst(roc, periods, signal));
+    (line, sig)
 }
 
 /// Know Sure Thing with independent rate-of-change and signal smoothers.
@@ -27,6 +28,16 @@ pub fn kstext(
     (line, sig)
 }
 impl FinitePrices<'_> {
+    /// Return [`kst`] values and the number of leading rows to mask.
+    pub fn kst(
+        &self,
+        roc: [usize; 4],
+        periods: [usize; 4],
+        signal: usize,
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        self.kst_impl(roc, periods, signal, MaType::Sma, MaType::Sma)
+    }
+
     /// Return the dense outputs and common warm-up length for [`kstext`].
     /// NaN represents unavailable values after intermediate overflow.
     pub fn kstext(
@@ -37,12 +48,27 @@ impl FinitePrices<'_> {
         roc_ma: MaType,
         signal_ma: MaType,
     ) -> Option<([Vec<f64>; 2], usize)> {
+        // TA-Lib caps selectable MA periods more tightly than KST's fixed SMA.
+        if periods.into_iter().chain([signal]).any(|n| n > 10_000) {
+            return None;
+        }
+        self.kst_impl(roc, periods, signal, roc_ma, signal_ma)
+    }
+
+    fn kst_impl(
+        &self,
+        roc: [usize; 4],
+        periods: [usize; 4],
+        signal: usize,
+        roc_ma: MaType,
+        signal_ma: MaType,
+    ) -> Option<([Vec<f64>; 2], usize)> {
         let data = self.0;
-        if !roc.iter().all(|p| (1..=100000).contains(p))
-            || !periods
-                .into_iter()
-                .chain([signal])
-                .all(|p| (1..=10000).contains(&p))
+        if !roc
+            .into_iter()
+            .chain(periods)
+            .chain([signal])
+            .all(|p| (1..=100_000).contains(&p))
         {
             return None;
         }
@@ -380,7 +406,7 @@ impl FinitePrices<'_> {
             || !factors
                 .into_iter()
                 .chain([dev])
-                .all(|v| v.is_finite() && v >= 0.)
+                .all(|v| (0.0..=3e37).contains(&v))
         {
             return None;
         }

@@ -78,12 +78,12 @@ impl FinitePrices<'_> {
         if low.len() != high.len() {
             return None;
         }
-        if !start_value.is_finite()
+        if !(-3e37..=3e37).contains(&start_value)
             || long
                 .into_iter()
                 .chain(short)
                 .chain([offset])
-                .any(|v| v < 0. || !v.is_finite())
+                .any(|v| !(0.0..=3e37).contains(&v))
         {
             return None;
         }
