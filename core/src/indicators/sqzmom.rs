@@ -1,0 +1,164 @@
+use super::{
+    study::{studies, Line},
+    FinitePrices,
+};
+use crate::utils::for_each_rolling_block;
+
+/// Squeeze momentum and compression level using wide, normal and narrow channel factors.
+pub fn sqzmom(
+    high: &[Option<f64>],
+    low: &[Option<f64>],
+    close: &[Option<f64>],
+    bb: usize,
+    dev: f64,
+    kc: usize,
+    factors: [f64; 3],
+) -> (Line, Line) {
+    let [a, b] = studies([high, low, close], |_, [high, low, close]| {
+        high.sqzmom(&low, &close, bb, dev, kc, factors)
+    });
+    (a, b)
+}
+
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`sqzmom`].
+    /// NaN represents unavailable momentum after intermediate overflow.
+    pub fn sqzmom(
+        &self,
+        low: &Self,
+        close: &Self,
+        bb: usize,
+        dev: f64,
+        kc: usize,
+        factors: [f64; 3],
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        let high = self.0;
+        let low = low.0;
+        if low.len() != high.len() {
+            return None;
+        }
+        let close = close.0;
+        if close.len() != high.len() {
+            return None;
+        }
+        if factors[1] > factors[0]
+            || factors[2] > factors[1]
+            || ![bb, kc].iter().all(|p| (2..=100000).contains(p))
+            || !factors
+                .into_iter()
+                .chain([dev])
+                .all(|v| (0.0..=3e37).contains(&v))
+        {
+            return None;
+        }
+        let first = (bb - 1).max(2 * (kc - 1));
+        let len_rows = high.len();
+        if len_rows < first + 1 {
+            return None;
+        }
+        let mut a = vec![0.; len_rows];
+        let mut b = vec![0.; len_rows];
+        let stage = first + 1 - kc;
+        let mut diff = Vec::with_capacity(len_rows - stage);
+        let mut mean = (stage + 1 - kc..stage).map(|i| close[i]).sum::<f64>();
+        let mut tr = 0.;
+        let mut sum = 0.;
+        let mut squares = 0.;
+        let range = |i: usize| high[i].max(close[i - 1]) - low[i].min(close[i - 1]);
+        for &v in &close[first + 1 - bb..first] {
+            sum += v;
+            squares += v * v;
+        }
+        for_each_rolling_block(
+            len_rows,
+            kc,
+            |i| Some((high[i], low[i])),
+            |(h, l), (u, d)| (h.max(u), l.min(d)),
+            |i, (h, l)| {
+                if i < stage {
+                    return;
+                }
+                let c = close[i];
+                mean += c;
+                tr += range(i);
+                let center = mean / kc as f64;
+                diff.push(c - ((h + l) / 2. + center) / 2.);
+                mean -= close[i + 1 - kc];
+                if i < first {
+                    return;
+                }
+                sum += c;
+                squares += c * c;
+                let mid = sum / bb as f64;
+                let var = squares / bb as f64 - mid * mid;
+                let width = if var >= 1e-14 { var.sqrt() * dev } else { 0. };
+                let band = tr / kc as f64;
+                let inside =
+                    |k: f64| mid - width > center - k * band && mid + width < center + k * band;
+                b[i] = if inside(factors[2]) {
+                    3.
+                } else if inside(factors[1]) {
+                    2.
+                } else if inside(factors[0]) {
+                    1.
+                } else if mid - width < center - factors[0] * band
+                    && mid + width > center + factors[0] * band
+                {
+                    -1.
+                } else {
+                    0.
+                };
+                let old = close[i + 1 - bb];
+                sum -= old;
+                squares -= old * old;
+                tr -= range(i + 1 - kc);
+            },
+        );
+        // A non-finite intermediate invalidates only its regression windows.
+        // The squeeze level is independent and remains available.
+        if diff.iter().fold(true, |ok, x| ok & x.is_finite()) {
+            super::Regression::Value.compute(&diff, kc, &mut a[first..]);
+        } else {
+            let values: Line = diff.into_iter().map(Some).collect();
+            for (dst, v) in a[stage..].iter_mut().zip(super::linearreg(&values, kc)) {
+                *dst = v.unwrap_or(f64::NAN);
+            }
+        }
+        Some(([a, b], first))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn matches_talib_on_market_prices() {
+        for symbol in ["TSLA", "005930"] {
+            let load = |field: &str| load_data_nullable(&format!("../data/{symbol}.json"), field);
+            let h = load("h");
+            let l = load("l");
+            let c = load("c");
+            let scores = sqzmom(&h, &l, &c, 20, 2.0, 20, [2.0, 1.5, 1.0]);
+            assert_indicator("sqzmom_momentum", symbol, &scores.0);
+            assert_indicator("sqzmom_squeeze", symbol, &scores.1);
+        }
+    }
+
+    #[test]
+    fn neutral_on_zero_range() {
+        let x = [Some(0.); 68];
+        let (a, b) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
+        assert_eq!((a[38], b[38]), (Some(0.), Some(0.)));
+    }
+
+    #[test]
+    fn sqzmom_overflow_preserves_prior_momentum_and_squeeze_level() {
+        let x = [1., 1., 1., f64::MAX, f64::MAX].map(Some);
+        let (momentum, squeeze) = sqzmom(&x, &x, &x, 2, 2., 2, [2., 1.5, 1.]);
+        assert_eq!(momentum[2], Some(0.));
+        assert_eq!(momentum[4], None);
+        assert_eq!(squeeze[2], Some(0.));
+    }
+}

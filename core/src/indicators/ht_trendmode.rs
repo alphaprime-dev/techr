@@ -1,0 +1,29 @@
+use super::{ht_cycle::cycle, study::Line};
+
+/// One in trending markets and zero during cyclic movement.
+pub fn ht_trendmode(data: &[Option<f64>]) -> Line {
+    let mut out = vec![None; data.len()];
+    cycle(data, true, true, |i, _, _, mode| out[i] = Some(mode));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn matches_talib_on_market_prices() {
+        for symbol in ["TSLA", "005930"] {
+            let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
+            let scores = ht_trendmode(&c);
+            assert_indicator("ht_trendmode", symbol, &scores);
+        }
+    }
+
+    #[test]
+    fn preserves_phase_on_flat_prices() {
+        let x = [Some(0.); 64];
+        assert_eq!(ht_trendmode(&x)[63], Some(0.));
+    }
+}

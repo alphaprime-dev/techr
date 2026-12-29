@@ -1,0 +1,59 @@
+use super::FinitePrices;
+
+pub(super) type Line = Vec<Option<f64>>;
+
+/// Split nullable inputs into aligned runs and scatter dense results back into the original rows.
+pub(super) fn studies<const N: usize, const M: usize>(
+    inputs: [&[Option<f64>]; N],
+    compute: impl Fn(usize, [FinitePrices<'_>; N]) -> Option<([Vec<f64>; M], usize)>,
+) -> [Line; M] {
+    let len = inputs[0].len();
+    if inputs.iter().any(|x| x.len() != len) {
+        return std::array::from_fn(|_| vec![None; len]);
+    }
+    let mut out: [Line; M] = std::array::from_fn(|_| Vec::with_capacity(len));
+    let mut cols: [Vec<f64>; N] = std::array::from_fn(|_| Vec::with_capacity(len));
+    let mut start = 0;
+    for i in 0..=len {
+        if i < len {
+            let row = inputs.map(|x| x[i].unwrap_or(f64::NAN));
+            if row.iter().all(|v| v.is_finite()) {
+                for (col, value) in cols.iter_mut().zip(row) {
+                    col.push(value);
+                }
+                continue;
+            }
+        }
+        if i > start {
+            if let Some((values, warmup)) = compute(start, cols.each_ref().map(|x| FinitePrices(x)))
+            {
+                for (dst, src) in out.iter_mut().zip(values) {
+                    dst.resize(start + warmup, None);
+                    dst.extend(
+                        src[warmup..]
+                            .iter()
+                            .copied()
+                            .map(|v| (!v.is_nan()).then_some(v)),
+                    );
+                }
+            }
+            for col in &mut cols {
+                col.clear();
+            }
+        }
+        start = i + 1;
+    }
+    for col in &mut out {
+        col.resize(len, None);
+    }
+    out
+}
+
+pub(super) fn decay(n: usize) -> f64 {
+    let b = (n - 1) as f64 / (n + 1) as f64;
+    if b < 0.5 {
+        1. - (1. - b)
+    } else {
+        b
+    }
+}

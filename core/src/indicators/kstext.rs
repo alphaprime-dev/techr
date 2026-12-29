@@ -1,0 +1,84 @@
+use super::{
+    study::{studies, Line},
+    FinitePrices, MaType,
+};
+
+/// Know Sure Thing with independent rate-of-change and signal smoothers.
+pub fn kstext(
+    data: &[Option<f64>],
+    roc: [usize; 4],
+    periods: [usize; 4],
+    signal: usize,
+    roc_ma: MaType,
+    signal_ma: MaType,
+) -> (Line, Line) {
+    let [line, sig] = studies([data], |_, [data]| {
+        data.kstext(roc, periods, signal, roc_ma, signal_ma)
+    });
+    (line, sig)
+}
+
+impl FinitePrices<'_> {
+    /// Return the dense outputs and common warm-up length for [`kstext`].
+    /// NaN represents unavailable values after intermediate overflow.
+    pub fn kstext(
+        &self,
+        roc: [usize; 4],
+        periods: [usize; 4],
+        signal: usize,
+        roc_ma: MaType,
+        signal_ma: MaType,
+    ) -> Option<([Vec<f64>; 2], usize)> {
+        // TA-Lib caps selectable MA periods more tightly than KST's fixed SMA.
+        if periods.into_iter().chain([signal]).any(|n| n > 10_000) {
+            return None;
+        }
+        self.kst_impl(roc, periods, signal, roc_ma, signal_ma)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn matches_talib_on_market_prices() {
+        for symbol in ["TSLA", "005930"] {
+            let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
+            let scores = kstext(
+                &c,
+                [10, 15, 20, 30],
+                [10, 10, 10, 15],
+                9,
+                MaType::Sma,
+                MaType::Sma,
+            );
+            assert_indicator("kstext_kst", symbol, &scores.0);
+            assert_indicator("kstext_kstsignal", symbol, &scores.1);
+        }
+    }
+
+    #[test]
+    fn neutral_on_zero_range() {
+        let x = [Some(0.); 68];
+        let (a, b) = kstext(
+            &x,
+            [10, 15, 20, 30],
+            [10, 10, 10, 15],
+            9,
+            MaType::Ema,
+            MaType::Ema,
+        );
+        assert_eq!((a[52], b[52]), (Some(0.), Some(0.)));
+    }
+
+    #[test]
+    fn rejects_smoothing_period_above_ten_thousand() {
+        let prices = vec![Some(1.); 10_002];
+        let periods = [10_001, 1, 1, 1];
+        let (line, signal) = kstext(&prices, [1; 4], periods, 1, MaType::Sma, MaType::Sma);
+        assert_eq!(line[10_001], None);
+        assert_eq!(signal[10_001], None);
+    }
+}

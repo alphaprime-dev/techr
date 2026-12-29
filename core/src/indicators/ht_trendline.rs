@@ -1,0 +1,29 @@
+use super::{ht_cycle::cycle, study::Line};
+
+/// Instantaneous trendline over the dominant cycle.
+pub fn ht_trendline(data: &[Option<f64>]) -> Line {
+    let mut out = vec![None; data.len()];
+    cycle(data, false, true, |i, _, line, _| out[i] = Some(line));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn matches_talib_on_market_prices() {
+        for symbol in ["TSLA", "005930"] {
+            let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
+            let scores = ht_trendline(&c);
+            assert_indicator("ht_trendline", symbol, &scores);
+        }
+    }
+
+    #[test]
+    fn preserves_phase_on_flat_prices() {
+        let x = [Some(0.); 64];
+        assert_eq!(ht_trendline(&x)[63], Some(0.));
+    }
+}

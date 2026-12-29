@@ -1,0 +1,48 @@
+use super::{
+    mama::hilbert,
+    study::{studies, Line},
+    FinitePrices,
+};
+
+/// Smoothed dominant cycle length in bars.
+pub fn ht_dcperiod(data: &[Option<f64>]) -> Line {
+    let [line] = studies([data], |_, [x]| x.ht_dcperiod());
+    line
+}
+
+impl FinitePrices<'_> {
+    /// Return [`ht_dcperiod`] and its warm-up length.
+    pub fn ht_dcperiod(&self) -> Option<([Vec<f64>; 1], usize)> {
+        if self.0.len() < 33 {
+            return None;
+        }
+        let mut out = vec![0.; self.0.len()];
+        let mut length = 0.;
+        hilbert(self.0, 12, |i, _, _, _, p| {
+            length = 0.67_f64.mul_add(length, 0.33 * p);
+            out[i] = length;
+        });
+        Some(([out], 32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn matches_talib_on_market_prices() {
+        for symbol in ["TSLA", "005930"] {
+            let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
+            let scores = ht_dcperiod(&c);
+            assert_indicator("ht_dcperiod", symbol, &scores);
+        }
+    }
+
+    #[test]
+    fn preserves_phase_on_flat_prices() {
+        let x = [Some(0.); 64];
+        assert!((ht_dcperiod(&x)[32].unwrap() - 5.888993599430639).abs() < 1e-9);
+    }
+}
