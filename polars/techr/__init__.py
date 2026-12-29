@@ -506,7 +506,18 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
 def candle_patterns(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> list[pl.Expr]:
-    """Return all candlestick scores for one select, named by lowercase TA-Lib function."""
+    """Return Int8 candlestick scores named by lowercase TA-Lib function.
+
+    Cast to Int32 before summing across columns to avoid Int8 overflow.
+    Use `ignore_nulls=False` to preserve warm-up and gap nulls.
+
+    >>> df = pl.DataFrame({"o": [5.] * 11, "h": [10.] * 11, "l": [0.] * 11, "c": [5.] * 11})
+    >>> scores = df.select(candle_patterns("o", "h", "l", "c"))
+    >>> signals = pl.col("cdldoji", "cdllongleggeddoji").cast(pl.Int32)
+    >>> total = scores.select(pl.sum_horizontal(signals, ignore_nulls=False))
+    >>> total.to_series().tail(2).to_list()
+    [None, 200]
+    """
     columns = (open, high, low, close)
     if all(type(column) is str for column in columns):
         # Keep cached aliases independent of changes to the returned list.

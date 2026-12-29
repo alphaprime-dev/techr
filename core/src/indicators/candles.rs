@@ -248,7 +248,7 @@ impl CandlePattern {
                 11,
                 || [Body(1), Body(0)],
                 |x, p, _, [long, short]| {
-                    let valid = !((p.body() <= long) | (x.body() > short));
+                    let valid = (p.body() > long) & (x.body() <= short);
                     signal(valid & (p.c < x.c) & (x.c < x.o) & (x.o < p.o), 100)
                 },
             ),
@@ -553,7 +553,7 @@ fn marubozu<O: Score>(
 
 #[inline]
 fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> i8 {
-    let valid = !((p.body() <= long) | (x.body() > limit));
+    let valid = (p.body() > long) & (x.body() <= limit);
     let score = if x.inside(p) { -100 } else { -80 };
     signal(
         valid & (x.bottom() >= p.bottom()) & (x.top() <= p.top()),
@@ -647,6 +647,10 @@ fn scan<const N: usize, O: Score>(
     measures: impl Fn() -> [Measure; N] + Sync,
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8 + Sync,
 ) -> Option<usize> {
+    debug_assert!(
+        measures().iter().all(|m| lookback >= m.period() + m.lag()),
+        "candle warm-up must cover each rolling window and its lag"
+    );
     if out.len() <= lookback {
         return Some(out.len());
     }
@@ -772,6 +776,38 @@ mod tests {
         let prices = [Some(f64::MAX); 11];
         let scores = cdldoji(&prices, &prices, &prices, &prices);
         assert_eq!(scores[10], Some(100));
+    }
+
+    #[test]
+    fn harami_cross_rejects_an_undefined_doji_threshold() {
+        let mut open = [Some(10.); 13];
+        let mut close = [Some(11.); 13];
+        let mut high = [Some(21.); 13];
+        let mut low = [Some(9.); 13];
+        high[1] = Some(1e308);
+        low[1] = Some(-1e308);
+        close[11] = Some(20.);
+        open[12] = Some(15.);
+        close[12] = Some(16.);
+        assert_eq!(cdlharamicross(&open, &high, &low, &close)[12], Some(0));
+    }
+
+    #[test]
+    fn harami_and_homing_pigeon_reject_undefined_body_thresholds() {
+        let mut open = [Some(10.); 14];
+        let mut close = [Some(11.); 14];
+        let mut high = [Some(21.); 14];
+        let mut low = [Some(9.); 14];
+        high[1] = Some(1e308);
+        low[1] = Some(-1e308);
+        open[1] = high[1];
+        close[1] = low[1];
+        open[12] = Some(20.);
+        close[12] = Some(10.);
+        open[13] = Some(16.);
+        close[13] = Some(15.);
+        assert_eq!(cdlharami(&open, &high, &low, &close)[13], Some(0));
+        assert_eq!(cdlhomingpigeon(&open, &high, &low, &close)[13], Some(0));
     }
 
     #[test]
