@@ -5,9 +5,10 @@ pub fn avgdev(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     mean_deviation(data, period)
 }
 
-/// Compute [`avgdev`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn avgdev_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
-    (period >= 2 && finite_window(&[data], period)).then(|| mean_deviation(data, period))
+/// Compute [`avgdev`] on contiguous inputs. Return values and warm-up length.
+pub fn avgdev_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    (period >= 2 && finite_window(&[data], period))
+        .then(|| (mean_deviation(data, period), period - 1))
 }
 
 fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
@@ -40,15 +41,16 @@ pub fn percentile(data: &[Option<f64>], period: usize, percentile: f64) -> Vec<O
     quantile(data, period, Some(percentile))
 }
 
-/// Compute [`median`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn median_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
-    (period >= 2 && finite_window(&[data], period)).then(|| quantile(data, period, None))
+/// Compute [`median`] on contiguous inputs. Return values and warm-up length.
+pub fn median_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    (period >= 2 && finite_window(&[data], period))
+        .then(|| (quantile(data, period, None), period - 1))
 }
 
-/// Compute [`percentile`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<Vec<f64>> {
+/// Compute [`percentile`] on contiguous inputs. Return values and warm-up length.
+pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<(Vec<f64>, usize)> {
     (period >= 2 && (0.0..=100.0).contains(&p) && finite_window(&[data], period))
-        .then(|| quantile(data, period, Some(p)))
+        .then(|| (quantile(data, period, Some(p)), period - 1))
 }
 
 fn quantile<T: Samples>(data: &[T], period: usize, p: Option<f64>) -> Vec<T> {
@@ -106,10 +108,10 @@ pub fn percentrank(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     rank(data, period)
 }
 
-/// Compute [`percentrank`] on contiguous inputs. Mask the first `period` slots.
-pub fn percentrank_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
+/// Compute [`percentrank`] on contiguous inputs. Return values and warm-up length.
+pub fn percentrank_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
     (period >= 2 && period < data.len() && finite_window(&[data], period))
-        .then(|| rank(data, period))
+        .then(|| (rank(data, period), period))
 }
 
 fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
@@ -204,8 +206,9 @@ mod tests {
     fn rolling_ranks_match_sorted_windows_with_ties_and_partial_batches() {
         let prices: Vec<_> = (0..301).map(|i| ((i * 7) % 19) as f64).collect();
         for period in [2, 30, 100, 128, 129] {
-            let ranks = percentrank_dense(&prices, period).unwrap();
-            let quantiles = percentile_dense(&prices, period, 50.).unwrap();
+            let (ranks, rank_start) = percentrank_dense(&prices, period).unwrap();
+            let (quantiles, quantile_start) = percentile_dense(&prices, period, 50.).unwrap();
+            assert_eq!((rank_start, quantile_start), (period, period - 1));
             for (i, window) in prices.windows(period + 1).enumerate() {
                 let mut sorted = window[..period].to_vec();
                 sorted.sort_unstable_by(f64::total_cmp);

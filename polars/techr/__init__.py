@@ -238,10 +238,24 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
     return _register("tsf", [expr], {"period": period})
 
 
-def apo(expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26) -> pl.Expr:
-    """Return the Absolute Price Oscillator as the shorter EMA minus the longer EMA."""
+def _ma_type(value: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 16:
+        raise ValueError("ma_type must be a TA-Lib moving average code from 0 to 16")
+    return value
+
+
+def apo(
+    expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26, ma_type: int = 1
+) -> pl.Expr:
+    """Subtract the long moving average from the short one using a TA-Lib MA code (default EMA)."""
     return _register(
-        "apo", [expr], {"fast_period": fast_period, "slow_period": slow_period}
+        "apo",
+        [expr],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "ma_type": _ma_type(ma_type),
+        },
     )
 
 
@@ -615,26 +629,52 @@ def var(expr: IntoExpr, *, period: int = 5) -> pl.Expr:
 
 
 def bbw(
-    expr: IntoExpr, *, period: int = 20, dev_up: float = 2.0, dev_down: float = 2.0
+    expr: IntoExpr,
+    *,
+    period: int = 20,
+    dev_up: float = 2.0,
+    dev_down: float = 2.0,
+    ma_type: int = 0,
 ) -> pl.Expr:
     """
     Return Bollinger Band width as a percentage of the moving average, or zero for a
     zero mean.
+    Set ma_type to a TA-Lib moving average code for the center (default SMA).
     """
     return _register(
-        "bbw", [expr], {"period": period, "dev_up": dev_up, "dev_down": dev_down}
+        "bbw",
+        [expr],
+        {
+            "period": period,
+            "dev_up": dev_up,
+            "dev_down": dev_down,
+            "ma_type": _ma_type(ma_type),
+        },
     )
 
 
 def percentb(
-    expr: IntoExpr, *, period: int = 20, dev_up: float = 2.0, dev_down: float = 2.0
+    expr: IntoExpr,
+    *,
+    period: int = 20,
+    dev_up: float = 2.0,
+    dev_down: float = 2.0,
+    ma_type: int = 0,
 ) -> pl.Expr:
     """
     Return the price's fractional position between the Bollinger Bands, or 0.5 when they
     coincide.
+    Set ma_type to a TA-Lib moving average code for the center (default SMA).
     """
     return _register(
-        "percentb", [expr], {"period": period, "dev_up": dev_up, "dev_down": dev_down}
+        "percentb",
+        [expr],
+        {
+            "period": period,
+            "dev_up": dev_up,
+            "dev_down": dev_down,
+            "ma_type": _ma_type(ma_type),
+        },
     )
 
 

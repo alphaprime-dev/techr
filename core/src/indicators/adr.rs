@@ -24,7 +24,7 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
     period: usize,
 ) -> impl Iterator<Item = Option<f64>> + 'a {
     let valid = a.len() == b.len() && (1..=a.len()).contains(&period);
-    let (mut sum, mut count) = (0.0, 0);
+    let (mut sum, mut count, mut zeros) = (0.0, 0, 0);
     (0..a.len()).map(move |i| {
         if !valid {
             return None;
@@ -35,10 +35,11 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
             .map(|(x, y)| x - y)
             .filter(|x| x.is_finite())
         else {
-            (sum, count) = (0.0, 0);
+            (sum, count, zeros) = (0.0, 0, 0);
             return None;
         };
-        sum += diff;
+        zeros = if diff == 0. { zeros + 1 } else { 0 };
+        sum = if zeros >= period { 0. } else { sum + diff };
         count += 1;
         if count < period {
             return None;
@@ -51,8 +52,8 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
 }
 
 /// Compute a dense rolling mean of differences when chunk sums agree exactly.
-/// Mask the first `period - 1` rows. Use [`average_difference_iter`] on `None`.
-pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<Vec<f64>> {
+/// Return values and warm-up length. Use [`average_difference_iter`] on `None`.
+pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
     if a.len() != b.len() || period == 0 {
         return None;
     }
@@ -63,4 +64,5 @@ pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<V
         |i| a[i] - b[i],
         |_, sum| Some(sum / period as f64),
     )
+    .map(|values| (values, period - 1))
 }

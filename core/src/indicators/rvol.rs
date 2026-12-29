@@ -9,28 +9,31 @@ pub fn rvol_iter<T: Copy + Into<Option<f64>>>(
     period: usize,
 ) -> impl Iterator<Item = Option<f64>> + '_ {
     let warmup = if period == 0 { volumes.len() } else { period };
-    let (mut sum, mut count) = (0.0, 0);
+    let (mut sum, mut count, mut zeros) = (0.0, 0, 0);
     volumes.iter().enumerate().map(move |(i, &v)| {
         let Some(volume) = v.into().filter(|v| v.is_finite()) else {
-            (sum, count) = (0.0, 0);
+            (sum, count, zeros) = (0.0, 0, 0);
             return None;
         };
         let mut value = None;
         if count >= warmup {
-            if sum != 0.0 {
-                value = Some(volume / (sum / period as f64));
+            let mean = sum / period as f64;
+            if mean != 0.0 {
+                value = Some(volume / mean);
             }
             sum -= volumes[i - period].into().unwrap();
         }
-        sum += volume;
+        // Expired fractional volumes can leave a nonzero residual.
+        zeros = if volume == 0. { zeros + 1 } else { 0 };
+        sum = if zeros >= warmup { 0. } else { sum + volume };
         count += 1;
         value
     })
 }
 
 /// Compute dense relative volume when chunk sums agree exactly.
-/// Mask the first `period` rows. Use [`rvol_iter`] on `None`.
-pub fn rvol_dense(volumes: &[f64], period: usize) -> Option<Vec<f64>> {
+/// Return values and warm-up length. Use [`rvol_iter`] on `None`.
+pub fn rvol_dense(volumes: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
     if period == 0 {
         return None;
     }
@@ -39,6 +42,21 @@ pub fn rvol_dense(volumes: &[f64], period: usize) -> Option<Vec<f64>> {
         period,
         period,
         |i| volumes[i],
-        |i, sum| (sum != 0. && volumes[i].is_finite()).then(|| volumes[i] / (sum / period as f64)),
+        |i, sum| {
+            let mean = sum / period as f64;
+            (mean != 0. && volumes[i].is_finite()).then(|| volumes[i] / mean)
+        },
     )
+    .map(|values| (values, period))
+}
+
+#[test]
+fn fractional_volume_expires_before_a_zero_window() {
+    let v = [0.1, 0.2, 0., 0., 1e-30, 1e-30];
+    let expected = [None, None, Some(0.), Some(0.), None, Some(2.)];
+    assert_eq!(rvol(&v.map(Some), 2), expected);
+    let mut long = vec![1.; 40_000];
+    long[100..106].copy_from_slice(&v);
+    assert!(rvol_dense(&long, 2).is_none());
+    assert_eq!(rvol_iter(&long, 2).nth(104), Some(None));
 }

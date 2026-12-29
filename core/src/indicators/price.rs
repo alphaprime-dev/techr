@@ -121,8 +121,8 @@ pub fn midprice(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> V
     })
 }
 
-/// Compute [`midprice`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<f64>> {
+/// Compute [`midprice`] on contiguous inputs. Return values and warm-up length.
+pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
     use std::sync::atomic::{AtomicBool, Ordering};
     if period < 2 || period > highs.len() || highs.len() != lows.len() {
         return None;
@@ -159,7 +159,7 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<Vec<
             }
         }
     });
-    (!invalid.into_inner()).then_some(result)
+    (!invalid.into_inner()).then_some((result, period - 1))
 }
 
 /// Return the fractional change from the price one period ago, or zero if that price was zero.
@@ -266,7 +266,7 @@ mod tests {
         let highs = vec![3.; 40_013];
         let mut lows = vec![1.; highs.len()];
         assert_eq!(
-            midprice_dense(&highs, &lows, 14).unwrap()[13..],
+            midprice_dense(&highs, &lows, 14).unwrap().0[13..],
             vec![2.; highs.len() - 13]
         );
         *lows.last_mut().unwrap() = f64::INFINITY;

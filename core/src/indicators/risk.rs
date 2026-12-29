@@ -8,9 +8,9 @@ pub fn var(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     variance(data, period)
 }
 
-/// Compute [`var`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn var_dense(data: &[f64], period: usize) -> Option<Vec<f64>> {
-    finite_window(&[data], period).then(|| variance(data, period))
+/// Compute [`var`] on contiguous inputs. Return values and warm-up length.
+pub fn var_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    finite_window(&[data], period).then(|| (variance(data, period), period - 1))
 }
 
 fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
@@ -41,8 +41,8 @@ pub fn bbw(data: &[Option<f64>], period: usize, dev_up: f64, dev_down: f64) -> V
     bands(data, period, dev_up, dev_down, band_width, |_| true)
 }
 
-/// Compute [`bbw`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn bbw_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
+/// Compute [`bbw`] on contiguous inputs. Return values and warm-up length.
+pub fn bbw_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<(Vec<f64>, usize)> {
     bands_dense(data, period, up, down, band_width)
 }
 
@@ -64,8 +64,13 @@ pub fn percentb(
     bands(data, period, dev_up, dev_down, band_position, |_| true)
 }
 
-/// Compute [`percentb`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn percentb_dense(data: &[f64], period: usize, up: f64, down: f64) -> Option<Vec<f64>> {
+/// Compute [`percentb`] on contiguous inputs. Return values and warm-up length.
+pub fn percentb_dense(
+    data: &[f64],
+    period: usize,
+    up: f64,
+    down: f64,
+) -> Option<(Vec<f64>, usize)> {
     bands_dense(data, period, up, down, band_position)
 }
 
@@ -77,13 +82,61 @@ fn band_position(distance: f64, _: f64, width: f64) -> f64 {
     }
 }
 
+/// Return Bollinger Band width using a selected moving average for the center.
+pub fn bbw_with_ma(
+    data: &[Option<f64>],
+    period: usize,
+    up: f64,
+    down: f64,
+    ma: super::MaType,
+) -> Vec<Option<f64>> {
+    bands_with_ma(data, period, up, down, ma, band_width)
+}
+
+/// Return the fractional band position using a selected moving average for the center.
+pub fn percentb_with_ma(
+    data: &[Option<f64>],
+    period: usize,
+    up: f64,
+    down: f64,
+    ma: super::MaType,
+) -> Vec<Option<f64>> {
+    bands_with_ma(data, period, up, down, ma, band_position)
+}
+
+fn bands_with_ma(
+    data: &[Option<f64>],
+    period: usize,
+    up: f64,
+    down: f64,
+    ma: super::MaType,
+    project: fn(f64, f64, f64) -> f64,
+) -> Vec<Option<f64>> {
+    if matches!(ma, super::MaType::Sma | super::MaType::Default) {
+        return bands(data, period, up, down, project, |_| true);
+    }
+    if period < 2 || period > data.len() || !up.is_finite() || !down.is_finite() {
+        return vec![None; data.len()];
+    }
+    let prices: Vec<_> = data.iter().map(|p| p.filter(|v| v.is_finite())).collect();
+    let center = ma.apply(&prices, period);
+    let mut out = vec![None; data.len()];
+    // The selected MA sets the center, while dispersion uses the raw price window.
+    for_each_mean_stddev(&prices, period, |i, _, dev| {
+        if let (Some(x), Some(mean)) = (prices[i], center[i]) {
+            out[i] = Some(project(x - mean + down * dev, mean, (up + down) * dev));
+        }
+    });
+    out
+}
+
 fn bands_dense(
     data: &[f64],
     period: usize,
     up: f64,
     down: f64,
     project: impl Fn(f64, f64, f64) -> f64 + Sync,
-) -> Option<Vec<f64>> {
+) -> Option<(Vec<f64>, usize)> {
     use std::sync::atomic::{AtomicBool, Ordering};
     if period < 2 || period > data.len() || !up.is_finite() || !down.is_finite() {
         return None;
@@ -96,7 +149,7 @@ fn bands_dense(
         }
         valid
     });
-    (!invalid.into_inner()).then_some(values)
+    (!invalid.into_inner()).then_some((values, period - 1))
 }
 
 fn bands<T: WindowValue>(
@@ -135,14 +188,15 @@ pub fn beta(first: &[Option<f64>], second: &[Option<f64>], period: usize) -> Vec
     paired(first, second, period, true)
 }
 
-/// Compute [`correl`] on contiguous inputs. Mask the first `period - 1` slots.
-pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
-    finite_window(&[first, second], period).then(|| paired(first, second, period, false))
+/// Compute [`correl`] on contiguous inputs. Return values and warm-up length.
+pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    finite_window(&[first, second], period)
+        .then(|| (paired(first, second, period, false), period - 1))
 }
 
-/// Compute [`beta`] on contiguous inputs. Mask the first `period` slots.
-pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<Vec<f64>> {
-    finite_window(&[first, second], period).then(|| paired(first, second, period, true))
+/// Compute [`beta`] on contiguous inputs. Return values and warm-up length.
+pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    finite_window(&[first, second], period).then(|| (paired(first, second, period, true), period))
 }
 
 fn paired<T: WindowValue>(first: &[T], second: &[T], period: usize, returns: bool) -> Vec<T> {
@@ -339,9 +393,9 @@ mod tests {
     #[test]
     fn dense_bands_reject_a_nonfinite_price_at_the_end_of_a_long_series() {
         let mut prices = vec![2.; 40_013];
-        assert_eq!(bbw_dense(&prices, 20, 2., 2.).unwrap().last(), Some(&0.));
+        assert_eq!(bbw_dense(&prices, 20, 2., 2.).unwrap().0.last(), Some(&0.));
         assert_eq!(
-            percentb_dense(&prices, 20, 2., 2.).unwrap().last(),
+            percentb_dense(&prices, 20, 2., 2.).unwrap().0.last(),
             Some(&0.5)
         );
         *prices.last_mut().unwrap() = f64::INFINITY;
@@ -420,4 +474,16 @@ mod tests {
             ]
         );
     }
+}
+
+#[test]
+fn band_center_respects_the_selected_average_warmup() {
+    let x = [1., 2., 4., 8.].map(Some);
+    let width = bbw_with_ma(&x, 3, 2., 2., super::MaType::Ema);
+    assert_eq!(width[..2], [None, None]);
+    assert_ne!(width[3], bbw(&x, 3, 2., 2.)[3]);
+    assert_eq!(
+        percentb_with_ma(&x, 3, 2., 2., super::MaType::Dema),
+        [None; 4]
+    );
 }

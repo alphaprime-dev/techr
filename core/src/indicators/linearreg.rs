@@ -57,15 +57,15 @@ impl Regression {
         out
     }
 
-    /// Fit the selected regression to finite prices. Mask the first `period - 1` output slots.
-    pub fn dense(self, data: &[f64], period: usize) -> Option<Vec<f64>> {
+    /// Fit the selected regression to finite prices. Return values and the number of leading slots to mask.
+    pub fn dense(self, data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
         if period < 2 || period > data.len() || !data.iter().fold(true, |ok, x| ok & x.is_finite())
         {
             return None;
         }
         let mut out = vec![0.; data.len()];
         self.compute(data, period, &mut out[period - 1..]);
-        Some(out)
+        Some((out, period - 1))
     }
 
     pub(super) fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
@@ -122,7 +122,8 @@ fn dense_regression_preserves_recenter_boundaries() {
     let x: Vec<_> = (0..40_003).map(|i| 1e9 + (i % 37) as f64 / 7.).collect();
     let data: Vec<_> = x.iter().copied().map(Some).collect();
     for period in [14, 301] {
-        let actual = Regression::Angle.dense(&x, period).unwrap();
+        let (actual, warmup) = Regression::Angle.dense(&x, period).unwrap();
+        assert_eq!(warmup, period - 1);
         let mut expected = vec![None; period - 1];
         for start in (0..=x.len() - period).step_by(period.max(256)) {
             let end = (start + period.max(256) + period - 1).min(x.len());

@@ -1099,3 +1099,46 @@ def test_price_transforms_broadcast_and_exclude_only_invalid_endpoints() -> None
     assert result["median"].to_list() == [2.0, None, 4.0, None, 8.0]
     assert result["ratio"].to_list() == [None, None, 2.0, None, 2.0]
     assert result["dx"].to_list() == [None] * 5
+
+
+def test_zero_windows_discard_expired_fractional_values() -> None:
+    df = pl.DataFrame({"v": [0.1, 0.2, 0.0, 0.0, 1e-30, 1e-30]})
+    result = df.select(
+        ta.rvol("v", period=2).alias("rvol"),
+        ta.adr("v", pl.lit(0.0), period=2).alias("adr"),
+        ta.qstick(pl.lit(0.0), "v", period=2).alias("qstick"),
+    )
+    assert result["rvol"].to_list() == [None, None, 0.0, 0.0, None, 2.0]
+    for name in ("adr", "qstick"):
+        assert result[name].slice(3).to_list() == [0.0, 5e-31, 1e-30]
+
+
+def test_apo_moving_average_selector() -> None:
+    df = pl.DataFrame({"x": [1.0, 2.0, 4.0, 8.0]})
+
+    def values(code: int) -> list[float | None]:
+        return (
+            df.select(ta.apo("x", fast_period=2, slow_period=3, ma_type=code))
+            .to_series()
+            .to_list()
+        )
+
+    assert values(0) == [None, None, 3.0 - 7.0 / 3.0, 6.0 - 14.0 / 3.0]
+    assert values(1) == values(11)
+    assert values(10) == [0.0] * 4
+    with pytest.raises(ValueError, match="ma_type"):
+        ta.apo("x", ma_type=17)
+
+
+def test_band_ma_selector_preserves_price_dispersion() -> None:
+    df = pl.DataFrame({"x": [1.0, 2.0, 4.0, 8.0]})
+    scores = df.select(
+        ta.bbw("x", period=3, ma_type=1).alias("width"),
+        ta.percentb("x", period=3, ma_type=1).alias("position"),
+        ta.percentb("x", period=3, ma_type=3).alias("dema"),
+    )
+    mean = (7.0 / 3.0 + 8.0) / 2.0
+    std = (56.0 / 9.0) ** 0.5
+    assert scores["width"][-1] == pytest.approx(400.0 * std / mean)
+    assert scores["position"][-1] == pytest.approx(0.5 + (8.0 - mean) / (4.0 * std))
+    assert scores["dema"].null_count() == 4
