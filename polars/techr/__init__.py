@@ -1,5 +1,6 @@
 import numbers
 from functools import lru_cache
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
@@ -572,6 +573,15 @@ def _named_candles(*columns: IntoExpr) -> tuple[pl.Expr, ...]:
     return tuple(fn(*columns).alias(fn.__name__) for fn in _CANDLE_FUNCTIONS)
 
 
+def _penetration(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError("penetration must be a real number")
+    result = float(value)
+    if not 0 <= result <= 3e37:
+        raise ValueError("penetration must be between 0 and 3e37")
+    return result
+
+
 def _candle_expr(
     name: str,
     open: IntoExpr,
@@ -580,8 +590,6 @@ def _candle_expr(
     close: IntoExpr,
     penetration: float | None,
 ) -> pl.Expr:
-    if penetration is not None and not 0 <= penetration <= 3e37:
-        raise ValueError("penetration must be between 0 and 3e37")
     kwargs = {} if penetration is None else {"penetration": penetration}
     return _register(name, [open, high, low, close], kwargs)
 
@@ -659,7 +667,9 @@ def cdlabandonedbaby(
     penetration: float = 0.3,
 ) -> pl.Expr:
     """Score an isolated doji between opposing candles using the required body penetration (±100)."""
-    return _candle("cdlabandonedbaby", open, high, low, close, penetration)
+    return _candle(
+        "cdlabandonedbaby", open, high, low, close, _penetration(penetration)
+    )
 
 
 def cdladvanceblock(
@@ -699,7 +709,9 @@ def cdldarkcloudcover(
     penetration: float = 0.5,
 ) -> pl.Expr:
     """Score a bearish gap reversal penetrating a long bullish body (−100)."""
-    return _candle("cdldarkcloudcover", open, high, low, close, penetration)
+    return _candle(
+        "cdldarkcloudcover", open, high, low, close, _penetration(penetration)
+    )
 
 
 def cdleveningdojistar(
@@ -711,7 +723,9 @@ def cdleveningdojistar(
     penetration: float = 0.3,
 ) -> pl.Expr:
     """Score a gapped doji followed by a bearish reversal (−100)."""
-    return _candle("cdleveningdojistar", open, high, low, close, penetration)
+    return _candle(
+        "cdleveningdojistar", open, high, low, close, _penetration(penetration)
+    )
 
 
 def cdleveningstar(
@@ -723,7 +737,7 @@ def cdleveningstar(
     penetration: float = 0.3,
 ) -> pl.Expr:
     """Score a gapped short body followed by a bearish reversal (−100)."""
-    return _candle("cdleveningstar", open, high, low, close, penetration)
+    return _candle("cdleveningstar", open, high, low, close, _penetration(penetration))
 
 
 def cdlgapsidesidewhite(
@@ -784,7 +798,7 @@ def cdlmathold(
     penetration: float = 0.5,
 ) -> pl.Expr:
     """Score a bullish continuation after a three-candle pullback (+100)."""
-    return _candle("cdlmathold", open, high, low, close, penetration)
+    return _candle("cdlmathold", open, high, low, close, _penetration(penetration))
 
 
 def cdlmorningdojistar(
@@ -796,7 +810,9 @@ def cdlmorningdojistar(
     penetration: float = 0.3,
 ) -> pl.Expr:
     """Score a gapped doji followed by a bullish reversal (+100)."""
-    return _candle("cdlmorningdojistar", open, high, low, close, penetration)
+    return _candle(
+        "cdlmorningdojistar", open, high, low, close, _penetration(penetration)
+    )
 
 
 def cdlmorningstar(
@@ -808,7 +824,7 @@ def cdlmorningstar(
     penetration: float = 0.3,
 ) -> pl.Expr:
     """Score a gapped short body followed by a bullish reversal (+100)."""
-    return _candle("cdlmorningstar", open, high, low, close, penetration)
+    return _candle("cdlmorningstar", open, high, low, close, _penetration(penetration))
 
 
 def cdlrisefall3methods(
