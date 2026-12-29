@@ -1,4 +1,5 @@
 use super::MaType;
+use crate::utils::{finite_window, WindowValue};
 use std::ops::Range;
 
 type Line = Vec<Option<f64>>;
@@ -14,6 +15,17 @@ pub fn si(
     swings::<false>(o, h, l, c, limit_move)
 }
 
+/// Return [`si`] values and their warm-up length, or `None` to use the nullable path.
+pub fn si_dense(
+    o: &[f64],
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    limit_move: f64,
+) -> Option<(Vec<f64>, usize)> {
+    dense_swings::<false>(o, h, l, c, limit_move)
+}
+
 /// Accumulate the swing index from zero at each continuous run of bars.
 pub fn asi(
     o: &[Option<f64>],
@@ -25,6 +37,17 @@ pub fn asi(
     swings::<true>(o, h, l, c, limit_move)
 }
 
+/// Return [`asi`] values and their warm-up length, or `None` to use the nullable path.
+pub fn asi_dense(
+    o: &[f64],
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    limit_move: f64,
+) -> Option<(Vec<f64>, usize)> {
+    dense_swings::<true>(o, h, l, c, limit_move)
+}
+
 fn swings<const ACCUMULATE: bool>(
     o: &[Option<f64>],
     h: &[Option<f64>],
@@ -32,46 +55,106 @@ fn swings<const ACCUMULATE: bool>(
     c: &[Option<f64>],
     limit: f64,
 ) -> Line {
-    let mut result = vec![None; o.len()];
-    if !limit.is_finite() || limit < 1e-8 {
-        return result;
+    let len = o.len();
+    if !limit.is_finite() || limit < 1e-8 || [h, l, c].iter().any(|x| x.len() != len) {
+        return vec![None; len];
     }
-    runs([o, h, l, c], |r| {
-        let mut prev = c[r.start].unwrap();
-        let mut body = prev - o[r.start].unwrap();
-        let mut sum = 0.;
-        if ACCUMULATE {
-            result[r.start] = Some(0.);
-        }
-        for i in r.skip(1) {
-            let close = c[i].unwrap();
-            let high = h[i].unwrap();
-            let low = l[i].unwrap();
-            let up = (high - prev).abs();
-            let down = (low - prev).abs();
-            let k = up.max(down);
-            let range = (up - 0.5 * down)
-                .max(down - 0.5 * up)
-                .max((high - low).abs())
-                + 0.25 * body.abs();
-            let current = close - o[i].unwrap();
-            let n = close - prev + 0.5 * current + 0.25 * body;
-            let swing = if range == 0. {
-                0.
-            } else {
-                50. * (n / range) * (k / limit)
+    let mut previous = None;
+    let mut sum = 0.;
+    (0..len)
+        .map(|i| {
+            let (Some(open), Some(high), Some(low), Some(close)) = (o[i], h[i], l[i], c[i]) else {
+                previous = None;
+                return None;
             };
+            if !(open.is_finite() & high.is_finite() & low.is_finite() & close.is_finite()) {
+                previous = None;
+                return None;
+            }
+            let current = close - open;
+            let Some((prev, body)) = previous.replace((close, current)) else {
+                sum = 0.;
+                return ACCUMULATE.then_some(0.);
+            };
+            let swing = swing_index(high, low, close, prev, current, body, limit);
             sum += swing;
-            result[i] = Some(if ACCUMULATE { sum } else { swing });
-            prev = close;
-            body = current;
+            Some(if ACCUMULATE { sum } else { swing })
+        })
+        .collect()
+}
+
+#[inline]
+fn swing_index(
+    high: f64,
+    low: f64,
+    close: f64,
+    prev: f64,
+    current: f64,
+    body: f64,
+    limit: f64,
+) -> f64 {
+    let up = (high - prev).abs();
+    let down = (low - prev).abs();
+    let k = up.max(down);
+    let range = (up - 0.5 * down)
+        .max(down - 0.5 * up)
+        .max((high - low).abs())
+        + 0.25 * body.abs();
+
+    let n = close - prev + 0.5 * current + 0.25 * body;
+    if range == 0. {
+        0.
+    } else {
+        50. * (n / range) * (k / limit)
+    }
+}
+
+fn dense_swings<const ACCUMULATE: bool>(
+    o: &[f64],
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    limit: f64,
+) -> Option<(Vec<f64>, usize)> {
+    if !limit.is_finite() || limit < 1e-8 || !finite_window(&[o, h, l, c], 1) {
+        return None;
+    }
+    // SI depends only on adjacent bars. ASI must still add each swing in time order.
+    let mut values = crate::utils::map_window_chunks(c, 2, |offset, prices, rows| {
+        for (j, row) in rows.iter_mut().enumerate() {
+            let i = offset + j + 1;
+            *row = swing_index(
+                h[i],
+                l[i],
+                prices[j + 1],
+                prices[j],
+                prices[j + 1] - o[i],
+                prices[j] - o[i - 1],
+                limit,
+            );
         }
     });
-    result
+    if ACCUMULATE {
+        let mut total = 0.;
+        for value in &mut values {
+            total += *value;
+            *value = total;
+        }
+    }
+    Some((values, usize::from(!ACCUMULATE)))
 }
 
 /// Choppiness measured against the full true-range box, including price gaps.
 pub fn choptr(h: &[Option<f64>], l: &[Option<f64>], c: &[Option<f64>], period: usize) -> Line {
+    choptr_impl(h, l, c, period)
+}
+
+/// Compute [`choptr`] without allocating nullable input columns.
+pub fn choptr_dense(h: &[f64], l: &[f64], c: &[f64], period: usize) -> Line {
+    choptr_impl(h, l, c, period)
+}
+
+fn choptr_impl<T: Copy + Into<Option<f64>>>(h: &[T], l: &[T], c: &[T], period: usize) -> Line {
     let mut result = vec![None; h.len()];
     if period < 2 || period >= h.len() || h.len() != l.len() || h.len() != c.len() {
         return result;
@@ -81,13 +164,16 @@ pub fn choptr(h: &[Option<f64>], l: &[Option<f64>], c: &[Option<f64>], period: u
         h.len() - 1,
         period,
         |i| {
-            let prev = c[i]?;
-            let high = h[i + 1]?;
-            let low = l[i + 1]?;
+            let prev = c[i].into()?;
+            let high = h[i + 1].into()?;
+            let low = l[i + 1].into()?;
             let top = high.max(prev);
             let bottom = low.min(prev);
-            (prev.is_finite() && high.is_finite() && low.is_finite() && c[i + 1]?.is_finite())
-                .then_some((top, bottom, top - bottom))
+            (prev.is_finite()
+                && high.is_finite()
+                && low.is_finite()
+                && c[i + 1].into()?.is_finite())
+            .then_some((top, bottom, top - bottom))
         },
         |(x, y, z), (a, b, d)| (x.max(a), y.min(b), z + d),
         |i, (hi, lo, tr)| {
@@ -142,7 +228,37 @@ pub fn crsi(c: &[Option<f64>], period: usize, streak_period: usize, rank_period:
 
 /// Derivative oscillator, the twice-smoothed RSI minus its simple moving average.
 pub fn dosc(c: &[Option<f64>], period: usize, first: usize, second: usize, signal: usize) -> Line {
-    let mut result = vec![None; c.len()];
+    dosc_impl(c, period, first, second, signal)
+}
+
+impl super::FinitePrices<'_> {
+    /// Derivative oscillator values and the combined RSI and smoothing warm-up.
+    pub fn dosc(
+        &self,
+        period: usize,
+        first: usize,
+        second: usize,
+        signal: usize,
+    ) -> Option<(Vec<f64>, usize)> {
+        if period.min(first).min(second).min(signal) < 2 {
+            return None;
+        }
+        let warmup = period
+            .checked_add(first - 1)?
+            .checked_add(second - 1)?
+            .checked_add(signal - 1)?;
+        (warmup < self.0.len()).then(|| (dosc_impl(self.0, period, first, second, signal), warmup))
+    }
+}
+
+fn dosc_impl<T: WindowValue>(
+    c: &[T],
+    period: usize,
+    first: usize,
+    second: usize,
+    signal: usize,
+) -> Vec<T> {
+    let mut result = vec![T::default(); c.len()];
     if period.min(first).min(second).min(signal) < 2 || signal > c.len() {
         return result;
     }
@@ -157,7 +273,7 @@ pub fn dosc(c: &[Option<f64>], period: usize, first: usize, second: usize, signa
         let mut pos = 0;
         for i in r.skip(1) {
             let Some(value) = price
-                .update(c[i].unwrap() - c[i - 1].unwrap())
+                .update(c[i].into().unwrap() - c[i - 1].into().unwrap())
                 .and_then(|x| a.update(x))
                 .and_then(|x| b.update(x))
             else {
@@ -171,7 +287,7 @@ pub fn dosc(c: &[Option<f64>], period: usize, first: usize, second: usize, signa
             }
             count += 1;
             if count >= signal {
-                result[i] = Some(value - sum / signal as f64);
+                result[i] = T::from(value - sum / signal as f64);
                 sum -= ring[pos];
             }
         }
@@ -224,7 +340,24 @@ impl Strength {
 
 /// Fisher transform of the median price and its one-bar trigger.
 pub fn fisher(h: &[Option<f64>], l: &[Option<f64>], period: usize) -> (Line, Line) {
-    let mut values = vec![None; h.len()];
+    fisher_impl(h, l, period)
+}
+
+/// Return [`fisher`] values and their warm-up length, or `None` to use the nullable path.
+pub fn fisher_dense(h: &[f64], l: &[f64], period: usize) -> Option<([Vec<f64>; 2], usize)> {
+    if period < 2 {
+        return None;
+    }
+    let warmup = period - 1;
+    if !finite_window(&[h, l], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = fisher_impl(h, l, period);
+    Some(([values.0, values.1], warmup))
+}
+
+fn fisher_impl<T: WindowValue>(h: &[T], l: &[T], period: usize) -> (Vec<T>, Vec<T>) {
+    let mut values = vec![T::default(); h.len()];
     let mut trigger = values.clone();
     if period < 2 || period > h.len() {
         return (values, trigger);
@@ -237,21 +370,21 @@ pub fn fisher(h: &[Option<f64>], l: &[Option<f64>], period: usize) -> (Line, Lin
             period,
             |i| {
                 let j = r.start + i;
-                let price = (h[j]? + l[j]?) * 0.5;
+                let price = (h[j].into()? + l[j].into()?) * 0.5;
                 Some((price, price))
             },
             |(a, b), (x, y)| (a.max(x), b.min(y)),
             |i, (hi, lo)| {
                 let j = r.start + i;
-                let x = (h[j].unwrap() + l[j].unwrap()) * 0.5;
+                let x = (h[j].into().unwrap() + l[j].into().unwrap()) * 0.5;
                 let ratio = if hi == lo { 0.5 } else { (x - lo) / (hi - lo) };
                 smoothed = 0.67_f64.mul_add(smoothed, 0.66 * (ratio - 0.5));
                 if smoothed.abs() > 0.99 {
                     smoothed = 0.999_f64.copysign(smoothed);
                 }
-                trigger[j] = Some(prev);
+                trigger[j] = T::from(prev);
                 prev = 0.5 * ((1. + smoothed) / (1. - smoothed)).ln() + 0.5 * prev;
-                values[j] = Some(prev);
+                values[j] = T::from(prev);
             },
         );
     });
@@ -260,26 +393,71 @@ pub fn fisher(h: &[Option<f64>], l: &[Option<f64>], period: usize) -> (Line, Lin
 
 /// Confirm strict high and low pivots on the last bar of the right-hand window.
 pub fn fractal(h: &[Option<f64>], l: &[Option<f64>], left: usize, right: usize) -> (Line, Line) {
-    let mut high = vec![None; h.len()];
+    fractal_impl(h, l, left, right)
+}
+
+/// Return [`fractal`] values and their warm-up length, or `None` to use the nullable path.
+pub fn fractal_dense(
+    h: &[f64],
+    l: &[f64],
+    left: usize,
+    right: usize,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if left == 0 || right == 0 {
+        return None;
+    }
+    let warmup = left.checked_add(right)?;
+    if !finite_window(&[h, l], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = fractal_impl(h, l, left, right);
+    Some(([values.0, values.1], warmup))
+}
+
+fn fractal_impl<T: WindowValue>(h: &[T], l: &[T], left: usize, right: usize) -> (Vec<T>, Vec<T>) {
+    let mut high = vec![T::default(); h.len()];
     let mut low = high.clone();
     let span = left.saturating_add(right);
     if left == 0 || right == 0 || span >= h.len() {
         return (high, low);
     }
     runs([h, l], |r| {
+        if left == 2 && right == 2 {
+            for i in r.skip(4) {
+                let pivot = |x: &[T], high: bool| {
+                    let center = x[i - 2].into().unwrap_or_default();
+                    let test = |j: usize| {
+                        let other = x[j].into().unwrap_or_default();
+                        if high {
+                            center > other
+                        } else {
+                            center < other
+                        }
+                    };
+                    if test(i - 4) & test(i - 3) & test(i - 1) & test(i) {
+                        100.
+                    } else {
+                        0.
+                    }
+                };
+                high[i] = T::from(pivot(h, true));
+                low[i] = T::from(pivot(l, false));
+            }
+            return;
+        }
         for end in r.skip(span) {
             let pivot = end - right;
             let mut top = true;
             let mut bottom = true;
             for i in (end - span..pivot).chain(pivot + 1..=end) {
-                top &= h[pivot] > h[i];
-                bottom &= l[pivot] < l[i];
+                top &= h[pivot].into() > h[i].into();
+                bottom &= l[pivot].into() < l[i].into();
                 if !(top | bottom) {
                     break;
                 }
             }
-            high[end] = Some(if top { 100. } else { 0. });
-            low[end] = Some(if bottom { 100. } else { 0. });
+            high[end] = T::from(if top { 100. } else { 0. });
+            low[end] = T::from(if bottom { 100. } else { 0. });
         }
     });
     (high, low)
@@ -297,7 +475,52 @@ pub fn kdj(
     d: usize,
     d_type: MaType,
 ) -> (Line, Line, Line) {
-    let mut out = blank(c.len());
+    kdj_impl(h, l, c, period, k, k_type, d, d_type)
+}
+
+/// Return [`kdj`] values and their warm-up length, or `None` to use the nullable path.
+#[allow(clippy::too_many_arguments)]
+pub fn kdj_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    k: usize,
+    k_type: MaType,
+    d: usize,
+    d_type: MaType,
+) -> Option<([Vec<f64>; 3], usize)> {
+    if period.min(k).min(d) == 0
+        || k.max(d) > 10000
+        || !matches!(k_type, MaType::Rma | MaType::Default)
+        || !matches!(d_type, MaType::Rma | MaType::Default)
+    {
+        return None;
+    }
+    let warmup = (period - 1).checked_add(k - 1)?.checked_add(d - 1)?;
+    if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = kdj_impl(h, l, c, period, k, k_type, d, d_type);
+    Some(([values.0, values.1, values.2], warmup))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kdj_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+    k: usize,
+    k_type: MaType,
+    d: usize,
+    d_type: MaType,
+) -> (Vec<T>, Vec<T>, Vec<T>) {
+    let mut out = (
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+    );
     if period.min(k).min(d) == 0 || k.max(d) > 10000 {
         return out;
     }
@@ -316,7 +539,7 @@ pub fn kdj(
             if hi == lo {
                 0.
             } else {
-                (c[i].unwrap() - lo) / (hi - lo) * 100.
+                (c[i].into().unwrap() - lo) / (hi - lo) * 100.
             }
         };
         if select(k_type) == MaType::Rma && select(d_type) == MaType::Rma {
@@ -325,9 +548,9 @@ pub fn kdj(
             extrema(h, l, r, period, |i, hi, lo| {
                 if let Some(x) = a.update(stochastic(i, hi, lo)) {
                     if let Some(y) = b.update(x) {
-                        out.0[i] = Some(x);
-                        out.1[i] = Some(y);
-                        out.2[i] = Some(3. * x - 2. * y);
+                        out.0[i] = T::from(x);
+                        out.1[i] = T::from(y);
+                        out.2[i] = T::from(3. * x - 2. * y);
                     }
                 }
             });
@@ -345,9 +568,9 @@ pub fn kdj(
         for (j, (&x, y)) in a[start..].iter().zip(b).enumerate() {
             if let (Some(x), Some(y)) = (x, y) {
                 let i = r.start + period - 1 + start + j;
-                out.0[i] = Some(x);
-                out.1[i] = Some(y);
-                out.2[i] = Some(3. * x - 2. * y);
+                out.0[i] = T::from(x);
+                out.1[i] = T::from(y);
+                out.2[i] = T::from(3. * x - 2. * y);
             }
         }
     });
@@ -457,7 +680,27 @@ fn average(data: &[Option<f64>], period: usize, kind: MaType) -> Line {
 
 /// MACD with fixed 12/26 smoothing constants of 0.15 and 0.075.
 pub fn macdfix(c: &[Option<f64>], signal: usize) -> (Line, Line, Line) {
-    let mut out = blank(c.len());
+    macdfix_impl(c, signal)
+}
+
+impl super::FinitePrices<'_> {
+    /// Fixed-period MACD values, signal, histogram and their common warm-up.
+    pub fn macdfix(&self, signal: usize) -> Option<([Vec<f64>; 3], usize)> {
+        let warmup = 24usize.checked_add(signal)?;
+        if signal == 0 || warmup >= self.0.len() {
+            return None;
+        }
+        let (a, b, c) = macdfix_impl(self.0, signal);
+        Some(([a, b, c], warmup))
+    }
+}
+
+fn macdfix_impl<T: WindowValue>(c: &[T], signal: usize) -> (Vec<T>, Vec<T>, Vec<T>) {
+    let mut out = (
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+    );
     if signal == 0 {
         return out;
     }
@@ -470,7 +713,7 @@ pub fn macdfix(c: &[Option<f64>], signal: usize) -> (Line, Line, Line) {
         let mut avg = Average::new(signal);
         for (i, price) in c.iter().enumerate().take(r.end).skip(r.start + 25) {
             if i > r.start + 25 {
-                let close = price.unwrap();
+                let close = (*price).into().unwrap();
                 fast = 0.85_f64.mul_add(fast, (1. - 0.85) * close);
                 slow = 0.925_f64.mul_add(slow, (1. - 0.925) * close);
             }
@@ -492,7 +735,42 @@ pub fn macdv(
     slow: usize,
     signal: usize,
 ) -> (Line, Line, Line) {
-    let mut out = blank(c.len());
+    macdv_impl(h, l, c, fast, slow, signal)
+}
+
+/// Return [`macdv`] values and their warm-up length, or `None` to use the nullable path.
+pub fn macdv_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> Option<([Vec<f64>; 3], usize)> {
+    if fast.min(slow) < 2 || signal == 0 {
+        return None;
+    }
+    let warmup = fast.max(slow).checked_add(signal - 1)?;
+    if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = macdv_impl(h, l, c, fast, slow, signal);
+    Some(([values.0, values.1, values.2], warmup))
+}
+
+fn macdv_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> (Vec<T>, Vec<T>, Vec<T>) {
+    let mut out = (
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+        vec![T::default(); c.len()],
+    );
     let (fast, slow) = (fast.min(slow), fast.max(slow));
     if fast < 2 || signal == 0 || slow >= c.len() {
         return out;
@@ -507,16 +785,16 @@ pub fn macdv(
         let mut x = seed(&c[start + 1 - fast..=start]);
         let mut y = seed(&c[r.start + 1..=start]);
         let tr = |i: usize| {
-            let hi = h[i].unwrap();
-            let lo = l[i].unwrap();
-            let prev = c[i - 1].unwrap();
+            let hi = h[i].into().unwrap();
+            let lo = l[i].into().unwrap();
+            let prev = c[i - 1].into().unwrap();
             (hi - lo).max((hi - prev).abs()).max((lo - prev).abs())
         };
         let mut atr = (r.start + 1..=start).map(tr).sum::<f64>() / slow as f64;
         let mut avg = Average::new(signal);
         for (i, price) in c.iter().enumerate().take(r.end).skip(start) {
             if i > start {
-                let close = price.unwrap();
+                let close = (*price).into().unwrap();
                 x = a.mul_add(x, (1. - a) * close);
                 y = b.mul_add(y, (1. - b) * close);
                 atr = w.mul_add(atr, (1. - w) * tr(i));
@@ -535,16 +813,16 @@ pub fn macdv(
     out
 }
 
-fn seed(prices: &[Option<f64>]) -> f64 {
-    prices.iter().flatten().sum::<f64>() / prices.len() as f64
+fn seed<T: Copy + Into<Option<f64>>>(prices: &[T]) -> f64 {
+    prices.iter().copied().filter_map(Into::into).sum::<f64>() / prices.len() as f64
 }
 fn blank(n: usize) -> (Line, Line, Line) {
     (vec![None; n], vec![None; n], vec![None; n])
 }
-fn write_macd(out: &mut (Line, Line, Line), i: usize, line: f64, signal: f64) {
-    out.0[i] = Some(line);
-    out.1[i] = Some(signal);
-    out.2[i] = Some(line - signal);
+fn write_macd<T: From<f64>>(out: &mut (Vec<T>, Vec<T>, Vec<T>), i: usize, line: f64, signal: f64) {
+    out.0[i] = T::from(line);
+    out.1[i] = T::from(signal);
+    out.2[i] = T::from(line - signal);
 }
 
 /// Premier stochastic oscillator with double EMA smoothing.
@@ -555,7 +833,29 @@ pub fn pso(
     period: usize,
     ema_period: usize,
 ) -> Line {
-    let mut out = vec![None; h.len()];
+    pso_impl(h, l, c, period, ema_period)
+}
+
+/// Return [`pso`] values and their warm-up length, or `None` to use the nullable path.
+pub fn pso_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    ema_period: usize,
+) -> Option<(Vec<f64>, usize)> {
+    if period == 0 || ema_period == 0 {
+        return None;
+    }
+    let warmup = (period - 1).checked_add((ema_period - 1).checked_mul(2)?)?;
+    if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
+        return None;
+    }
+    Some((pso_impl(h, l, c, period, ema_period), warmup))
+}
+
+fn pso_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize, ema_period: usize) -> Vec<T> {
+    let mut out = vec![T::default(); h.len()];
     if period == 0 || ema_period == 0 {
         return out;
     }
@@ -566,12 +866,11 @@ pub fn pso(
             let k = if hi == lo {
                 50.
             } else {
-                (c[i].unwrap() - lo) / (hi - lo) * 100.
+                (c[i].into().unwrap() - lo) / (hi - lo) * 100.
             };
-            out[i] = a
-                .update(0.1 * (k - 50.))
-                .and_then(|x| b.update(x))
-                .map(|x| (0.5 * x).tanh());
+            if let Some(value) = a.update(0.1 * (k - 50.)).and_then(|x| b.update(x)) {
+                out[i] = T::from((0.5 * value).tanh());
+            }
         });
     });
     out
@@ -587,7 +886,43 @@ pub fn smi(
     slow: usize,
     signal: usize,
 ) -> (Line, Line) {
-    let mut line = vec![None; h.len()];
+    smi_impl(h, l, c, period, fast, slow, signal)
+}
+
+/// Return [`smi`] values and their warm-up length, or `None` to use the nullable path.
+pub fn smi_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if period.min(fast).min(slow).min(signal) < 2 {
+        return None;
+    }
+    let warmup = (period - 1)
+        .checked_add(fast - 1)?
+        .checked_add(slow - 1)?
+        .checked_add(signal - 1)?;
+    if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = smi_impl(h, l, c, period, fast, slow, signal);
+    Some(([values.0, values.1], warmup))
+}
+
+fn smi_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> (Vec<T>, Vec<T>) {
+    let mut line = vec![T::default(); h.len()];
     let mut signals = line.clone();
     if period.min(fast).min(slow).min(signal) < 2 {
         return (line, signals);
@@ -600,14 +935,14 @@ pub fn smi(
         let mut s = Average::new(signal);
         extrema(h, l, r, period, |i, hi, lo| {
             let num = a
-                .update(c[i].unwrap() - 0.5 * (hi + lo))
+                .update(c[i].into().unwrap() - 0.5 * (hi + lo))
                 .and_then(|x| d.update(x));
             let den = b.update(hi - lo).and_then(|x| e.update(x));
             if let (Some(x), Some(y)) = (num, den) {
                 let value = if y == 0. { 0. } else { 100. * x / (0.5 * y) };
                 if let Some(v) = s.update(value) {
-                    line[i] = Some(value);
-                    signals[i] = Some(v);
+                    line[i] = T::from(value);
+                    signals[i] = T::from(v);
                 }
             }
         });
@@ -615,9 +950,9 @@ pub fn smi(
     (line, signals)
 }
 
-fn extrema(
-    h: &[Option<f64>],
-    l: &[Option<f64>],
+fn extrema<T: Copy + Into<Option<f64>>>(
+    h: &[T],
+    l: &[T],
     r: Range<usize>,
     period: usize,
     mut write: impl FnMut(usize, f64, f64),
@@ -625,7 +960,7 @@ fn extrema(
     crate::utils::for_each_rolling_block(
         r.len(),
         period,
-        |i| Some((h[r.start + i]?, l[r.start + i]?)),
+        |i| Some((h[r.start + i].into()?, l[r.start + i].into()?)),
         |(x, y), (a, b)| (x.max(a), y.min(b)),
         |i, (x, y)| write(r.start + i, x, y),
     );
@@ -638,44 +973,77 @@ pub fn vortex(
     c: &[Option<f64>],
     period: usize,
 ) -> (Line, Line) {
-    let mut plus = vec![None; h.len()];
+    vortex_impl(h, l, c, period)
+}
+
+/// Return [`vortex`] values and their warm-up length, or `None` to use the nullable path.
+pub fn vortex_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if period == 0 {
+        return None;
+    }
+    let warmup = period;
+    if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
+        return None;
+    }
+    let values = vortex_impl(h, l, c, period);
+    Some(([values.0, values.1], warmup))
+}
+
+fn vortex_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize) -> (Vec<T>, Vec<T>) {
+    let mut plus = vec![T::default(); h.len()];
     let mut minus = plus.clone();
     if period == 0 || period >= h.len() {
         return (plus, minus);
     }
-    runs([h, l, c], |r| {
-        let start = r.start;
-        let terms = |i: usize| {
-            let hi = h[i].unwrap();
-            let lo = l[i].unwrap();
-            let prev = c[i - 1].unwrap();
-            (
-                (hi - lo).max((hi - prev).abs()).max((lo - prev).abs()),
-                (hi - l[i - 1].unwrap()).abs(),
-                (lo - h[i - 1].unwrap()).abs(),
-            )
+    if h.len() != l.len() || h.len() != c.len() {
+        return (plus, minus);
+    }
+    let mut ring = vec![(0., 0., 0.); period];
+    let mut prev = None;
+    let (mut tr, mut pos, mut neg) = (0., 0., 0.);
+    let (mut count, mut index, mut zeros) = (0, 0, 0);
+    for i in 0..h.len() {
+        let (Some(hi), Some(lo), Some(close)) = (h[i].finite(), l[i].finite(), c[i].finite())
+        else {
+            prev = None;
+            continue;
         };
-        let (mut tr, mut pos, mut neg) = (0., 0., 0.);
-        let mut zeros = 0;
-        for i in r.skip(1) {
-            let (t, p, n) = terms(i);
-            tr += t;
-            pos += p;
-            neg += n;
-            zeros = if t == 0. { zeros + 1 } else { 0 };
-            if i - start >= period {
-                if zeros >= period {
-                    tr = 0.;
-                }
-                plus[i] = Some(if tr == 0. { 0. } else { pos / tr });
-                minus[i] = Some(if tr == 0. { 0. } else { neg / tr });
-                let (t, p, n) = terms(i + 1 - period);
-                tr -= t;
-                pos -= p;
-                neg -= n;
-            }
+
+        let Some((ph, pl, pc)) = prev.replace((hi, lo, close)) else {
+            (tr, pos, neg) = (0., 0., 0.);
+            (count, index, zeros) = (0, 0, 0);
+            continue;
+        };
+        let t = (hi - lo).max((hi - pc).abs()).max((lo - pc).abs());
+        let p = (hi - pl).abs();
+        let n = (lo - ph).abs();
+        tr += t;
+        pos += p;
+        neg += n;
+        zeros = if t == 0. { zeros + 1 } else { 0 };
+        ring[index] = (t, p, n);
+        index += 1;
+        if index == period {
+            index = 0;
         }
-    });
+        count += 1;
+        if count >= period {
+            if zeros >= period {
+                tr = 0.;
+            }
+            plus[i] = T::from(if tr == 0. { 0. } else { pos / tr });
+            minus[i] = T::from(if tr == 0. { 0. } else { neg / tr });
+            let (t, p, n) = ring[index];
+            tr -= t;
+            pos -= p;
+            neg -= n;
+        }
+    }
     (plus, minus)
 }
 
@@ -716,14 +1084,14 @@ impl Average {
     }
 }
 
-fn runs<const N: usize>(data: [&[Option<f64>]; N], mut run: impl FnMut(Range<usize>)) {
+fn runs<T: WindowValue, const N: usize>(data: [&[T]; N], mut run: impl FnMut(Range<usize>)) {
     let len = data[0].len();
     if data.iter().any(|a| a.len() != len) {
         return;
     }
     let mut start = 0;
     for i in 0..len {
-        if !data.iter().all(|a| a[i].is_some_and(f64::is_finite)) {
+        if !data.iter().all(|a| a[i].finite().is_some()) {
             if i > start {
                 run(start..i);
             }
@@ -738,6 +1106,45 @@ fn runs<const N: usize>(data: [&[Option<f64>]; N], mut run: impl FnMut(Range<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_inputs_handle_nonfinite_bars_or_request_nullable_fallback() {
+        let mut prices = std::array::from_fn::<_, 128, _>(|i| (i * 17 % 23) as f64 + 1.);
+        prices[55] = f64::NAN;
+        prices[56] = f64::INFINITY;
+        let nullable = prices.map(|v| v.is_finite().then_some(v));
+        let d = &prices;
+        let n = &nullable;
+        assert!(si_dense(d, d, d, d, 3.).is_none());
+        assert!(asi_dense(d, d, d, d, 3.).is_none());
+        assert_eq!(choptr_dense(d, d, d, 14), choptr(n, n, n, 14));
+        assert!(pso_dense(d, d, d, 8, 5).is_none());
+        assert!(fisher_dense(d, d, 10).is_none());
+        assert!(fractal_dense(d, d, 2, 2).is_none());
+        assert!(kdj_dense(d, d, d, 9, 3, MaType::Rma, 3, MaType::Rma).is_none());
+        assert!(macdv_dense(d, d, d, 12, 26, 9).is_none());
+        assert!(smi_dense(d, d, d, 13, 2, 25, 9).is_none());
+        assert!(vortex_dense(d, d, d, 14).is_none());
+    }
+
+    #[test]
+    fn swing_chunks_keep_the_previous_bar_and_accumulate_in_order() {
+        let prices: Vec<_> = (0..40_001)
+            .map(|i| 2.0 + ((i * 173) % 419) as f64 / 7.0)
+            .collect();
+        let shifted: Vec<_> = prices.iter().map(|v| v + 0.25).collect();
+        let a: Line = prices.iter().copied().map(Some).collect();
+        let b: Line = shifted.iter().copied().map(Some).collect();
+        let (swing, warmup) = si_dense(&prices, &shifted, &prices, &shifted, 3.).unwrap();
+        let (total, first) = asi_dense(&prices, &shifted, &prices, &shifted, 3.).unwrap();
+        assert_eq!((warmup, first), (1, 0));
+        let expected = si(&a, &b, &a, &b, 3.);
+        let cumulative = asi(&a, &b, &a, &b, 3.);
+        for i in 1..prices.len() {
+            assert_eq!(Some(swing[i]), expected[i]);
+            assert_eq!(Some(total[i]), cumulative[i]);
+        }
+    }
 
     // Each flat run is exactly long enough for a single result.
     macro_rules! flat_after_gap {

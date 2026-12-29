@@ -2372,7 +2372,31 @@ candle_expr!(cdlthrusting, Thrusting);
 candle_expr!(cdl3outside, ThreeOutside);
 candle_expr!(cdlxsidegap3methods, SideGapThreeMethods);
 
+// Borrow contiguous inputs. Keep the nullable path for casts, gaps and scalar broadcasting.
+macro_rules! borrowed_indicator {
+    ($inputs:expr, [$($col:ident),+], $dense:ident, $nullable:ident $(, $param:expr)* $(,)?) => {{
+        if let Some([$($col),+]) = dense_columns($inputs) {
+            core::$dense($($col),+ $(, $param)*)
+        } else {
+            let column = broadcast_columns($inputs);
+            let [$($col),+] = $inputs else {polars_bail!(ComputeError: "incorrect number of columns")};
+            core::$nullable($(&column($col)?),+ $(, $param)*)
+        }
+    }};
+}
+
 macro_rules! result_fields {
+    ($schema:ident, $convert:ident, $dense:ident; $($key:ident),+) => {
+        result_fields!($schema, $convert, $($key),+);
+        fn $dense(columns: [Vec<f64>; [$(stringify!($key)),+].len()], warmup: usize) -> PolarsResult<Series> {
+            let mask = warmup_mask(columns[0].len(), warmup);
+            let [$($key),+] = columns;
+            let fields = [$(Float64Chunked::from_vec_validity(
+                stringify!($key).into(), $key, Some(mask.clone()),
+            ).into_series()),+];
+            Ok(StructChunked::from_series("".into(), &fields)?.into_series())
+        }
+    };
     ($schema:ident, $convert:ident, $( $key:ident ),+) => {
         fn $schema(inputs: &[Field]) -> PolarsResult<Field> {
             Ok(Field::new(inputs[0].name().clone(), DataType::Struct(vec![
@@ -2394,6 +2418,11 @@ struct AsiKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn asi(inputs: &[Series], kwargs: AsiKwargs) -> PolarsResult<Series> {
+    if let Some([open, high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::asi_dense(open, high, low, close, kwargs.limit_move) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::asi(
         &column(&inputs[0])?,
@@ -2407,11 +2436,11 @@ fn asi(inputs: &[Series], kwargs: AsiKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn choptr(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::choptr(
-        &column(&inputs[0])?,
-        &column(&inputs[1])?,
-        &column(&inputs[2])?,
+    let result = borrowed_indicator!(
+        inputs,
+        [high, low, close],
+        choptr_dense,
+        choptr,
         kwargs.period as usize,
     );
     Ok(option_vec_to_series(result))
@@ -2446,6 +2475,16 @@ struct DoscKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn dosc(inputs: &[Series], kwargs: DoscKwargs) -> PolarsResult<Series> {
+    if let Some(values) = dense_filter(inputs, |x| {
+        x.dosc(
+            kwargs.period as usize,
+            kwargs.first_period as usize,
+            kwargs.second_period as usize,
+            kwargs.signal_period as usize,
+        )
+    }) {
+        return Ok(values);
+    }
     let column = broadcast_columns(inputs);
     let result = core::dosc(
         &column(&inputs[0])?,
@@ -2457,10 +2496,15 @@ fn dosc(inputs: &[Series], kwargs: DoscKwargs) -> PolarsResult<Series> {
     Ok(option_vec_to_series(result))
 }
 
-result_fields!(fisher_schema, fisher_series, fisher, trigger);
+result_fields!(fisher_schema, fisher_series, fisher_dense_series; fisher, trigger);
 
 #[polars_expr(output_type_func=fisher_schema)]
 fn fisher(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([high, low]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::fisher_dense(high, low, kwargs.period as usize) {
+            return fisher_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::fisher(
         &column(&inputs[0])?,
@@ -2476,10 +2520,20 @@ struct FractalKwargs {
     right_bars: u32,
 }
 
-result_fields!(fractal_schema, fractal_series, swinghigh, swinglow);
+result_fields!(fractal_schema, fractal_series, fractal_dense_series; swinghigh, swinglow);
 
 #[polars_expr(output_type_func=fractal_schema)]
 fn fractal(inputs: &[Series], kwargs: FractalKwargs) -> PolarsResult<Series> {
+    if let Some([high, low]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::fractal_dense(
+            high,
+            low,
+            kwargs.left_bars as usize,
+            kwargs.right_bars as usize,
+        ) {
+            return fractal_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::fractal(
         &column(&inputs[0])?,
@@ -2499,10 +2553,26 @@ struct KdjKwargs {
     slowd_ma_type: u8,
 }
 
-result_fields!(kdj_schema, kdj_series, k, d, j);
+result_fields!(kdj_schema, kdj_series, kdj_dense_series; k, d, j);
 
 #[polars_expr(output_type_func=kdj_schema)]
 fn kdj(inputs: &[Series], kwargs: KdjKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::kdj_dense(
+            high,
+            low,
+            close,
+            kwargs.fastk_period as usize,
+            kwargs.slowk_period as usize,
+            core::MaType::from_code(kwargs.slowk_ma_type)
+                .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+            kwargs.slowd_period as usize,
+            core::MaType::from_code(kwargs.slowd_ma_type)
+                .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
+        ) {
+            return kdj_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::kdj(
         &column(&inputs[0])?,
@@ -2554,19 +2624,38 @@ struct MacdfixKwargs {
     signal_period: u32,
 }
 
-result_fields!(macdfix_schema, macdfix_series, macd, macdsignal, macdhist);
+result_fields!(macdfix_schema, macdfix_series, macdfix_dense_series; macd, macdsignal, macdhist);
 
 #[polars_expr(output_type_func=macdfix_schema)]
 fn macdfix(inputs: &[Series], kwargs: MacdfixKwargs) -> PolarsResult<Series> {
+    if let Some([prices]) = dense_columns(inputs) {
+        if let Some((columns, warmup)) =
+            core::FinitePrices::new(prices).and_then(|x| x.macdfix(kwargs.signal_period as usize))
+        {
+            return macdfix_dense_series(columns, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::macdfix(&column(&inputs[0])?, kwargs.signal_period as usize);
     macdfix_series(result)
 }
 
-result_fields!(macdv_schema, macdv_series, macdv, macdvsignal, macdvhist);
+result_fields!(macdv_schema, macdv_series, macdv_dense_series; macdv, macdvsignal, macdvhist);
 
 #[polars_expr(output_type_func=macdv_schema)]
 fn macdv(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::macdv_dense(
+            high,
+            low,
+            close,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+            kwargs.signal_period as usize,
+        ) {
+            return macdv_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::macdv(
         &column(&inputs[0])?,
@@ -2587,6 +2676,17 @@ struct PsoKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn pso(inputs: &[Series], kwargs: PsoKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::pso_dense(
+            high,
+            low,
+            close,
+            kwargs.fastk_period as usize,
+            kwargs.ema_period as usize,
+        ) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::pso(
         &column(&inputs[0])?,
@@ -2600,6 +2700,11 @@ fn pso(inputs: &[Series], kwargs: PsoKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn si(inputs: &[Series], kwargs: AsiKwargs) -> PolarsResult<Series> {
+    if let Some([open, high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::si_dense(open, high, low, close, kwargs.limit_move) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::si(
         &column(&inputs[0])?,
@@ -2619,10 +2724,23 @@ struct SmiKwargs {
     signal_period: u32,
 }
 
-result_fields!(smi_schema, smi_series, smi, smisignal);
+result_fields!(smi_schema, smi_series, smi_dense_series; smi, smisignal);
 
 #[polars_expr(output_type_func=smi_schema)]
 fn smi(inputs: &[Series], kwargs: SmiKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::smi_dense(
+            high,
+            low,
+            close,
+            kwargs.period as usize,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+            kwargs.signal_period as usize,
+        ) {
+            return smi_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::smi(
         &column(&inputs[0])?,
@@ -2636,10 +2754,16 @@ fn smi(inputs: &[Series], kwargs: SmiKwargs) -> PolarsResult<Series> {
     smi_series(result)
 }
 
-result_fields!(vortex_schema, vortex_series, plusvi, minusvi);
+result_fields!(vortex_schema, vortex_series, vortex_dense_series; plusvi, minusvi);
 
 #[polars_expr(output_type_func=vortex_schema)]
 fn vortex(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::vortex_dense(high, low, close, kwargs.period as usize)
+        {
+            return vortex_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::vortex(
         &column(&inputs[0])?,
@@ -2652,7 +2776,7 @@ fn vortex(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
 
 result_fields!(
     accbands_schema,
-    accbands_series,
+    accbands_series, accbands_dense_series;
     upperband,
     middleband,
     lowerband
@@ -2660,6 +2784,13 @@ result_fields!(
 
 #[polars_expr(output_type_func=accbands_schema)]
 fn accbands(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) =
+            core::accbands_dense(high, low, close, kwargs.period as usize)
+        {
+            return accbands_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::accbands(
         &column(&inputs[0])?,
@@ -2670,10 +2801,17 @@ fn accbands(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
     accbands_series(result)
 }
 
-result_fields!(ce_schema, ce_series, long, short);
+result_fields!(ce_schema, ce_series, ce_dense_series; long, short);
 
 #[polars_expr(output_type_func=ce_schema)]
 fn ce(inputs: &[Series], kwargs: AtrMultiplierKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) =
+            core::ce_dense(high, low, close, kwargs.period as usize, kwargs.multiplier)
+        {
+            return ce_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::ce(
         &column(&inputs[0])?,
@@ -2692,10 +2830,22 @@ struct CkspKwargs {
     stop_period: u32,
 }
 
-result_fields!(cksp_schema, cksp_series, highstop, lowstop);
+result_fields!(cksp_schema, cksp_series, cksp_dense_series; highstop, lowstop);
 
 #[polars_expr(output_type_func=cksp_schema)]
 fn cksp(inputs: &[Series], kwargs: CkspKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::cksp_dense(
+            high,
+            low,
+            close,
+            kwargs.period as usize,
+            kwargs.multiplier,
+            kwargs.stop_period as usize,
+        ) {
+            return cksp_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::cksp(
         &column(&inputs[0])?,
@@ -2708,10 +2858,15 @@ fn cksp(inputs: &[Series], kwargs: CkspKwargs) -> PolarsResult<Series> {
     cksp_series(result)
 }
 
-result_fields!(cpr_schema, cpr_series, upperband, middleband, lowerband);
+result_fields!(cpr_schema, cpr_series, cpr_dense_series; upperband, middleband, lowerband);
 
 #[polars_expr(output_type_func=cpr_schema)]
 fn cpr(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::cpr_dense(high, low, close) {
+            return cpr_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::cpr(
         &column(&inputs[0])?,
@@ -2729,13 +2884,17 @@ struct MaKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn ma(inputs: &[Series], kwargs: MaKwargs) -> PolarsResult<Series> {
+    let kind = core::MaType::from_code(kwargs.ma_type)
+        .ok_or_else(|| polars_err!(ComputeError:"invalid ma_type"))?;
+    if matches!(kind, core::MaType::Sma | core::MaType::Default)
+        && (2..=10000).contains(&kwargs.period)
+    {
+        if let Some(values) = dense_filter(inputs, |x| x.sma(kwargs.period as usize)) {
+            return Ok(values);
+        }
+    }
     let column = broadcast_columns(inputs);
-    let result = core::ma(
-        &column(&inputs[0])?,
-        kwargs.period as usize,
-        core::MaType::from_code(kwargs.ma_type)
-            .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,
-    );
+    let result = core::ma(&column(&inputs[0])?, kwargs.period as usize, kind);
     Ok(option_vec_to_series(result))
 }
 
@@ -2762,15 +2921,25 @@ fn mavp(inputs: &[Series], kwargs: MavpKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn mcgd(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
+    if let Some([close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::mcgd_dense(close, kwargs.period as usize) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::mcgd(&column(&inputs[0])?, kwargs.period as usize);
     Ok(option_vec_to_series(result))
 }
 
-result_fields!(ha_schema, ha_series, haopen, hahigh, halow, haclose);
+result_fields!(ha_schema, ha_series, ha_dense_series; haopen, hahigh, halow, haclose);
 
 #[polars_expr(output_type_func=ha_schema)]
 fn ha(inputs: &[Series]) -> PolarsResult<Series> {
+    if let Some([open, high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::ha_dense(open, high, low, close) {
+            return ha_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::ha(
         &column(&inputs[0])?,
@@ -2783,8 +2952,13 @@ fn ha(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn kurtosis(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::kurtosis(&column(&inputs[0])?, kwargs.period as usize);
+    let result = borrowed_indicator!(
+        inputs,
+        [close],
+        kurtosis_dense,
+        kurtosis,
+        kwargs.period as usize
+    );
     Ok(option_vec_to_series(result))
 }
 
@@ -2797,9 +2971,11 @@ struct SharpeKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn sharpe(inputs: &[Series], kwargs: SharpeKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::sharpe(
-        &column(&inputs[0])?,
+    let result = borrowed_indicator!(
+        inputs,
+        [close],
+        sharpe_dense,
+        sharpe,
         kwargs.period as usize,
         kwargs.risk_free_rate,
         kwargs.annualization,
@@ -2809,8 +2985,7 @@ fn sharpe(inputs: &[Series], kwargs: SharpeKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn skew(inputs: &[Series], kwargs: PeriodKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::skew(&column(&inputs[0])?, kwargs.period as usize);
+    let result = borrowed_indicator!(inputs, [close], skew_dense, skew, kwargs.period as usize);
     Ok(option_vec_to_series(result))
 }
 
@@ -2823,9 +2998,11 @@ struct SortinoKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn sortino(inputs: &[Series], kwargs: SortinoKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::sortino(
-        &column(&inputs[0])?,
+    let result = borrowed_indicator!(
+        inputs,
+        [close],
+        sortino_dense,
+        sortino,
         kwargs.period as usize,
         kwargs.mar,
         kwargs.annualization,
@@ -2841,6 +3018,18 @@ struct RogerssatchellKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn rogerssatchell(inputs: &[Series], kwargs: RogerssatchellKwargs) -> PolarsResult<Series> {
+    if let Some([open, high, low, close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::rogerssatchell_dense(
+            open,
+            high,
+            low,
+            close,
+            kwargs.period as usize,
+            kwargs.annualization,
+        ) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::rogerssatchell(
         &column(&inputs[0])?,
@@ -2861,6 +3050,13 @@ struct RviKwargs {
 
 #[polars_expr(output_type=Float64)]
 fn rvi(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
+    if let Some([close]) = dense_columns(inputs) {
+        if let Some((values, warmup)) =
+            core::rvi_dense(close, kwargs.period as usize, kwargs.stddev_period as usize)
+        {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::rvi(
         &column(&inputs[0])?,
@@ -2872,6 +3068,16 @@ fn rvi(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn rvir(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
+    if let Some([high, low]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::rvir_dense(
+            high,
+            low,
+            kwargs.period as usize,
+            kwargs.stddev_period as usize,
+        ) {
+            return Ok(with_warmup(values, warmup));
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::rvir(
         &column(&inputs[0])?,
@@ -2882,10 +3088,23 @@ fn rvir(inputs: &[Series], kwargs: RviKwargs) -> PolarsResult<Series> {
     Ok(option_vec_to_series(result))
 }
 
-result_fields!(kvo_schema, kvo_series, kvo, kvosignal);
+result_fields!(kvo_schema, kvo_series, kvo_dense_series; kvo, kvosignal);
 
 #[polars_expr(output_type_func=kvo_schema)]
 fn kvo(inputs: &[Series], kwargs: FastSlowSignalKwargs) -> PolarsResult<Series> {
+    if let Some([high, low, close, volume]) = dense_columns(inputs) {
+        if let Some((values, warmup)) = core::kvo_dense(
+            high,
+            low,
+            close,
+            volume,
+            kwargs.fast_period as usize,
+            kwargs.slow_period as usize,
+            kwargs.signal_period as usize,
+        ) {
+            return kvo_dense_series(values, warmup);
+        }
+    }
     let column = broadcast_columns(inputs);
     let result = core::kvo(
         &column(&inputs[0])?,

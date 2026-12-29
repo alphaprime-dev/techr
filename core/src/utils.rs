@@ -318,8 +318,19 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
     compute: impl Fn(usize, &[T], &mut [O]) + Sync,
 ) -> Vec<O> {
     let mut out = vec![O::default(); data.len()];
+    fill_window_chunks(data, period, &mut out, compute);
+    out
+}
+
+pub(crate) fn fill_window_chunks<T: Sync, O: Send>(
+    data: &[T],
+    period: usize,
+    out: &mut [O],
+    compute: impl Fn(usize, &[T], &mut [O]) + Sync,
+) {
+    debug_assert_eq!(data.len(), out.len());
     if period == 0 || period > data.len() {
-        return out;
+        return;
     }
     let results = &mut out[period - 1..];
     #[cfg(feature = "parallel")]
@@ -331,10 +342,9 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
                 let start = i * chunk;
                 compute(start, &data[start..start + rows.len() + period - 1], rows);
             });
-        return out;
+        return;
     }
     compute(0, data, results);
-    out
 }
 
 // A dense window has only leading nulls, which the caller masks separately.

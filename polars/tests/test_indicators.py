@@ -1324,9 +1324,12 @@ def test_talib_columns_match_daily_values_and_restart_after_a_gap(
     )
     series = pl.concat([frame, frame.clear(1), frame], rechunk=False)
     result = cast(pl.DataFrame, series.lazy().select(expression).collect())
+    dense = frame.cast(pl.Float64).rechunk().select(expression)
+    assert dense.columns == result.columns
     assert result.width == len(names)
-    for column, name in zip(result, names, strict=True):
+    for column, contiguous, name in zip(result, dense, names, strict=True):
         expected = load_expected(name, symbol)
+        assert_values_close(contiguous.to_list(), expected, 1e-7)
         assert_values_close(column.head(frame.height).to_list(), expected, 1e-7)
         assert_values_close(column.tail(frame.height).to_list(), expected, 1e-7)
 

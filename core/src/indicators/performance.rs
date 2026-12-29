@@ -1,16 +1,26 @@
-use crate::utils::{for_each_rolling_block, map_window_chunks};
+use crate::utils::{finite_window, for_each_rolling_block, map_window_chunks, WindowValue};
 type Line = Vec<Option<f64>>;
 
 /// Bias-corrected excess kurtosis. Constant windows have no defined kurtosis.
 pub fn kurtosis(data: &[Option<f64>], period: usize) -> Line {
-    shape::<true>(data, period)
+    shape::<true, _>(data, period)
 }
 /// Adjusted Fisher-Pearson skewness, zero for constant windows.
 pub fn skew(data: &[Option<f64>], period: usize) -> Line {
-    shape::<false>(data, period)
+    shape::<false, _>(data, period)
 }
 
-fn shape<const KURT: bool>(data: &[Option<f64>], p: usize) -> Line {
+/// Kurtosis on a contiguous series, preserving undefined windows.
+pub fn kurtosis_dense(data: &[f64], period: usize) -> Line {
+    shape::<true, _>(data, period)
+}
+
+/// Skewness on a contiguous series, restarting at non-finite values.
+pub fn skew_dense(data: &[f64], period: usize) -> Line {
+    shape::<false, _>(data, period)
+}
+
+fn shape<const KURT: bool, T: WindowValue>(data: &[T], p: usize) -> Line {
     if p < 3 + usize::from(KURT) {
         return vec![None; data.len()];
     }
@@ -24,7 +34,16 @@ fn shape<const KURT: bool>(data: &[Option<f64>], p: usize) -> Line {
         for_each_rolling_block(
             data.len(),
             p,
-            |i| Some((1., data[i].filter(|x| x.is_finite())?, 0., 0., 0., 0.)),
+            |i| {
+                Some((
+                    1.,
+                    data[i].into().filter(|x| x.is_finite())?,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                ))
+            },
             |(n, a, x, x2, x3, x4), (m, b, y, y2, y3, y4)| {
                 let d = b - a;
                 let d2 = d * d;
@@ -64,50 +83,63 @@ pub fn sharpe(
     risk_free_rate: f64,
     annualization: f64,
 ) -> Line {
-    ratio::<false>(data, period, risk_free_rate, annualization)
+    ratio::<false, _>(data, period, risk_free_rate, annualization)
 }
 /// Annualized Sortino ratio using a per-bar minimum acceptable return.
 pub fn sortino(data: &[Option<f64>], period: usize, mar: f64, annualization: f64) -> Line {
-    ratio::<true>(data, period, mar, annualization)
+    ratio::<true, _>(data, period, mar, annualization)
 }
-fn ratio<const DOWN: bool>(data: &[Option<f64>], p: usize, target: f64, annual: f64) -> Line {
-    let mut out = vec![None; data.len()];
+
+/// Sharpe ratio on contiguous prices with the same gap rules as [`sharpe`].
+pub fn sharpe_dense(data: &[f64], period: usize, risk_free_rate: f64, annualization: f64) -> Line {
+    ratio::<false, _>(data, period, risk_free_rate, annualization)
+}
+/// Sortino ratio on contiguous prices with the same gap rules as [`sortino`].
+pub fn sortino_dense(data: &[f64], period: usize, mar: f64, annualization: f64) -> Line {
+    ratio::<true, _>(data, period, mar, annualization)
+}
+
+fn ratio<const DOWN: bool, T: WindowValue>(data: &[T], p: usize, target: f64, annual: f64) -> Line {
     if p < 2 || p >= data.len() || !target.is_finite() || !annual.is_finite() || annual < 0. {
-        return out;
+        return vec![None; data.len()];
     }
     let scale = annual.sqrt();
-    for_each_rolling_block(
-        data.len() - 1,
-        p,
-        |i| {
-            let (prev, x) = (data[i]?, data[i + 1]?);
-            let r = if prev == 0. { 0. } else { (x - prev) / prev };
-            (prev.is_finite() && x.is_finite()).then_some((
-                1.,
-                r,
-                if DOWN {
-                    (r - target).min(0.).powi(2)
-                } else {
-                    0.
-                },
-            ))
-        },
-        |(n, a, s), (m, b, t)| {
-            let d = b - a;
-            (
-                n + m,
-                a + d * (m / (n + m)),
-                s + t + if DOWN { 0. } else { d * d * (n * m / (n + m)) },
-            )
-        },
-        |i, (n, mean, m2): (f64, f64, f64)| {
-            let std = (m2 / if DOWN { n } else { n - 1. }).sqrt();
-            let result = scale * ((mean - target) / std);
-            if !result.is_nan() {
-                out[i + 1] = Some(result)
-            }
-        },
-    );
+    // Partition by return windows so merging stays aligned with the serial calculation.
+    let mut out = vec![None; data.len()];
+    crate::utils::fill_window_chunks(&data[1..], p, &mut out[1..], |offset, prices, rows| {
+        for_each_rolling_block(
+            prices.len(),
+            p,
+            |i| {
+                let (prev, x) = (data[offset + i].into()?, prices[i].into()?);
+                let r = if prev == 0. { 0. } else { (x - prev) / prev };
+                (prev.is_finite() && x.is_finite()).then_some((
+                    1.,
+                    r,
+                    if DOWN {
+                        (r - target).min(0.).powi(2)
+                    } else {
+                        0.
+                    },
+                ))
+            },
+            |(n, a, s), (m, b, t)| {
+                let d = b - a;
+                (
+                    n + m,
+                    a + d * (m / (n + m)),
+                    s + t + if DOWN { 0. } else { d * d * (n * m / (n + m)) },
+                )
+            },
+            |i, (n, mean, m2): (f64, f64, f64)| {
+                let std = (m2 / if DOWN { n } else { n - 1. }).sqrt();
+                let result = scale * ((mean - target) / std);
+                if !result.is_nan() {
+                    rows[i + 1 - p] = Some(result)
+                }
+            },
+        );
+    });
     out
 }
 
@@ -120,60 +152,101 @@ pub fn rogerssatchell(
     period: usize,
     annualization: f64,
 ) -> Line {
+    rogers_impl(o, h, l, c, period, annualization)
+}
+
+/// Compute [`rogerssatchell`] on finite columns with an explicit warm-up length.
+pub fn rogerssatchell_dense(
+    o: &[f64],
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    annualization: f64,
+) -> Option<(Vec<f64>, usize)> {
+    if !annualization.is_finite() || annualization < 0. || !finite_window(&[o, h, l, c], period) {
+        return None;
+    }
+    Some((rogers_impl(o, h, l, c, period, annualization), period - 1))
+}
+
+fn rogers_impl<T: WindowValue>(
+    o: &[T],
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+    annualization: f64,
+) -> Vec<T> {
     let n = o.len();
-    let mut out = vec![None; n];
-    if [h.len(), l.len(), c.len()] != [n; 3]
-        || !annualization.is_finite()
-        || annualization < 0.
-        || period == 0
-        || period > n
-    {
-        return out;
+    if [h.len(), l.len(), c.len()] != [n; 3] || !annualization.is_finite() || annualization < 0. {
+        return vec![T::default(); n];
     }
     let scale = annualization.sqrt();
-    let mut terms = Vec::with_capacity(n);
-    for i in 0..n {
-        terms.push(
-            o[i].zip(h[i])
-                .zip(l[i].zip(c[i]))
-                .and_then(|((a, x), (y, b))| {
-                    if ![a, x, y, b].into_iter().all(f64::is_finite) {
-                        return None;
-                    }
-                    Some(if a > 0. && x > 0. && y > 0. && b > 0. {
-                        (x / b).ln() * (x / a).ln() + (y / b).ln() * (y / a).ln()
-                    } else {
-                        0.
-                    })
-                }),
+    map_window_chunks(o, period, |offset, opens, out| {
+        let terms: Vec<_> = opens
+            .iter()
+            .enumerate()
+            .map(|(j, open)| {
+                let i = offset + j;
+                let (a, x, y, b) = (
+                    open.finite()?,
+                    h[i].finite()?,
+                    l[i].finite()?,
+                    c[i].finite()?,
+                );
+                Some(if a > 0. && x > 0. && y > 0. && b > 0. {
+                    (x / b).ln() * (x / a).ln() + (y / b).ln() * (y / a).ln()
+                } else {
+                    0.
+                })
+            })
+            .collect();
+        for_each_rolling_block(
+            terms.len(),
+            period,
+            |i| terms[i],
+            |a, b| a + b,
+            |i, total| {
+                out[i + 1 - period] = T::from(scale * (total / period as f64).max(0.).sqrt())
+            },
         );
-    }
-    for_each_rolling_block(
-        n,
-        period,
-        |i| terms[i],
-        |x, y| x + y,
-        |i, total| out[i] = Some(scale * (total / period as f64).max(0.).sqrt()),
-    );
-    out
+    })
 }
 
 /// Relative volatility index from Wilder-smoothed directional deviations.
 pub fn rvi(data: &[Option<f64>], period: usize, stddev_period: usize) -> Line {
-    let mut out = vec![None; data.len()];
+    rvi_impl(data, period, stddev_period)
+}
+
+/// Compute [`rvi`] on finite prices and return its warm-up length.
+pub fn rvi_dense(data: &[f64], period: usize, stddev_period: usize) -> Option<(Vec<f64>, usize)> {
+    let warmup = rvi_warmup(&[data], period, stddev_period)?;
+    Some((rvi_impl(data, period, stddev_period), warmup))
+}
+fn rvi_warmup(data: &[&[f64]], period: usize, stddev_period: usize) -> Option<usize> {
+    if period == 0 || stddev_period < 2 {
+        return None;
+    }
+    let warmup = period.checked_add(stddev_period - 2)?;
+    finite_window(data, warmup.checked_add(1)?).then_some(warmup)
+}
+
+fn rvi_impl<T: WindowValue>(data: &[T], period: usize, stddev_period: usize) -> Vec<T> {
+    let mut out = vec![T::default(); data.len()];
     if period == 0 || stddev_period < 2 || period > data.len() || stddev_period > data.len() {
         return out;
     }
     let (mut up, mut down, mut count, mut last) = (0., 0., 0, 0);
     let beta = (period - 1) as f64 / period as f64;
-    super::stddev::for_each_mean_stddev(data, stddev_period, |i, _, dev| {
+    let mut update = |i: usize, dev: f64| {
         if i != last + 1 {
             up = 0.;
             down = 0.;
             count = 0;
         }
         last = i;
-        let delta = data[i].unwrap() - data[i - 1].unwrap();
+        let delta = data[i].into().unwrap() - data[i - 1].into().unwrap();
         let u = if delta > 0. { dev } else { 0. };
         let d = if delta < 0. { dev } else { 0. };
         count += 1;
@@ -189,13 +262,29 @@ pub fn rvi(data: &[Option<f64>], period: usize, stddev_period: usize) -> Line {
             down = beta.mul_add(down, (1. - beta) * d);
         }
         if count >= period {
-            out[i] = Some(if up + down == 0. {
+            out[i] = T::from(if up + down == 0. {
                 50.
             } else {
                 100. * (up / (up + down))
             });
         }
-    });
+    };
+    // Compute independent windows in parallel, then apply Wilder smoothing in input order.
+    if crate::utils::parallel_chunk_size(data.len(), stddev_period).is_some() {
+        let deviations = map_window_chunks(data, stddev_period, |_, prices, rows| {
+            super::stddev::for_each_mean_stddev(prices, stddev_period, |i, _, dev| {
+                rows[i + 1 - stddev_period] = T::from(dev);
+            });
+        });
+        for (i, value) in deviations.into_iter().enumerate().skip(stddev_period - 1) {
+            if let Some(dev) = value.into() {
+                update(i, dev);
+            }
+        }
+    } else {
+        super::stddev::for_each_mean_stddev(data, stddev_period, |i, _, dev| update(i, dev));
+    }
+
     out
 }
 
@@ -209,11 +298,37 @@ pub fn rvir(
     if high.len() != low.len() {
         return vec![None; high.len()];
     }
-    rvi(high, period, stddev_period)
-        .into_iter()
-        .zip(rvi(low, period, stddev_period))
-        .map(|(a, b)| Some((a? + b?) / 2.))
-        .collect()
+    rvir_impl(high, low, period, stddev_period)
+}
+
+/// Compute [`rvir`] on two finite price series and return its warm-up length.
+pub fn rvir_dense(
+    high: &[f64],
+    low: &[f64],
+    period: usize,
+    stddev_period: usize,
+) -> Option<(Vec<f64>, usize)> {
+    let warmup = rvi_warmup(&[high, low], period, stddev_period)?;
+    Some((rvir_impl(high, low, period, stddev_period), warmup))
+}
+
+fn rvir_impl<T: WindowValue>(high: &[T], low: &[T], period: usize, stddev_period: usize) -> Vec<T> {
+    let compute = |data: &[T]| rvi_impl(data, period, stddev_period);
+    #[cfg(feature = "parallel")]
+    let (mut a, b) = if crate::utils::parallel_chunk_size(high.len(), 1).is_some() {
+        rayon::join(|| compute(high), || compute(low))
+    } else {
+        (compute(high), compute(low))
+    };
+    #[cfg(not(feature = "parallel"))]
+    let (mut a, b) = (compute(high), compute(low));
+    for (x, y) in a.iter_mut().zip(b) {
+        *x = match ((*x).into(), y.into()) {
+            (Some(u), Some(v)) => T::from((u + v) / 2.),
+            _ => T::default(),
+        };
+    }
+    a
 }
 
 /// Klinger volume oscillator and its exponential signal line.
@@ -226,8 +341,40 @@ pub fn kvo(
     slow: usize,
     signal: usize,
 ) -> (Line, Line) {
+    kvo_impl(h, l, c, v, fast, slow, signal)
+}
+
+/// Compute [`kvo`] on finite columns, returning aligned values and their common warm-up length.
+pub fn kvo_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    v: &[f64],
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if fast.min(slow).min(signal) < 2
+        || fast.max(slow).max(signal) >= h.len()
+        || !finite_window(&[h, l, c, v], fast.max(slow).max(signal) + 1)
+    {
+        return None;
+    }
+    let values = kvo_impl(h, l, c, v, fast, slow, signal);
+    Some(([values.0, values.1], fast.max(slow).max(signal)))
+}
+
+fn kvo_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    v: &[T],
+    fast: usize,
+    slow: usize,
+    signal: usize,
+) -> (Vec<T>, Vec<T>) {
     let n = h.len();
-    let (mut line, mut trigger) = (vec![None; n], vec![None; n]);
+    let (mut line, mut trigger) = (vec![T::default(); n], vec![T::default(); n]);
     let warmup = fast.max(slow).max(signal);
     if fast.min(slow).min(signal) < 2 || warmup >= n || [l.len(), c.len(), v.len()] != [n; 3] {
         return (line, trigger);
@@ -239,12 +386,10 @@ pub fn kvo(
     let (mut run, mut prev, mut range, mut trend, mut cm) = (0, 0., 0., 1., 0.);
     let (mut short, mut long, mut avg) = (0., 0., 0.);
     for i in 0..n {
-        let Some(((x, y), (z, volume))) =
-            h[i].zip(l[i])
-                .zip(c[i].zip(v[i]))
-                .filter(|((x, y), (z, w))| {
-                    x.is_finite() && y.is_finite() && z.is_finite() && w.is_finite()
-                })
+        let Some(((x, y), (z, volume))) = h[i]
+            .finite()
+            .zip(l[i].finite())
+            .zip(c[i].finite().zip(v[i].finite()))
         else {
             run = 0;
             continue;
@@ -283,8 +428,8 @@ pub fn kvo(
                 avg = s.mul_add(avg, (1. - s) * (short - long));
             }
             if run >= warmup {
-                line[i] = Some(short - long);
-                trigger[i] = Some(avg);
+                line[i] = T::from(short - long);
+                trigger[i] = T::from(avg);
             }
         }
         prev = hlc;

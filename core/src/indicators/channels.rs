@@ -1,5 +1,5 @@
 use super::MaType;
-use crate::utils::for_each_rolling_block;
+use crate::utils::{finite_window, for_each_rolling_block, WindowValue};
 type Line = Vec<Option<f64>>;
 
 /// Acceleration bands around the moving average of closing prices.
@@ -9,30 +9,53 @@ pub fn accbands(
     c: &[Option<f64>],
     period: usize,
 ) -> (Line, Line, Line) {
+    accbands_impl(h, l, c, period)
+}
+
+/// Compute [`accbands`] on finite columns, returning aligned values and their common warm-up length.
+pub fn accbands_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+) -> Option<([Vec<f64>; 3], usize)> {
+    if period < 2 || !finite_window(&[h, l, c], period) {
+        return None;
+    }
+    let values = accbands_impl(h, l, c, period);
+    Some(([values.0, values.1, values.2], period - 1))
+}
+
+fn accbands_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+) -> (Vec<T>, Vec<T>, Vec<T>) {
     let n = h.len();
-    let (mut upper, mut mid, mut lower) = (vec![None; n], vec![None; n], vec![None; n]);
+    let (mut upper, mut mid, mut lower) = (
+        vec![T::default(); n],
+        vec![T::default(); n],
+        vec![T::default(); n],
+    );
     if period >= 2 && l.len() == n && c.len() == n {
         for_each_rolling_block(
             n,
             period,
             |i| {
-                let (x, y, z) = (h[i]?, l[i]?, c[i]?);
+                let (x, y, z) = (h[i].finite()?, l[i].finite()?, c[i].finite()?);
                 let factor = if x + y == 0. {
                     0.
                 } else {
                     4. * (x - y) / (x + y)
                 };
-                (x.is_finite() && y.is_finite() && z.is_finite()).then_some((
-                    x * (1. + factor),
-                    z,
-                    y * (1. - factor),
-                ))
+                Some((x * (1. + factor), z, y * (1. - factor)))
             },
             |(a, b, c), (x, y, z)| (a + x, b + y, c + z),
             |i, (a, b, c)| {
-                upper[i] = Some(a / period as f64);
-                mid[i] = Some(b / period as f64);
-                lower[i] = Some(c / period as f64);
+                upper[i] = T::from(a / period as f64);
+                mid[i] = T::from(b / period as f64);
+                lower[i] = T::from(c / period as f64);
             },
         );
     }
@@ -47,8 +70,38 @@ pub fn ce(
     period: usize,
     multiplier: f64,
 ) -> (Line, Line) {
+    ce_impl(h, l, c, period, multiplier)
+}
+
+/// Compute [`ce`] on finite columns, returning aligned values and their common warm-up length.
+pub fn ce_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    multiplier: f64,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if period < 2
+        || period >= h.len()
+        || multiplier < 0.
+        || !multiplier.is_finite()
+        || !finite_window(&[h, l, c], period + 1)
+    {
+        return None;
+    }
+    let values = ce_impl(h, l, c, period, multiplier);
+    Some(([values.0, values.1], period))
+}
+
+fn ce_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+    multiplier: f64,
+) -> (Vec<T>, Vec<T>) {
     let n = h.len();
-    let (mut long, mut short) = (vec![None; n], vec![None; n]);
+    let (mut long, mut short) = (vec![T::default(); n], vec![T::default(); n]);
     if period < 2
         || period >= n
         || l.len() != n
@@ -61,13 +114,9 @@ pub fn ce(
     let mut run = 0;
     let mut previous = 0.;
     let mut atr = 0.;
-    let mut ranges = vec![None; n];
+
     for i in 0..n {
-        let Some(((hi, lo), close)) = h[i]
-            .zip(l[i])
-            .zip(c[i])
-            .filter(|((x, y), z)| x.is_finite() && y.is_finite() && z.is_finite())
-        else {
+        let Some(((hi, lo), close)) = h[i].finite().zip(l[i].finite()).zip(c[i].finite()) else {
             run = 0;
             continue;
         };
@@ -83,9 +132,9 @@ pub fn ce(
             } else {
                 atr += (tr - atr) / period as f64;
             }
-            ranges[i] = Some((hi, lo));
+
             if run >= period {
-                long[i] = Some(multiplier * atr);
+                long[i] = T::from(multiplier * atr);
             }
         }
         previous = close;
@@ -94,12 +143,14 @@ pub fn ce(
     for_each_rolling_block(
         n,
         period,
-        |i| ranges[i],
+        |i| h[i].finite().zip(l[i].finite()),
         |(x, y), (a, b)| (x.max(a), y.min(b)),
         |i, (hi, lo)| {
-            let band = long[i].unwrap();
-            long[i] = Some(hi - band);
-            short[i] = Some(lo + band);
+            let Some(band) = long[i].into() else {
+                return;
+            };
+            long[i] = T::from(hi - band);
+            short[i] = T::from(lo + band);
         },
     );
     (long, short)
@@ -114,16 +165,56 @@ pub fn cksp(
     multiplier: f64,
     stop_period: usize,
 ) -> (Line, Line) {
-    let (a, b) = ce(h, l, c, period, multiplier);
-    let (mut high, mut low) = (vec![None; h.len()], vec![None; h.len()]);
+    cksp_impl(h, l, c, period, multiplier, stop_period)
+}
+
+/// Compute [`cksp`] on finite columns, returning aligned values and their common warm-up length.
+pub fn cksp_dense(
+    h: &[f64],
+    l: &[f64],
+    c: &[f64],
+    period: usize,
+    multiplier: f64,
+    stop_period: usize,
+) -> Option<([Vec<f64>; 2], usize)> {
+    if period < 2
+        || period >= h.len()
+        || multiplier < 0.
+        || !multiplier.is_finite()
+        || stop_period == 0
+        || stop_period > h.len() - period
+        || !finite_window(&[h, l, c], period + stop_period)
+    {
+        return None;
+    }
+    let values = cksp_impl(h, l, c, period, multiplier, stop_period);
+    Some(([values.0, values.1], period + stop_period - 1))
+}
+
+fn cksp_impl<T: WindowValue>(
+    h: &[T],
+    l: &[T],
+    c: &[T],
+    period: usize,
+    multiplier: f64,
+    stop_period: usize,
+) -> (Vec<T>, Vec<T>) {
+    let (a, b) = ce_impl(h, l, c, period, multiplier);
+    let (mut high, mut low) = (vec![T::default(); h.len()], vec![T::default(); h.len()]);
     for_each_rolling_block(
         h.len(),
         stop_period,
-        |i| a[i].zip(b[i]),
+        |i| {
+            if i < period {
+                None
+            } else {
+                a[i].into().zip(b[i].into())
+            }
+        },
         |(x, y), (a, b)| (x.max(a), y.min(b)),
         |i, (x, y)| {
-            high[i] = Some(x);
-            low[i] = Some(y)
+            high[i] = T::from(x);
+            low[i] = T::from(y)
         },
     );
     (high, low)
@@ -131,21 +222,38 @@ pub fn cksp(
 
 /// Upper, central and lower pivot levels from the preceding bar.
 pub fn cpr(h: &[Option<f64>], l: &[Option<f64>], c: &[Option<f64>]) -> (Line, Line, Line) {
+    cpr_impl(h, l, c)
+}
+
+/// Compute [`cpr`] on finite columns, returning aligned values and their common warm-up length.
+pub fn cpr_dense(h: &[f64], l: &[f64], c: &[f64]) -> Option<([Vec<f64>; 3], usize)> {
+    if !finite_window(&[h, l, c], 2) {
+        return None;
+    }
+    let values = cpr_impl(h, l, c);
+    Some(([values.0, values.1, values.2], 1))
+}
+
+fn cpr_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T]) -> (Vec<T>, Vec<T>, Vec<T>) {
     let n = h.len();
-    let (mut upper, mut mid, mut lower) = (vec![None; n], vec![None; n], vec![None; n]);
+    let (mut upper, mut mid, mut lower) = (
+        vec![T::default(); n],
+        vec![T::default(); n],
+        vec![T::default(); n],
+    );
     if l.len() == n && c.len() == n {
         for i in 1..n {
             if let Some(((x, y), z)) = h[i - 1]
-                .zip(l[i - 1])
-                .zip(c[i - 1])
-                .filter(|((x, y), z)| x.is_finite() && y.is_finite() && z.is_finite())
+                .finite()
+                .zip(l[i - 1].finite())
+                .zip(c[i - 1].finite())
             {
                 let pivot = (x + y + z) / 3.;
                 let base = (x + y) / 2.;
                 let top = pivot - base + pivot;
-                upper[i] = Some(top.max(base));
-                mid[i] = Some(pivot);
-                lower[i] = Some(top.min(base));
+                upper[i] = T::from(top.max(base));
+                mid[i] = T::from(pivot);
+                lower[i] = T::from(top.min(base));
             }
         }
     }
@@ -159,28 +267,43 @@ pub fn ha(
     l: &[Option<f64>],
     c: &[Option<f64>],
 ) -> (Line, Line, Line, Line) {
+    ha_impl(o, h, l, c)
+}
+
+/// Compute [`ha`] on finite columns, returning aligned values and their common warm-up length.
+pub fn ha_dense(o: &[f64], h: &[f64], l: &[f64], c: &[f64]) -> Option<([Vec<f64>; 4], usize)> {
+    if !finite_window(&[o, h, l, c], 1) {
+        return None;
+    }
+    let values = ha_impl(o, h, l, c);
+    Some(([values.0, values.1, values.2, values.3], 0))
+}
+
+fn ha_impl<T: WindowValue>(o: &[T], h: &[T], l: &[T], c: &[T]) -> (Vec<T>, Vec<T>, Vec<T>, Vec<T>) {
     let n = o.len();
-    let (mut open, mut high, mut low, mut close) =
-        (vec![None; n], vec![None; n], vec![None; n], vec![None; n]);
+    let (mut open, mut high, mut low, mut close) = (
+        vec![T::default(); n],
+        vec![T::default(); n],
+        vec![T::default(); n],
+        vec![T::default(); n],
+    );
     if [h.len(), l.len(), c.len()] == [n; 3] {
         let mut next = None;
         for i in 0..n {
-            let Some(((a, x), (y, b))) =
-                o[i].zip(h[i])
-                    .zip(l[i].zip(c[i]))
-                    .filter(|((a, x), (y, b))| {
-                        a.is_finite() && x.is_finite() && y.is_finite() && b.is_finite()
-                    })
+            let Some(((a, x), (y, b))) = o[i]
+                .finite()
+                .zip(h[i].finite())
+                .zip(l[i].finite().zip(c[i].finite()))
             else {
                 next = None;
                 continue;
             };
             let start = next.unwrap_or((a + b) / 2.);
             let end = (a + x + y + b) / 4.;
-            open[i] = Some(start);
-            close[i] = Some(end);
-            high[i] = Some(x.max(start).max(end));
-            low[i] = Some(y.min(start).min(end));
+            open[i] = T::from(start);
+            close[i] = T::from(end);
+            high[i] = T::from(x.max(start).max(end));
+            low[i] = T::from(y.min(start).min(end));
             next = Some((start + end) / 2.);
         }
     }
@@ -306,14 +429,27 @@ fn mavp_run(
 
 /// McGinley Dynamic seeded with the first finite price in each run.
 pub fn mcgd(data: &[Option<f64>], period: usize) -> Line {
-    let mut out = vec![None; data.len()];
+    mcgd_impl(data, period)
+}
+
+/// Compute [`mcgd`] on finite columns, returning aligned values and their common warm-up length.
+pub fn mcgd_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
+    if period < 2 || !finite_window(&[data], period) {
+        return None;
+    }
+    let values = mcgd_impl(data, period);
+    Some((values, period - 1))
+}
+
+fn mcgd_impl<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
+    let mut out = vec![T::default(); data.len()];
     if period < 2 {
         return out;
     }
     let mut run = 0;
     let mut avg = 0.;
     for (i, v) in data.iter().enumerate() {
-        let Some(x) = v.filter(|p| p.is_finite()) else {
+        let Some(x) = v.finite() else {
             run = 0;
             continue;
         };
@@ -328,7 +464,7 @@ pub fn mcgd(data: &[Option<f64>], period: usize) -> Line {
         }
         run += 1;
         if run >= period {
-            out[i] = Some(avg);
+            out[i] = T::from(avg);
         }
     }
     out
