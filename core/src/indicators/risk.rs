@@ -13,7 +13,7 @@ pub fn var_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
     finite_window(&[data], period).then(|| (variance(data, period), period - 1))
 }
 
-fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
+pub(super) fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     map_window_chunks(data, period, |_, data, out| {
         // Merge centered sums without subtracting expired outliers.
         for_each_rolling_block(

@@ -56,7 +56,7 @@ fn swings<const ACCUMULATE: bool>(
     limit: f64,
 ) -> Line {
     let len = o.len();
-    if !limit.is_finite() || limit < 1e-8 || [h, l, c].iter().any(|x| x.len() != len) {
+    if !(1e-8..=3e37).contains(&limit) || [h, l, c].iter().any(|x| x.len() != len) {
         return vec![None; len];
     }
     let mut previous = None;
@@ -116,7 +116,7 @@ fn dense_swings<const ACCUMULATE: bool>(
     c: &[f64],
     limit: f64,
 ) -> Option<(Vec<f64>, usize)> {
-    if !limit.is_finite() || limit < 1e-8 || !finite_window(&[o, h, l, c], 1) {
+    if !(1e-8..=3e37).contains(&limit) || !finite_window(&[o, h, l, c], 1) {
         return None;
     }
     // SI depends only on adjacent bars. ASI must still add each swing in time order.
@@ -156,7 +156,11 @@ pub fn choptr_dense(h: &[f64], l: &[f64], c: &[f64], period: usize) -> Line {
 
 fn choptr_impl<T: Copy + Into<Option<f64>>>(h: &[T], l: &[T], c: &[T], period: usize) -> Line {
     let mut result = vec![None; h.len()];
-    if period < 2 || period >= h.len() || h.len() != l.len() || h.len() != c.len() {
+    if !(2..=100_000).contains(&period)
+        || period >= h.len()
+        || h.len() != l.len()
+        || h.len() != c.len()
+    {
         return result;
     }
     let divisor = (period as f64).log10();
@@ -190,7 +194,11 @@ fn choptr_impl<T: Copy + Into<Option<f64>>>(h: &[T], l: &[T], c: &[T], period: u
 /// Connors RSI combines price RSI, streak RSI and the rank of the latest return.
 pub fn crsi(c: &[Option<f64>], period: usize, streak_period: usize, rank_period: usize) -> Line {
     let mut result = vec![None; c.len()];
-    if period.min(streak_period).min(rank_period) < 2 || rank_period >= c.len() {
+    if !(2..=100_000).contains(&period)
+        || !(2..=100_000).contains(&streak_period)
+        || !(2..=10_000).contains(&rank_period)
+        || rank_period >= c.len()
+    {
         return result;
     }
     runs([c], |r| {
@@ -240,7 +248,10 @@ impl super::FinitePrices<'_> {
         second: usize,
         signal: usize,
     ) -> Option<(Vec<f64>, usize)> {
-        if period.min(first).min(second).min(signal) < 2 {
+        if ![period, first, second, signal]
+            .iter()
+            .all(|v| (2..=100_000).contains(v))
+        {
             return None;
         }
         let warmup = period
@@ -259,7 +270,11 @@ fn dosc_impl<T: WindowValue>(
     signal: usize,
 ) -> Vec<T> {
     let mut result = vec![T::default(); c.len()];
-    if period.min(first).min(second).min(signal) < 2 || signal > c.len() {
+    if ![period, first, second, signal]
+        .iter()
+        .all(|v| (2..=100_000).contains(v))
+        || signal > c.len()
+    {
         return result;
     }
     let mut ring = vec![0.; signal];
@@ -345,7 +360,7 @@ pub fn fisher(h: &[Option<f64>], l: &[Option<f64>], period: usize) -> (Line, Lin
 
 /// Return [`fisher`] values and their warm-up length, or `None` to use the nullable path.
 pub fn fisher_dense(h: &[f64], l: &[f64], period: usize) -> Option<([Vec<f64>; 2], usize)> {
-    if period < 2 {
+    if !(2..=100_000).contains(&period) {
         return None;
     }
     let warmup = period - 1;
@@ -359,7 +374,7 @@ pub fn fisher_dense(h: &[f64], l: &[f64], period: usize) -> Option<([Vec<f64>; 2
 fn fisher_impl<T: WindowValue>(h: &[T], l: &[T], period: usize) -> (Vec<T>, Vec<T>) {
     let mut values = vec![T::default(); h.len()];
     let mut trigger = values.clone();
-    if period < 2 || period > h.len() {
+    if !(2..=100_000).contains(&period) || period > h.len() {
         return (values, trigger);
     }
     runs([h, l], |r| {
@@ -403,7 +418,7 @@ pub fn fractal_dense(
     left: usize,
     right: usize,
 ) -> Option<([Vec<f64>; 2], usize)> {
-    if left == 0 || right == 0 {
+    if !(1..=100_000).contains(&left) || !(1..=100_000).contains(&right) {
         return None;
     }
     let warmup = left.checked_add(right)?;
@@ -418,7 +433,7 @@ fn fractal_impl<T: WindowValue>(h: &[T], l: &[T], left: usize, right: usize) -> 
     let mut high = vec![T::default(); h.len()];
     let mut low = high.clone();
     let span = left.saturating_add(right);
-    if left == 0 || right == 0 || span >= h.len() {
+    if !(1..=100_000).contains(&left) || !(1..=100_000).contains(&right) || span >= h.len() {
         return (high, low);
     }
     runs([h, l], |r| {
@@ -490,7 +505,8 @@ pub fn kdj_dense(
     d: usize,
     d_type: MaType,
 ) -> Option<([Vec<f64>; 3], usize)> {
-    if period.min(k).min(d) == 0
+    if !(1..=100_000).contains(&period)
+        || k.min(d) == 0
         || k.max(d) > 10000
         || !matches!(k_type, MaType::Rma | MaType::Default)
         || !matches!(d_type, MaType::Rma | MaType::Default)
@@ -521,7 +537,7 @@ fn kdj_impl<T: WindowValue>(
         vec![T::default(); c.len()],
         vec![T::default(); c.len()],
     );
-    if period.min(k).min(d) == 0 || k.max(d) > 10000 {
+    if !(1..=100_000).contains(&period) || k.min(d) == 0 || k.max(d) > 10000 {
         return out;
     }
     let select = |ma| {
@@ -687,7 +703,7 @@ impl super::FinitePrices<'_> {
     /// Fixed-period MACD values, signal, histogram and their common warm-up.
     pub fn macdfix(&self, signal: usize) -> Option<([Vec<f64>; 3], usize)> {
         let warmup = 24usize.checked_add(signal)?;
-        if signal == 0 || warmup >= self.0.len() {
+        if !(1..=100_000).contains(&signal) || warmup >= self.0.len() {
             return None;
         }
         let (a, b, c) = macdfix_impl(self.0, signal);
@@ -701,7 +717,7 @@ fn macdfix_impl<T: WindowValue>(c: &[T], signal: usize) -> (Vec<T>, Vec<T>, Vec<
         vec![T::default(); c.len()],
         vec![T::default(); c.len()],
     );
-    if signal == 0 {
+    if !(1..=100_000).contains(&signal) {
         return out;
     }
     runs([c], |r| {
@@ -747,7 +763,7 @@ pub fn macdv_dense(
     slow: usize,
     signal: usize,
 ) -> Option<([Vec<f64>; 3], usize)> {
-    if fast.min(slow) < 2 || signal == 0 {
+    if fast.min(slow) < 2 || fast.max(slow) > 100_000 || !(1..=100_000).contains(&signal) {
         return None;
     }
     let warmup = fast.max(slow).checked_add(signal - 1)?;
@@ -772,7 +788,7 @@ fn macdv_impl<T: WindowValue>(
         vec![T::default(); c.len()],
     );
     let (fast, slow) = (fast.min(slow), fast.max(slow));
-    if fast < 2 || signal == 0 || slow >= c.len() {
+    if fast < 2 || slow > 100_000 || !(1..=100_000).contains(&signal) || slow >= c.len() {
         return out;
     }
     let beta = |p: usize| (p as f64 - 1.) / (p as f64 + 1.);
@@ -844,7 +860,7 @@ pub fn pso_dense(
     period: usize,
     ema_period: usize,
 ) -> Option<(Vec<f64>, usize)> {
-    if period == 0 || ema_period == 0 {
+    if !(1..=100_000).contains(&period) || !(1..=100_000).contains(&ema_period) {
         return None;
     }
     let warmup = (period - 1).checked_add((ema_period - 1).checked_mul(2)?)?;
@@ -856,7 +872,7 @@ pub fn pso_dense(
 
 fn pso_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize, ema_period: usize) -> Vec<T> {
     let mut out = vec![T::default(); h.len()];
-    if period == 0 || ema_period == 0 {
+    if !(1..=100_000).contains(&period) || !(1..=100_000).contains(&ema_period) {
         return out;
     }
     runs([h, l, c], |r| {
@@ -899,7 +915,10 @@ pub fn smi_dense(
     slow: usize,
     signal: usize,
 ) -> Option<([Vec<f64>; 2], usize)> {
-    if period.min(fast).min(slow).min(signal) < 2 {
+    if ![period, fast, slow, signal]
+        .iter()
+        .all(|v| (2..=100_000).contains(v))
+    {
         return None;
     }
     let warmup = (period - 1)
@@ -924,7 +943,10 @@ fn smi_impl<T: WindowValue>(
 ) -> (Vec<T>, Vec<T>) {
     let mut line = vec![T::default(); h.len()];
     let mut signals = line.clone();
-    if period.min(fast).min(slow).min(signal) < 2 {
+    if ![period, fast, slow, signal]
+        .iter()
+        .all(|v| (2..=100_000).contains(v))
+    {
         return (line, signals);
     }
     runs([h, l, c], |r| {
@@ -939,7 +961,13 @@ fn smi_impl<T: WindowValue>(
                 .and_then(|x| d.update(x));
             let den = b.update(hi - lo).and_then(|x| e.update(x));
             if let (Some(x), Some(y)) = (num, den) {
-                let value = if y == 0. { 0. } else { 100. * x / (0.5 * y) };
+                // A long flat run can leave only subnormal EMA rounding noise.
+                let half_range = 0.5 * y;
+                let value = if half_range >= f64::MIN_POSITIVE {
+                    100. * x / half_range
+                } else {
+                    0.
+                };
                 if let Some(v) = s.update(value) {
                     line[i] = T::from(value);
                     signals[i] = T::from(v);
@@ -983,7 +1011,7 @@ pub fn vortex_dense(
     c: &[f64],
     period: usize,
 ) -> Option<([Vec<f64>; 2], usize)> {
-    if period == 0 {
+    if !(1..=100_000).contains(&period) {
         return None;
     }
     let warmup = period;
@@ -997,7 +1025,7 @@ pub fn vortex_dense(
 fn vortex_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize) -> (Vec<T>, Vec<T>) {
     let mut plus = vec![T::default(); h.len()];
     let mut minus = plus.clone();
-    if period == 0 || period >= h.len() {
+    if !(1..=100_000).contains(&period) || period >= h.len() {
         return (plus, minus);
     }
     if h.len() != l.len() || h.len() != c.len() {
@@ -1144,6 +1172,16 @@ mod tests {
             assert_eq!(Some(swing[i]), expected[i]);
             assert_eq!(Some(total[i]), cumulative[i]);
         }
+    }
+
+    #[test]
+    fn smi_discards_subnormal_ranges_after_a_long_flat_run() {
+        let mut prices = vec![Some(110.); 12_000];
+        prices[..100].fill(Some(100.));
+        let (line, signal) = smi(&prices, &prices, &prices, 13, 2, 25, 9);
+        assert!((line[110].unwrap() - 100.).abs() < 1e-12);
+        assert_eq!(line[11_999], Some(0.));
+        assert!(signal[11_999].unwrap().abs() < 1e-12);
     }
 
     // Each flat run is exactly long enough for a single result.

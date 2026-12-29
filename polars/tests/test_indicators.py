@@ -1378,3 +1378,28 @@ def test_mavp_reseeds_ema_after_gap() -> None:
     expr = ta.mavp("price", "periods", max_period=4, ma_type=1)
     expected = [None, None, None, 7.0]
     assert df.select(expr).to_series().to_list() == [*expected, None, *expected]
+
+
+def test_optional_parameters_reject_invalid_ranges_before_evaluation() -> None:
+    with pytest.raises(ValueError, match="limit_move"):
+        ta.si("open", "high", "low", "close", limit_move=0.0)
+    with pytest.raises(ValueError, match="rank_period"):
+        ta.crsi("close", rank_period=10_001)
+    with pytest.raises(ValueError, match="min_period"):
+        ta.mavp("close", "period", min_period=10, max_period=9)
+    with pytest.raises(ValueError, match="annualization"):
+        ta.sharpe("close", annualization=float("nan"))
+
+
+def test_sharpe_normalizes_numeric_options() -> None:
+    class Count(int):
+        pass
+
+    class Scalar(float):
+        pass
+
+    frame = pl.DataFrame({"price": [float(i) for i in range(1, 41)]})
+    with pytest.raises(ValueError):
+        ta.sharpe("price", annualization=True)
+    expr = ta.sharpe("price", period=Count(20), annualization=Scalar(252.0))
+    assert frame.select(expr).equals(frame.select(ta.sharpe("price")))

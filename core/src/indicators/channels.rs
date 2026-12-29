@@ -19,7 +19,7 @@ pub fn accbands_dense(
     c: &[f64],
     period: usize,
 ) -> Option<([Vec<f64>; 3], usize)> {
-    if period < 2 || !finite_window(&[h, l, c], period) {
+    if !(2..=100_000).contains(&period) || !finite_window(&[h, l, c], period) {
         return None;
     }
     let values = accbands_impl(h, l, c, period);
@@ -38,7 +38,7 @@ fn accbands_impl<T: WindowValue>(
         vec![T::default(); n],
         vec![T::default(); n],
     );
-    if period >= 2 && l.len() == n && c.len() == n {
+    if (2..=100_000).contains(&period) && l.len() == n && c.len() == n {
         for_each_rolling_block(
             n,
             period,
@@ -81,10 +81,9 @@ pub fn ce_dense(
     period: usize,
     multiplier: f64,
 ) -> Option<([Vec<f64>; 2], usize)> {
-    if period < 2
+    if !(2..=100_000).contains(&period)
         || period >= h.len()
-        || multiplier < 0.
-        || !multiplier.is_finite()
+        || !(0.0..=3e37).contains(&multiplier)
         || !finite_window(&[h, l, c], period + 1)
     {
         return None;
@@ -102,12 +101,11 @@ fn ce_impl<T: WindowValue>(
 ) -> (Vec<T>, Vec<T>) {
     let n = h.len();
     let (mut long, mut short) = (vec![T::default(); n], vec![T::default(); n]);
-    if period < 2
+    if !(2..=100_000).contains(&period)
         || period >= n
         || l.len() != n
         || c.len() != n
-        || multiplier < 0.
-        || !multiplier.is_finite()
+        || !(0.0..=3e37).contains(&multiplier)
     {
         return (long, short);
     }
@@ -177,11 +175,10 @@ pub fn cksp_dense(
     multiplier: f64,
     stop_period: usize,
 ) -> Option<([Vec<f64>; 2], usize)> {
-    if period < 2
+    if !(2..=100_000).contains(&period)
         || period >= h.len()
-        || multiplier < 0.
-        || !multiplier.is_finite()
-        || stop_period == 0
+        || !(0.0..=3e37).contains(&multiplier)
+        || !(1..=100_000).contains(&stop_period)
         || stop_period > h.len() - period
         || !finite_window(&[h, l, c], period + stop_period)
     {
@@ -199,6 +196,9 @@ fn cksp_impl<T: WindowValue>(
     multiplier: f64,
     stop_period: usize,
 ) -> (Vec<T>, Vec<T>) {
+    if !(1..=100_000).contains(&stop_period) {
+        return (vec![T::default(); h.len()], vec![T::default(); h.len()]);
+    }
     let (a, b) = ce_impl(h, l, c, period, multiplier);
     let (mut high, mut low) = (vec![T::default(); h.len()], vec![T::default(); h.len()]);
     for_each_rolling_block(
@@ -434,7 +434,7 @@ pub fn mcgd(data: &[Option<f64>], period: usize) -> Line {
 
 /// Compute [`mcgd`] on finite columns, returning aligned values and their common warm-up length.
 pub fn mcgd_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
-    if period < 2 || !finite_window(&[data], period) {
+    if !(2..=100_000).contains(&period) || !finite_window(&[data], period) {
         return None;
     }
     let values = mcgd_impl(data, period);
@@ -443,7 +443,7 @@ pub fn mcgd_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
 
 fn mcgd_impl<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
     let mut out = vec![T::default(); data.len()];
-    if period < 2 {
+    if !(2..=100_000).contains(&period) {
         return out;
     }
     let mut run = 0;

@@ -21,7 +21,7 @@ pub fn skew_dense(data: &[f64], period: usize) -> Line {
 }
 
 fn shape<const KURT: bool, T: WindowValue>(data: &[T], p: usize) -> Line {
-    if p < 3 + usize::from(KURT) {
+    if p < 3 + usize::from(KURT) || p > if KURT { 10_000 } else { 100_000 } {
         return vec![None; data.len()];
     }
     let n = p as f64;
@@ -100,7 +100,11 @@ pub fn sortino_dense(data: &[f64], period: usize, mar: f64, annualization: f64) 
 }
 
 fn ratio<const DOWN: bool, T: WindowValue>(data: &[T], p: usize, target: f64, annual: f64) -> Line {
-    if p < 2 || p >= data.len() || !target.is_finite() || !annual.is_finite() || annual < 0. {
+    if !(2..=100_000).contains(&p)
+        || p >= data.len()
+        || !(-3e37..=3e37).contains(&target)
+        || !(0.0..=3e37).contains(&annual)
+    {
         return vec![None; data.len()];
     }
     let scale = annual.sqrt();
@@ -164,7 +168,10 @@ pub fn rogerssatchell_dense(
     period: usize,
     annualization: f64,
 ) -> Option<(Vec<f64>, usize)> {
-    if !annualization.is_finite() || annualization < 0. || !finite_window(&[o, h, l, c], period) {
+    if !(1..=100_000).contains(&period)
+        || !(0.0..=3e37).contains(&annualization)
+        || !finite_window(&[o, h, l, c], period)
+    {
         return None;
     }
     Some((rogers_impl(o, h, l, c, period, annualization), period - 1))
@@ -179,7 +186,10 @@ fn rogers_impl<T: WindowValue>(
     annualization: f64,
 ) -> Vec<T> {
     let n = o.len();
-    if [h.len(), l.len(), c.len()] != [n; 3] || !annualization.is_finite() || annualization < 0. {
+    if [h.len(), l.len(), c.len()] != [n; 3]
+        || !(1..=100_000).contains(&period)
+        || !(0.0..=3e37).contains(&annualization)
+    {
         return vec![T::default(); n];
     }
     let scale = annualization.sqrt();
@@ -225,7 +235,7 @@ pub fn rvi_dense(data: &[f64], period: usize, stddev_period: usize) -> Option<(V
     Some((rvi_impl(data, period, stddev_period), warmup))
 }
 fn rvi_warmup(data: &[&[f64]], period: usize, stddev_period: usize) -> Option<usize> {
-    if period == 0 || stddev_period < 2 {
+    if !(1..=100_000).contains(&period) || !(2..=100_000).contains(&stddev_period) {
         return None;
     }
     let warmup = period.checked_add(stddev_period - 2)?;
@@ -233,13 +243,22 @@ fn rvi_warmup(data: &[&[f64]], period: usize, stddev_period: usize) -> Option<us
 }
 
 fn rvi_impl<T: WindowValue>(data: &[T], period: usize, stddev_period: usize) -> Vec<T> {
-    let mut out = vec![T::default(); data.len()];
-    if period == 0 || stddev_period < 2 || period > data.len() || stddev_period > data.len() {
-        return out;
+    if !(1..=100_000).contains(&period)
+        || !(2..=100_000).contains(&stddev_period)
+        || period > data.len()
+        || stddev_period > data.len()
+    {
+        return vec![T::default(); data.len()];
     }
+    // Center each window on a price inside it so small moves survive a large price offset.
+    let mut out = super::risk::variance(data, stddev_period);
     let (mut up, mut down, mut count, mut last) = (0., 0., 0, 0);
     let beta = (period - 1) as f64 / period as f64;
-    let mut update = |i: usize, dev: f64| {
+    for (i, slot) in out.iter_mut().enumerate().skip(stddev_period - 1) {
+        let Some(variance) = (*slot).into() else {
+            continue;
+        };
+        let dev = variance.sqrt();
         if i != last + 1 {
             up = 0.;
             down = 0.;
@@ -262,27 +281,14 @@ fn rvi_impl<T: WindowValue>(data: &[T], period: usize, stddev_period: usize) -> 
             down = beta.mul_add(down, (1. - beta) * d);
         }
         if count >= period {
-            out[i] = T::from(if up + down == 0. {
+            *slot = T::from(if up + down == 0. {
                 50.
             } else {
                 100. * (up / (up + down))
             });
+        } else {
+            *slot = T::default();
         }
-    };
-    // Compute independent windows in parallel, then apply Wilder smoothing in input order.
-    if crate::utils::parallel_chunk_size(data.len(), stddev_period).is_some() {
-        let deviations = map_window_chunks(data, stddev_period, |_, prices, rows| {
-            super::stddev::for_each_mean_stddev(prices, stddev_period, |i, _, dev| {
-                rows[i + 1 - stddev_period] = T::from(dev);
-            });
-        });
-        for (i, value) in deviations.into_iter().enumerate().skip(stddev_period - 1) {
-            if let Some(dev) = value.into() {
-                update(i, dev);
-            }
-        }
-    } else {
-        super::stddev::for_each_mean_stddev(data, stddev_period, |i, _, dev| update(i, dev));
     }
 
     out
@@ -355,6 +361,7 @@ pub fn kvo_dense(
     signal: usize,
 ) -> Option<([Vec<f64>; 2], usize)> {
     if fast.min(slow).min(signal) < 2
+        || fast.max(slow).max(signal) > 100_000
         || fast.max(slow).max(signal) >= h.len()
         || !finite_window(&[h, l, c, v], fast.max(slow).max(signal) + 1)
     {
@@ -376,7 +383,11 @@ fn kvo_impl<T: WindowValue>(
     let n = h.len();
     let (mut line, mut trigger) = (vec![T::default(); n], vec![T::default(); n]);
     let warmup = fast.max(slow).max(signal);
-    if fast.min(slow).min(signal) < 2 || warmup >= n || [l.len(), c.len(), v.len()] != [n; 3] {
+    if fast.min(slow).min(signal) < 2
+        || fast.max(slow).max(signal) > 100_000
+        || warmup >= n
+        || [l.len(), c.len(), v.len()] != [n; 3]
+    {
         return (line, trigger);
     }
     let [a, b, s] = [fast, slow, signal].map(|p| {
@@ -452,6 +463,15 @@ mod tests {
             rogerssatchell(&x, &[Some(3.); 4], &[Some(0.5); 4], &x, 2, 0.),
             [None, Some(0.), Some(0.), Some(0.)]
         );
+    }
+
+    #[test]
+    fn rvi_preserves_small_price_changes_on_a_large_base() {
+        let prices: Vec<_> = (0..120)
+            .map(|i| Some(100. + ((i * 17) % 23) as f64 * 1e-8))
+            .collect();
+        let centered: Vec<_> = prices.iter().map(|v| v.map(|p| p - 100.)).collect();
+        assert_eq!(rvi(&prices, 14, 10), rvi(&centered, 14, 10));
     }
 
     #[test]
