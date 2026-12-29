@@ -2376,19 +2376,25 @@ penetration_candle!(cdldarkcloudcover, DarkCloudCover);
 penetration_candle!(cdleveningdojistar, EveningDojiStar);
 penetration_candle!(cdleveningstar, EveningStar);
 candle_expr!(cdlgapsidesidewhite, GapSideSideWhite);
+fn hikkake_series<const MODIFIED: bool>(inputs: &[Series]) -> PolarsResult<Series> {
+    with_candle_columns(inputs, |cols| {
+        const MISSING: i16 = i16::MIN;
+        let mut scores = vec![MISSING; cols[0].len()];
+        let validity = match core::write_hikkake_dense::<MODIFIED>(cols, &mut scores) {
+            Some(warmup) => warmup_mask(scores.len(), warmup),
+            None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
+        };
+        Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+    })
+}
+
 #[polars_expr(output_type=Int16)]
 fn cdlhikkake(inputs: &[Series]) -> PolarsResult<Series> {
-    with_candle_columns(inputs, |[o, h, l, c]| {
-        Int16Chunked::from_iter_options("".into(), core::cdlhikkake(o, h, l, c).into_iter())
-            .into_series()
-    })
+    hikkake_series::<false>(inputs)
 }
 #[polars_expr(output_type=Int16)]
 fn cdlhikkakemod(inputs: &[Series]) -> PolarsResult<Series> {
-    with_candle_columns(inputs, |[o, h, l, c]| {
-        Int16Chunked::from_iter_options("".into(), core::cdlhikkakemod(o, h, l, c).into_iter())
-            .into_series()
-    })
+    hikkake_series::<true>(inputs)
 }
 candle_expr!(cdlidentical3crows, IdenticalThreeCrows);
 candle_expr!(cdlkicking, Kicking);
