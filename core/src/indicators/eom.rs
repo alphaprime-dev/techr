@@ -69,7 +69,6 @@ fn eom_sma(
     let mut last_nonzero_end = 0;
     let mut previous = None;
     let mut same_count = 0;
-    let mut slot_index = 0;
     let mut end = 0usize;
 
     for (i, (value, result)) in values.zip(&mut result).enumerate() {
@@ -77,13 +76,15 @@ fn eom_sma(
             continue;
         }
         end += 1;
-        let slot = &mut window[slot_index];
-        slot_index += 1;
-        if slot_index == period {
-            slot_index = 0;
-        }
-        sum -= *slot;
-        *slot = value.unwrap_or(0.0);
+        let slot = (end - 1) % period;
+        let old = std::mem::take(&mut window[slot]);
+        sum = crate::utils::remaining_sum(
+            sum,
+            old,
+            last_nonzero_end <= end.saturating_sub(period),
+            || window.iter().copied(),
+        );
+        window[slot] = value.unwrap_or(0.0);
         if let Some(value) = value {
             sum += value;
             same_count = if Some(value) == previous {
@@ -105,9 +106,6 @@ fn eom_sma(
             sum = value * period as f64;
             *result = Some(value);
             continue;
-        }
-        if last_nonzero_end <= end.saturating_sub(period) {
-            sum = 0.0;
         }
         if end - valid_start >= period {
             *result = Some(sum / period as f64);
@@ -239,5 +237,25 @@ mod tests {
         let expected = [None, Some(2.0_f64.powi(55)), Some(1.0), Some(1.0)];
         assert_eq!(line, expected);
         assert_eq!(signal, expected);
+    }
+
+    #[test]
+    fn eom_preserves_a_small_move_after_a_flat_bar() {
+        let highs = [1., 2., 3., 3., 4.].map(Some);
+        let lows = [0., 1., 2., 2., 3.].map(Some);
+        let volumes = [1., 10., 5., 1., 1e30].map(Some);
+        assert_eq!(
+            eom_line(&highs, &lows, &volumes, 2, 1.)[4],
+            Some(0.5 / 1e30)
+        );
+    }
+
+    #[test]
+    fn eom_keeps_both_small_moves_after_a_large_move_expires() {
+        let highs = [1., 2., 3., 4.].map(Some);
+        let lows = [0., 1., 2., 3.].map(Some);
+        let volumes = [1., 1e-9, 1e8, 2e8].map(Some);
+        let line = eom_line(&highs, &lows, &volumes, 2, 1.);
+        assert_eq!(line[3], Some((1e-8 + 5e-9) / 2.));
     }
 }

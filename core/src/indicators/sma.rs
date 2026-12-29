@@ -9,6 +9,7 @@ pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     }
     let mut sum = 0.0;
     let mut run = 0;
+    let mut last_nonzero_end = 0;
     for (i, value) in data.iter().enumerate() {
         let Some(value) = value else {
             sum = 0.0;
@@ -16,10 +17,19 @@ pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
             continue;
         };
         run += 1;
+        if *value != 0. {
+            last_nonzero_end = i + 1;
+        }
         sum += value;
         if run >= period {
             result[i] = Some(sum / period as f64);
-            sum -= data[i + 1 - period].unwrap();
+            let start = i + 1 - period;
+            sum = crate::utils::remaining_sum(
+                sum,
+                data[start].unwrap(),
+                last_nonzero_end <= start + 1,
+                || data[start + 1..=i].iter().flatten().copied(),
+            );
         }
     }
     result
@@ -84,5 +94,12 @@ mod tests {
         let result = sma(&aligned, 2);
 
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn sma_clears_fractional_residue_in_zero_windows() {
+        let prices = [0.1, 0.2, 0., 0., 1e-30].map(Some);
+        assert_eq!(&sma(&prices, 2)[3..], &[Some(0.), Some(5e-31)]);
+        assert_eq!(sma(&[0.1, 0.2, 0., 1e-30].map(Some), 2)[3], Some(5e-31));
     }
 }

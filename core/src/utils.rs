@@ -1,5 +1,160 @@
 use std::collections::VecDeque;
 
+pub(crate) fn map_bars(len: usize, calc: impl Fn(usize) -> Option<f64> + Sync) -> Vec<Option<f64>> {
+    #[cfg(feature = "parallel")]
+    use rayon::prelude::*;
+    #[cfg(feature = "parallel")]
+    if len >= 32_768 && rayon::current_thread_index().is_none() && rayon::current_num_threads() > 1
+    {
+        const BLOCK: usize = 2048;
+        let mut out = vec![None; len];
+        out.par_chunks_mut(BLOCK)
+            .enumerate()
+            .for_each(|(block, rows)| {
+                let start = block * BLOCK;
+                for (i, row) in rows.iter_mut().enumerate() {
+                    *row = calc(start + i);
+                }
+            });
+        return out;
+    }
+    (0..len).map(calc).collect()
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn parallel_chunk_size(len: usize, alignment: usize) -> Option<usize> {
+    // Keep small jobs and nested calls local, and bound duplicated warm-up work.
+    if len < 32_768
+        || alignment > len / 8
+        || rayon::current_thread_index().is_some()
+        || rayon::current_num_threads() == 1
+    {
+        return None;
+    }
+    Some(len.div_ceil(32).max(2048).next_multiple_of(alignment))
+}
+
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn parallel_chunk_size(_: usize, _: usize) -> Option<usize> {
+    None
+}
+
+// Accept independently seeded chunks only when each running sum matches the
+// next seed bit for bit. Callers replay in input order on a mismatch.
+pub(crate) fn verified_chunks(
+    len: usize,
+    period: usize,
+    warmup: usize,
+    seed: impl Fn(usize) -> f64 + Sync,
+    compute: impl Fn(usize, &mut [f64]) -> Option<f64> + Sync,
+) -> Option<Vec<f64>> {
+    #[cfg(feature = "parallel")]
+    use rayon::prelude::*;
+    let rows = len.checked_sub(warmup)?;
+    let chunk = parallel_chunk_size(rows, period)?;
+    let checked = |start, out: &mut [f64]| {
+        let carry = compute(start, out)?;
+        let end = start + out.len();
+        (end == rows || carry.to_bits() == seed(end).to_bits()).then_some(())
+    };
+    // Sample across the input before scheduling work. A flat prefix can
+    // hide rounding drift, so every actual chunk boundary is still checked.
+    let mut probe = [0.; 32];
+    let last = rows.checked_sub(probe.len() + 1)?;
+    for start in [0, last / 3, last * 2 / 3, last] {
+        checked(start, &mut probe)?;
+    }
+    let mut out = vec![0.; len];
+    #[cfg(feature = "parallel")]
+    let chunks = out[warmup..].par_chunks_mut(chunk);
+    #[cfg(not(feature = "parallel"))]
+    let chunks = out[warmup..].chunks_mut(chunk);
+    chunks
+        .enumerate()
+        .try_for_each(|(i, dst)| checked(i * chunk, dst))?;
+    Some(out)
+}
+
+// Removing a dominant term can amplify rounding errors over successive drops.
+// Rebuild from the remaining terms when the outgoing value outweighs them.
+#[inline]
+pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
+    sum: f64,
+    old: f64,
+    empty: bool,
+    remaining: impl FnOnce() -> I,
+) -> f64 {
+    if empty {
+        return 0.;
+    }
+    let rest = sum - old;
+    let threshold = old.abs();
+    if rest.abs() < threshold {
+        let mut rebuilt = 0.;
+        let mut magnitude = 0.;
+        for value in remaining() {
+            // Opposing signed values can cancel on every bar (e.g. Qstick).
+            // Stop as soon as the outgoing value no longer dominates.
+            magnitude += value.abs();
+            if magnitude >= threshold {
+                return rest;
+            }
+            rebuilt += value;
+        }
+        return rebuilt;
+    }
+    rest
+}
+
+pub(crate) fn remaining_movement<T: Copy + Into<Option<f64>>>(
+    total: f64,
+    first: f64,
+    prices: &[T],
+    flat: bool,
+) -> f64 {
+    remaining_sum(
+        total,
+        (prices[0].into().unwrap() - first).abs(),
+        flat,
+        || {
+            prices
+                .windows(2)
+                .map(|p| (p[1].into().unwrap() - p[0].into().unwrap()).abs())
+        },
+    )
+}
+
+pub(crate) fn parallel_rolling_sum(
+    len: usize,
+    period: usize,
+    warmup: usize,
+    value: impl Fn(usize) -> f64 + Sync,
+    project: impl Fn(usize, f64) -> Option<f64> + Sync,
+) -> Option<Vec<f64>> {
+    let seed = |start: usize| (start..start + period - 1).fold(0., |sum, i| sum + value(i));
+    verified_chunks(len, period, warmup, seed, |start, out| {
+        let mut sum = seed(start);
+        let mut zeros = (start..start + period - 1)
+            .rev()
+            .take_while(|&i| value(i) == 0.)
+            .count();
+        for (j, slot) in out.iter_mut().enumerate() {
+            let i = start + j;
+            let next = value(i + period - 1);
+            sum += next;
+            zeros = if next == 0. { zeros + 1 } else { 0 };
+            if !sum.is_finite() {
+                return None;
+            }
+            *slot = project(i + warmup, sum)?;
+            sum = remaining_sum(sum, value(i), zeros >= period - 1, || {
+                (i + 1..i + period).map(&value)
+            });
+        }
+        Some(sum)
+    })
+}
+
 pub fn round_scalar(value: f64, decimal_places: u32) -> f64 {
     let factor = 10.0f64.powi(decimal_places as i32);
     (value * factor).round() / factor
@@ -282,14 +437,31 @@ pub(crate) fn sum_window_batch(
     totals
 }
 
-fn for_each_valid_run(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usize, &[f64])) {
+pub(crate) fn for_each_finite_run(
+    data: &[Option<f64>],
+    period: usize,
+    visit: impl FnMut(usize, &[f64]),
+) {
+    for_each_run(data, period, |v| !v.is_some_and(f64::is_finite), visit);
+}
+
+fn for_each_valid_run(data: &[Option<f64>], period: usize, visit: impl FnMut(usize, &[f64])) {
+    for_each_run(data, period, Option::is_none, visit);
+}
+
+fn for_each_run(
+    data: &[Option<f64>],
+    period: usize,
+    gap: impl Fn(&Option<f64>) -> bool,
+    mut visit: impl FnMut(usize, &[f64]),
+) {
     if period == 0 || period > data.len() {
         return;
     }
 
     let mut offset = 0;
     let mut values = Vec::new();
-    for run in data.split(Option::is_none) {
+    for run in data.split(gap) {
         if run.len() >= period {
             values.clear();
             values.extend(run.iter().map(|value| value.unwrap()));

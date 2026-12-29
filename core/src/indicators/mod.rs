@@ -1,18 +1,25 @@
 mod ad;
+mod adr;
 mod adx;
 mod adxr;
+mod alma;
+mod ao;
+mod apo;
 mod aroon;
 mod aroonosc;
 mod atr;
 mod bband;
+mod bop;
 mod cci;
 mod chop;
 mod cmf;
+mod cmo;
 mod co;
 mod cv;
 mod dema;
 mod disparity;
 mod dmi;
+mod dpo;
 mod efi;
 mod ema;
 mod env;
@@ -20,9 +27,16 @@ mod eom;
 mod erbear;
 mod erbull;
 mod hma;
+mod ibs;
 mod ichimoku;
+mod imi;
+mod kama;
 mod kc;
+mod linearreg;
+mod ma;
 mod macd;
+mod mama;
+mod marketfi;
 mod massi;
 mod mfi;
 mod mom;
@@ -35,39 +49,54 @@ mod psar;
 mod psl;
 mod pvi;
 mod pvo;
+mod pvt;
 mod roc;
 mod rsi;
+mod rvol;
 mod sma;
 mod sonar;
+mod ssf;
 mod stddev;
 mod stochf;
 mod stochrsi;
 mod stochs;
 mod supertrend;
+mod t3;
 mod tema;
+mod trima;
 mod trix;
+mod tsi;
 mod ultosc;
+mod vidya;
 mod vr;
 mod vwap;
 mod vwma;
+mod wad;
 mod willr;
 mod wma;
 
 pub use ad::*;
+pub use adr::*;
 pub use adx::*;
 pub use adxr::*;
+pub use alma::*;
+pub use ao::*;
+pub use apo::*;
 pub use aroon::*;
 pub use aroonosc::*;
 pub use atr::*;
 pub use bband::*;
+pub use bop::*;
 pub use cci::*;
 pub use chop::*;
 pub use cmf::*;
+pub use cmo::*;
 pub use co::*;
 pub use cv::*;
 pub use dema::*;
 pub use disparity::*;
 pub use dmi::*;
+pub use dpo::*;
 pub use efi::*;
 pub use ema::*;
 pub use env::*;
@@ -75,9 +104,16 @@ pub use eom::*;
 pub use erbear::*;
 pub use erbull::*;
 pub use hma::*;
+pub use ibs::*;
 pub use ichimoku::*;
+pub use imi::*;
+pub use kama::*;
 pub use kc::*;
+pub use linearreg::*;
+pub use ma::MaType;
 pub use macd::*;
+pub use mama::*;
+pub use marketfi::*;
 pub use massi::*;
 pub use mfi::*;
 pub use mom::*;
@@ -90,20 +126,426 @@ pub use psar::*;
 pub use psl::*;
 pub use pvi::*;
 pub use pvo::*;
+pub use pvt::*;
 pub use roc::*;
 pub use rsi::*;
+pub use rvol::*;
 pub use sma::*;
 pub use sonar::*;
+pub use ssf::*;
 pub use stddev::*;
 pub use stochf::*;
 pub use stochrsi::*;
 pub use stochs::*;
 pub use supertrend::*;
+pub use t3::*;
 pub use tema::*;
+pub use trima::*;
 pub use trix::*;
+pub use tsi::*;
 pub use ultosc::*;
 pub use vr::*;
 pub use vwap::*;
 pub use vwma::*;
+pub use wad::*;
 pub use willr::*;
 pub use wma::*;
+
+/// A gap-free price slice. Filter methods return values and the number of leading slots to mask.
+pub struct FinitePrices<'a>(&'a [f64]);
+
+impl<'a> FinitePrices<'a> {
+    /// Borrow a price series only when every value is finite.
+    pub fn new(data: &'a [f64]) -> Option<Self> {
+        data.iter()
+            .fold(true, |ok, x| ok & x.is_finite())
+            .then_some(Self(data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn indicators_match_talib_on_daily_prices() {
+        for symbol in ["TSLA", "005930"] {
+            // Given
+            let path = format!("../data/{symbol}.json");
+            let [o, h, l, c, v] =
+                ["o", "h", "l", "c", "v"].map(|key| load_data_nullable(&path, key));
+            // When
+            let (main, following) = mama(&c, 0.5, 0.05);
+            // Then
+            for (name, values) in [
+                ("alma", alma(&c, 9, 6.0, 0.85)),
+                ("zlema", zlema(&c, 30)),
+                ("rma", rma(&c, 30)),
+                ("ssf", ssf(&c, 10)),
+                ("dpo", dpo(&c, 20)),
+                ("tsi", tsi(&c, 25, 13)),
+                ("cmou", cmou(&c, 14)),
+                ("linearreg_angle", linearreg_angle(&c, 14)),
+                ("linearreg_intercept", linearreg_intercept(&c, 14)),
+                ("marketfi", marketfi(&h, &l, &v)),
+                ("ao", ao(&h, &l, 5, 34)),
+                ("ac", ac(&h, &l, 5, 34, 5)),
+                ("er", er(&c, 10)),
+                ("imi", imi(&o, &c, 14)),
+                ("qstick", qstick(&o, &c, 10)),
+                ("adr", adr(&h, &l, 14)),
+                ("rvol", rvol(&v, 20)),
+                ("pvt", pvt(&c, &v)),
+                ("ibs", ibs(&h, &l, &c)),
+                ("wad", wad(&h, &l, &c)),
+                ("apo", apo(&c, 12, 26)),
+                ("bop", bop(&o, &h, &l, &c)),
+                ("cmo", cmo(&c, 14)),
+                ("kama", kama(&c, 30)),
+                ("trima", trima(&c, 30)),
+                ("t3", t3(&c, 5, 0.7)),
+                ("linearreg", linearreg(&c, 14)),
+                ("linearreg_slope", linearreg_slope(&c, 14)),
+                ("tsf", tsf(&c, 14)),
+                ("mama", main),
+                ("fama", following),
+            ] {
+                assert_indicator(name, symbol, &values);
+            }
+        }
+    }
+
+    fn assert_window_restart(
+        first: usize,
+        expected: f64,
+        calculate: impl Fn(&[Option<f64>]) -> Vec<Option<f64>>,
+    ) {
+        for gap in [None, Some(f64::NAN)] {
+            let run = [1., 2., 4., 5.].map(Some);
+            let prices = [&run[..], &[gap], &run].concat();
+            assert_eq!(calculate(&prices[..first]), vec![None; first]);
+            let values = calculate(&prices);
+            assert_eq!(calculate(&prices[..=first]), values[..=first]);
+            assert!(values[..first].iter().all(Option::is_none));
+            assert!((values[first].unwrap() - expected).abs() < 1e-12);
+            assert_eq!(values[4], None);
+            assert_eq!(values[..4], values[5..]);
+        }
+    }
+
+    #[test]
+    fn alma_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2.274068619061197, |p| alma(p, 3, 3., 0.5));
+    }
+
+    #[test]
+    fn cmou_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 100., |p| cmou(p, 2));
+    }
+
+    #[test]
+    fn linearreg_angle_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1.5_f64.atan().to_degrees(), |p| linearreg_angle(p, 3));
+    }
+
+    #[test]
+    fn linearreg_intercept_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 5. / 6., |p| linearreg_intercept(p, 3));
+    }
+
+    #[test]
+    fn dpo_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, -2., |p| dpo(p, 2));
+    }
+
+    #[test]
+    fn cmo_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 100., |p| cmo(p, 2));
+    }
+
+    #[test]
+    fn kama_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2. + 8. / 9., |p| kama(p, 2));
+    }
+
+    #[test]
+    fn linearreg_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 23. / 6., |p| linearreg(p, 3));
+    }
+
+    #[test]
+    fn linearreg_slope_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1.5, |p| linearreg_slope(p, 3));
+    }
+
+    #[test]
+    fn tsf_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 16. / 3., |p| tsf(p, 3));
+    }
+
+    #[test]
+    fn trima_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2.25, |p| trima(p, 3));
+    }
+
+    #[test]
+    fn ao_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 2. / 3., |p| ao(p, p, 2, 3));
+    }
+
+    #[test]
+    fn ac_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(3, 1. / 12., |p| ac(p, p, 2, 3, 2));
+    }
+
+    #[test]
+    fn er_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 1., |p| er(p, 2));
+    }
+
+    #[test]
+    fn imi_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, 100., |p| imi(&[Some(1.); 9][..p.len()], p, 2));
+    }
+
+    #[test]
+    fn adr_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, 0.5, |p| adr(p, &[Some(1.); 9][..p.len()], 2));
+    }
+
+    #[test]
+    fn qstick_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(1, -0.5, |p| qstick(p, &[Some(1.); 9][..p.len()], 2));
+    }
+
+    #[test]
+    fn rvol_restarts_after_missing_or_nonfinite_input() {
+        assert_window_restart(2, 8. / 3., |p| rvol(p, 2));
+    }
+
+    fn prices_with_gaps_during_and_after_warmup() -> Vec<Option<f64>> {
+        let mut prices: Vec<_> = (1..=8).map(|i| Some(i as f64)).collect();
+        prices.insert(1, None);
+        prices.insert(8, None);
+        prices
+    }
+
+    #[test]
+    fn apo_skips_gaps_during_and_after_warmup() {
+        let oscillator = apo(&prices_with_gaps_during_and_after_warmup(), 2, 3);
+        assert_eq!(&oscillator[..4], &[None, None, None, Some(0.5)]);
+        assert_eq!(&oscillator[8..], &[None, Some(0.5)]);
+    }
+
+    #[test]
+    fn t3_skips_gaps_during_and_after_warmup() {
+        let average = t3(&prices_with_gaps_during_and_after_warmup(), 2, 0.);
+        assert_eq!(&average[..7], &[None; 7]);
+        assert_eq!(&average[7..], &[Some(5.5), None, Some(6.5)]);
+    }
+
+    #[test]
+    fn mama_applies_the_fixed_gain_to_the_first_eligible_impulse() {
+        let mut prices = [Some(0.); 33];
+        prices[32] = Some(8.);
+        assert_eq!(mama(&prices, 0.5, 0.5).0[32], Some(4.));
+    }
+
+    #[test]
+    fn fama_follows_the_first_mama_impulse_at_half_the_gain() {
+        let mut prices = [Some(0.); 33];
+        prices[32] = Some(8.);
+        assert_eq!(mama(&prices, 0.5, 0.5).1[32], Some(1.));
+    }
+
+    #[test]
+    fn mama_and_fama_need_33_consecutive_prices_after_a_gap() {
+        // Given
+        let mut prices = [Some(10.0); 67];
+        prices[33] = Some(f64::NAN);
+        // When
+        let (main, following) = mama(&prices, 0.5, 0.05);
+        // Then
+        for values in [main, following] {
+            assert!(values[32].is_some());
+            assert_eq!(values[33], None);
+            assert_eq!(values[..33], values[34..]);
+            assert_eq!(&values[..32], &[None; 32]);
+        }
+    }
+
+    #[test]
+    fn cmo_preserves_zero_and_retains_the_direction_of_small_changes() {
+        // Given
+        let mut prices = [Some(10.0); 64];
+        prices[3] = Some(11.0);
+        // When
+        let momentum = cmo(&prices, 2);
+        // Then
+        assert_eq!(momentum[2], Some(0.0));
+        assert!((momentum[63].unwrap() + 100.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bop_returns_zero_for_a_flat_bar_and_none_for_a_gap() {
+        let bars = [Some(1.0), None, Some(1.0)];
+        let power = bop(&bars, &bars, &bars, &bars);
+        assert_eq!(power, [Some(0.0), None, Some(0.0)]);
+    }
+
+    #[test]
+    fn kama_recovers_zero_volatility_after_decimal_prices_flatten() {
+        // Given
+        let prices = [1.0, 2.7, 1.3, 1.3, 1.3].map(Some);
+        // When
+        let values = kama(&prices, 2);
+        // Then
+        assert!((values[4].unwrap() - 1.7255839777771604).abs() < 1e-12);
+    }
+
+    #[test]
+    fn one_period_averages_keep_finite_prices_and_gaps() {
+        let prices = [Some(2.0), None, Some(f64::NAN), Some(0.0)];
+        let expected = [Some(2.0), None, None, Some(0.0)];
+        assert_eq!(rma(&prices, 1), expected);
+        assert_eq!(zlema(&prices, 1), expected);
+        assert_eq!(ssf(&prices, 1), expected);
+        assert_eq!(alma(&prices, 1, 6.0, 0.85), expected);
+        assert_eq!(kama(&prices, 1), expected);
+        assert_eq!(t3(&prices, 1, 0.7), expected);
+        assert_eq!(trima(&prices, 1), expected);
+    }
+
+    #[test]
+    fn pvt_keeps_the_total_without_bridging_missing_closes() {
+        let prices = [
+            Some(1.),
+            Some(2.),
+            None,
+            Some(4.),
+            Some(2.),
+            Some(0.),
+            Some(5.),
+        ];
+        assert_eq!(
+            pvt(&prices, &[Some(10.); 7]),
+            [
+                Some(0.),
+                Some(10.),
+                None,
+                Some(10.),
+                Some(5.),
+                Some(-5.),
+                Some(-5.)
+            ]
+        );
+    }
+
+    #[test]
+    fn wad_keeps_the_total_without_bridging_missing_closes() {
+        let prices = [Some(1.), Some(2.), None, Some(4.), Some(2.)];
+        assert_eq!(
+            wad(&prices, &prices, &prices),
+            [Some(0.), Some(1.), None, Some(1.), Some(-1.)]
+        );
+    }
+
+    #[test]
+    fn ibs_distinguishes_flat_bars_from_missing_prices_and_closes_at_the_low() {
+        let high = [Some(1.), None, Some(2.)];
+        let low = [Some(1.); 3];
+        assert_eq!(ibs(&high, &low, &low), [Some(0.5), None, Some(0.)]);
+    }
+
+    #[test]
+    fn flat_bars_have_neutral_momentum_and_zero_average_volume_is_unavailable() {
+        let flat = [Some(2.0); 3];
+        let volumes = [Some(0.0), Some(0.0), Some(3.0), Some(0.0)];
+        assert_eq!(imi(&flat, &flat, 2), [None, Some(50.0), Some(50.0)]);
+        assert_eq!(er(&flat, 2), [None, None, Some(1.0)]);
+        assert_eq!(rvol(&volumes, 2), [None, None, None, Some(0.0)]);
+    }
+
+    const PRICES_WITH_GAP: [Option<f64>; 7] = [
+        Some(1.),
+        Some(2.),
+        Some(3.),
+        Some(4.),
+        None,
+        Some(5.),
+        Some(6.),
+    ];
+
+    #[test]
+    fn rma_resumes_with_the_previous_average_after_a_gap() {
+        assert_eq!(
+            rma(&PRICES_WITH_GAP, 2),
+            [
+                None,
+                Some(1.5),
+                Some(2.25),
+                Some(3.125),
+                None,
+                Some(4.0625),
+                Some(5.03125)
+            ]
+        );
+    }
+
+    #[test]
+    fn zlema_waits_for_the_lagged_price_after_a_gap() {
+        assert_eq!(
+            zlema(&PRICES_WITH_GAP, 3),
+            [None, None, None, Some(4.), None, None, Some(5.5)]
+        );
+    }
+
+    #[test]
+    fn tsi_waits_for_a_complete_change_after_a_gap() {
+        assert_eq!(
+            tsi(&PRICES_WITH_GAP, 2, 2),
+            [None, None, None, Some(100.), None, None, Some(100.)]
+        );
+    }
+
+    #[test]
+    fn ssf_restarts_after_a_gap_even_for_short_periods() {
+        let mut prices = [Some(5.0); 9];
+        prices[4] = None;
+        let values = ssf(&prices, 2);
+        assert_eq!(&values[..3], &[None; 3]);
+        assert!((values[3].unwrap() - 5.0).abs() < 1e-12);
+        assert_eq!(values[4], None);
+        assert_eq!(values[..4], values[5..]);
+    }
+
+    #[test]
+    fn tsi_and_cmou_return_zero_for_flat_prices() {
+        let flat = [Some(1.0); 4];
+        assert_eq!(tsi(&flat, 2, 2), [None, None, None, Some(0.0)]);
+        assert_eq!(cmou(&flat, 2), [None, None, Some(0.0), Some(0.0)]);
+    }
+
+    #[test]
+    fn marketfi_distinguishes_zero_volume_from_missing_or_nonfinite_volume() {
+        let flat = [Some(1.0); 4];
+        let volumes = [Some(0.0), None, Some(2.0), Some(f64::INFINITY)];
+        assert_eq!(
+            marketfi(&flat, &[Some(0.0); 4], &volumes),
+            [Some(0.0), None, Some(0.5), None]
+        );
+    }
+
+    #[test]
+    fn tsi_returns_to_zero_after_a_single_rise_and_a_long_flat_stretch() {
+        // Given
+        let mut prices = vec![Some(2.0); 1501];
+        prices[0] = Some(1.0);
+        // When
+        let strength = tsi(&prices, 2, 4);
+        // Then
+        assert_eq!(strength[1388], Some(100.0));
+        assert!(strength[1389..].iter().all(|v| *v == Some(0.0)));
+    }
+}
