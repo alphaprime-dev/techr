@@ -9,13 +9,13 @@ pub(super) fn write<O: Score>(out: &mut [O], bars: impl Fn(usize) -> Bar + Sync)
         7,
         || [Recent(1)],
         |x, p, a, [r]| {
-            let up = p.bottom() > a.top() && x.bottom() > a.top();
-            let down = p.top() < a.bottom() && x.top() < a.bottom();
+            if !(p.white() & x.white()) {
+                return 0;
+            }
+            let up = p.o > a.top() && x.o > a.top();
+            let down = p.c < a.bottom() && x.c < a.bottom();
             signal(
-                p.white() & x.white()
-                    && (up || down)
-                    && near(x.body(), p.body(), 0.2 * r)
-                    && near(x.o, p.o, 0.05 * r),
+                (up || down) && near(x.body(), p.body(), 0.2 * r) && near(x.o, p.o, 0.05 * r),
                 if up { 100 } else { -100 },
             )
         },

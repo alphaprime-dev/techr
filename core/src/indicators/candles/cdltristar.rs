@@ -11,9 +11,12 @@ pub(super) fn write<O: Score>(out: &mut [O], bars: impl Fn(usize) -> Bar + Sync)
         |x, p, a, [r]| {
             let limit = 0.1 * r;
             let dojis = (a.body() <= limit) & (p.body() <= limit) & (x.body() <= limit);
+            if !dojis {
+                return 0;
+            }
             let up = p.bottom() > a.top() && x.top() < p.top();
             let down = p.top() < a.bottom() && x.bottom() > p.bottom();
-            signal(dojis && (up || down), if up { -100 } else { 100 })
+            signal(up || down, if up { -100 } else { 100 })
         },
     )
 }

@@ -278,10 +278,6 @@ struct Bar {
 }
 impl Bar {
     fn is_finite(self) -> bool {
-        // A finite sum guarantees four finite inputs. Check each price on overflow.
-        if ((self.o + self.h) + (self.l + self.c)).is_finite() {
-            return true;
-        }
         (self.o.abs() <= f64::MAX)
             & (self.h.abs() <= f64::MAX)
             & (self.l.abs() <= f64::MAX)
