@@ -10,39 +10,6 @@ from .types import IntoExpr
 
 LIB = Path(__file__).resolve().parent
 
-_CANDLE_NAMES = (
-    "cdl3outside",
-    "cdlbelthold",
-    "cdlclosingmarubozu",
-    "cdldoji",
-    "cdldojistar",
-    "cdldragonflydoji",
-    "cdlengulfing",
-    "cdlgravestonedoji",
-    "cdlhammer",
-    "cdlhangingman",
-    "cdlharami",
-    "cdlharamicross",
-    "cdlhighwave",
-    "cdlhomingpigeon",
-    "cdlinneck",
-    "cdlinvertedhammer",
-    "cdllongleggeddoji",
-    "cdllongline",
-    "cdlmarubozu",
-    "cdlmatchinglow",
-    "cdlonneck",
-    "cdlpiercing",
-    "cdlrickshawman",
-    "cdlshootingstar",
-    "cdlshortline",
-    "cdlspinningtop",
-    "cdlsticksandwich",
-    "cdltakuri",
-    "cdlthrusting",
-    "cdlxsidegap3methods",
-)
-
 __all__ = [
     "ac",
     "accbands",
@@ -69,7 +36,6 @@ __all__ = [
     "candle_patterns",
     "cci",
     "cci_line",
-    *_CANDLE_NAMES,
     "cci_signal",
     "ce",
     "cg",
@@ -579,7 +545,10 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
 def candle_patterns(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> list[pl.Expr]:
-    """Return Int8 candlestick scores named by lowercase TA-Lib function.
+    """Return candlestick scores named by lowercase TA-Lib function.
+
+    Hikkake and modified Hikkake use Int16 for ±200 confirmations.
+    All other patterns use Int8.
 
     Cast to Int32 before summing across columns to avoid Int8 overflow.
     Use `ignore_nulls=False` to preserve warm-up and gap nulls.
@@ -595,21 +564,38 @@ def candle_patterns(
     if all(type(column) is str for column in columns):
         # Keep cached aliases independent of changes to the returned list.
         return list(_named_candles(*columns))
-    return [_candle(name, *columns).alias(name) for name in _CANDLE_NAMES]
+    return [fn(*columns).alias(fn.__name__) for fn in _CANDLE_FUNCTIONS]
 
 
 @lru_cache(maxsize=4)
 def _named_candles(*columns: IntoExpr) -> tuple[pl.Expr, ...]:
-    return tuple(_candle(name, *columns).alias(name) for name in _CANDLE_NAMES)
+    return tuple(fn(*columns).alias(fn.__name__) for fn in _CANDLE_FUNCTIONS)
 
 
-@lru_cache(maxsize=128)
-def _candle_columns(name: str, open: str, high: str, low: str, close: str) -> pl.Expr:
-    return _register(name, [open, high, low, close], {})
+def _candle_expr(
+    name: str,
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    penetration: float | None,
+) -> pl.Expr:
+    if penetration is not None and not 0 <= penetration <= 3e37:
+        raise ValueError("penetration must be between 0 and 3e37")
+    kwargs = {} if penetration is None else {"penetration": penetration}
+    return _register(name, [open, high, low, close], kwargs)
+
+
+_candle_columns = lru_cache(maxsize=128)(_candle_expr)
 
 
 def _candle(
-    name: str, open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+    name: str,
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    penetration: float | None = None,
 ) -> pl.Expr:
     # Reuse column-only expressions without retaining user Series or expression trees.
     if (
@@ -618,8 +604,260 @@ def _candle(
         and type(low) is str
         and type(close) is str
     ):
-        return _candle_columns(name, open, high, low, close)
-    return _register(name, [open, high, low, close], {})
+        return _candle_columns(name, open, high, low, close, penetration)
+    return _candle_expr(name, open, high, low, close, penetration)
+
+
+def cdl2crows(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score two bearish crows closing back into a long bullish body (−100)."""
+    return _candle("cdl2crows", open, high, low, close)
+
+
+def cdl3blackcrows(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score three declining bearish candles with short lower shadows (−100)."""
+    return _candle("cdl3blackcrows", open, high, low, close)
+
+
+def cdl3inside(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a harami confirmed beyond the first open (±100)."""
+    return _candle("cdl3inside", open, high, low, close)
+
+
+def cdl3linestrike(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a reversal candle engulfing three like-colored candles in the original direction (±100)."""
+    return _candle("cdl3linestrike", open, high, low, close)
+
+
+def cdl3starsinsouth(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score three shrinking bearish candles with a final inside marubozu (+100)."""
+    return _candle("cdl3starsinsouth", open, high, low, close)
+
+
+def cdl3whitesoldiers(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score three advancing bullish candles with short upper shadows (+100)."""
+    return _candle("cdl3whitesoldiers", open, high, low, close)
+
+
+def cdlabandonedbaby(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.3,
+) -> pl.Expr:
+    """Score an isolated doji between opposing candles using the required body penetration (±100)."""
+    return _candle("cdlabandonedbaby", open, high, low, close, penetration)
+
+
+def cdladvanceblock(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a weakening three-candle advance (−100)."""
+    return _candle("cdladvanceblock", open, high, low, close)
+
+
+def cdlbreakaway(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a five-bar reversal closing inside the initial gap (±100)."""
+    return _candle("cdlbreakaway", open, high, low, close)
+
+
+def cdlconcealbabyswall(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score four bearish candles ending in a concealed swallow (+100)."""
+    return _candle("cdlconcealbabyswall", open, high, low, close)
+
+
+def cdlcounterattack(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score two long opposing bodies closing at nearly the same price (±100)."""
+    return _candle("cdlcounterattack", open, high, low, close)
+
+
+def cdldarkcloudcover(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.5,
+) -> pl.Expr:
+    """Score a bearish gap reversal penetrating a long bullish body (−100)."""
+    return _candle("cdldarkcloudcover", open, high, low, close, penetration)
+
+
+def cdleveningdojistar(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.3,
+) -> pl.Expr:
+    """Score a gapped doji followed by a bearish reversal (−100)."""
+    return _candle("cdleveningdojistar", open, high, low, close, penetration)
+
+
+def cdleveningstar(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.3,
+) -> pl.Expr:
+    """Score a gapped short body followed by a bearish reversal (−100)."""
+    return _candle("cdleveningstar", open, high, low, close, penetration)
+
+
+def cdlgapsidesidewhite(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score two similar bullish candles after a gap in the gap direction (±100)."""
+    return _candle("cdlgapsidesidewhite", open, high, low, close)
+
+
+def cdlhikkake(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score an inside-bar breakout (±100) and its first confirmation within three bars (±200)."""
+    return _candle("cdlhikkake", open, high, low, close)
+
+
+def cdlhikkakemod(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a nested inside-bar breakout (±100) and its first confirmation within three bars (±200)."""
+    return _candle("cdlhikkakemod", open, high, low, close)
+
+
+def cdlidentical3crows(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score three declining bearish bodies opening near preceding closes (−100)."""
+    return _candle("cdlidentical3crows", open, high, low, close)
+
+
+def cdlkicking(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score opposing marubozu separated by a gap in the second candle's direction (±100)."""
+    return _candle("cdlkicking", open, high, low, close)
+
+
+def cdlkickingbylength(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score opposing gapped marubozu in the longer candle's direction (±100)."""
+    return _candle("cdlkickingbylength", open, high, low, close)
+
+
+def cdlladderbottom(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a bullish breakout after four bearish candles (+100)."""
+    return _candle("cdlladderbottom", open, high, low, close)
+
+
+def cdlmathold(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.5,
+) -> pl.Expr:
+    """Score a bullish continuation after a three-candle pullback (+100)."""
+    return _candle("cdlmathold", open, high, low, close, penetration)
+
+
+def cdlmorningdojistar(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.3,
+) -> pl.Expr:
+    """Score a gapped doji followed by a bullish reversal (+100)."""
+    return _candle("cdlmorningdojistar", open, high, low, close, penetration)
+
+
+def cdlmorningstar(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    penetration: float = 0.3,
+) -> pl.Expr:
+    """Score a gapped short body followed by a bullish reversal (+100)."""
+    return _candle("cdlmorningstar", open, high, low, close, penetration)
+
+
+def cdlrisefall3methods(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a long candle resuming the first candle's trend after three short bodies (±100)."""
+    return _candle("cdlrisefall3methods", open, high, low, close)
+
+
+def cdlseparatinglines(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score opposite-colored candles with nearly equal opens in the second candle's direction (±100)."""
+    return _candle("cdlseparatinglines", open, high, low, close)
+
+
+def cdlstalledpattern(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a short bullish body stalling a two-candle advance (−100)."""
+    return _candle("cdlstalledpattern", open, high, low, close)
+
+
+def cdltasukigap(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a partial gap fill in the direction of the preceding candle (±100)."""
+    return _candle("cdltasukigap", open, high, low, close)
+
+
+def cdltristar(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score three doji with a gapped middle body in the reversal direction (±100)."""
+    return _candle("cdltristar", open, high, low, close)
+
+
+def cdlunique3river(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score a bullish close after a bearish candle makes a lower low and higher close (+100)."""
+    return _candle("cdlunique3river", open, high, low, close)
+
+
+def cdlupsidegap2crows(
+    open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
+) -> pl.Expr:
+    """Score two bearish crows remaining above the preceding bullish body (−100)."""
+    return _candle("cdlupsidegap2crows", open, high, low, close)
 
 
 def cdl3outside(
@@ -2418,3 +2656,69 @@ def vr(close: IntoExpr, volume: IntoExpr, *, period: int) -> pl.Expr:
 
 def willr(high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int) -> pl.Expr:
     return _register("willr", [high, low, close], {"period": period})
+
+
+_CANDLE_FUNCTIONS = (
+    cdl3outside,
+    cdlbelthold,
+    cdlclosingmarubozu,
+    cdldoji,
+    cdldojistar,
+    cdldragonflydoji,
+    cdlengulfing,
+    cdlgravestonedoji,
+    cdlhammer,
+    cdlhangingman,
+    cdlharami,
+    cdlharamicross,
+    cdlhighwave,
+    cdlhomingpigeon,
+    cdlinneck,
+    cdlinvertedhammer,
+    cdllongleggeddoji,
+    cdllongline,
+    cdlmarubozu,
+    cdlmatchinglow,
+    cdlonneck,
+    cdlpiercing,
+    cdlrickshawman,
+    cdlshootingstar,
+    cdlshortline,
+    cdlspinningtop,
+    cdlsticksandwich,
+    cdltakuri,
+    cdlthrusting,
+    cdlxsidegap3methods,
+    cdl2crows,
+    cdl3blackcrows,
+    cdl3inside,
+    cdl3linestrike,
+    cdl3starsinsouth,
+    cdl3whitesoldiers,
+    cdlabandonedbaby,
+    cdladvanceblock,
+    cdlbreakaway,
+    cdlconcealbabyswall,
+    cdlcounterattack,
+    cdldarkcloudcover,
+    cdleveningdojistar,
+    cdleveningstar,
+    cdlgapsidesidewhite,
+    cdlhikkake,
+    cdlhikkakemod,
+    cdlidentical3crows,
+    cdlkicking,
+    cdlkickingbylength,
+    cdlladderbottom,
+    cdlmathold,
+    cdlmorningdojistar,
+    cdlmorningstar,
+    cdlrisefall3methods,
+    cdlseparatinglines,
+    cdlstalledpattern,
+    cdltasukigap,
+    cdltristar,
+    cdlunique3river,
+    cdlupsidegap2crows,
+)
+__all__.extend(fn.__name__ for fn in _CANDLE_FUNCTIONS)

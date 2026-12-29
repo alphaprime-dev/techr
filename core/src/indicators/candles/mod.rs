@@ -1,8 +1,8 @@
 macro_rules! patterns {
-    ($($(#[doc = $doc:literal])+ $name:ident => $variant:ident,)+) => {
+    ($($(#[doc = $doc:literal])+ $name:ident => $variant:ident $(($arg:ident: $ty:ty))?,)+) => {
         /// Candlestick patterns scored on aligned open, high, low and close columns.
         #[derive(Clone, Copy)]
-        pub enum CandlePattern { $( $(#[doc = $doc])+ $variant,)+ }
+        pub enum CandlePattern { $( $(#[doc = $doc])+ $variant $(($ty))?,)+ }
 
         impl CandlePattern {
             fn dispatch<O: Score>(self, out: &mut [O], bars: impl Fn(usize) -> Bar + Sync) -> Option<usize> {
@@ -18,8 +18,8 @@ macro_rules! patterns {
         mod $name;
         $(#[doc = $doc])+
         #[doc = "A nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields `None`."]
-        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i8>> {
-            CandlePattern::$variant.evaluate([open, high, low, close])
+        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>] $(, $arg: $ty)?) -> Vec<Option<i8>> {
+            CandlePattern::$variant $(($arg))?.evaluate([open, high, low, close])
         })+
     };
 }
@@ -51,6 +51,64 @@ macro_rules! first_signal_after_gap {
 }
 
 patterns! {
+    /// Score two bearish crows closing back into a long bullish body (−100).
+    cdl2crows => TwoCrows,
+    /// Score three declining bearish candles with short lower shadows (−100).
+    cdl3blackcrows => ThreeBlackCrows,
+    /// Score a harami confirmed beyond the first open (±100).
+    cdl3inside => ThreeInside,
+    /// Score a reversal candle engulfing three like-colored candles in the original direction (±100).
+    cdl3linestrike => ThreeLineStrike,
+    /// Score three shrinking bearish candles with a final inside marubozu (+100).
+    cdl3starsinsouth => ThreeStarsInSouth,
+    /// Score three advancing bullish candles with short upper shadows (+100).
+    cdl3whitesoldiers => ThreeWhiteSoldiers,
+    /// Score an isolated doji between opposing candles using the required body penetration (±100).
+    cdlabandonedbaby => AbandonedBaby(penetration: f64),
+    /// Score a weakening three-candle advance (−100).
+    cdladvanceblock => AdvanceBlock,
+    /// Score a five-bar reversal closing inside the initial gap (±100).
+    cdlbreakaway => Breakaway,
+    /// Score four bearish candles ending in a concealed swallow (+100).
+    cdlconcealbabyswall => ConcealBabySwallow,
+    /// Score two long opposing bodies closing at nearly the same price (±100).
+    cdlcounterattack => Counterattack,
+    /// Score a bearish gap reversal penetrating a long bullish body (−100).
+    cdldarkcloudcover => DarkCloudCover(penetration: f64),
+    /// Score a gapped doji followed by a bearish reversal (−100).
+    cdleveningdojistar => EveningDojiStar(penetration: f64),
+    /// Score a gapped short body followed by a bearish reversal (−100).
+    cdleveningstar => EveningStar(penetration: f64),
+    /// Score two similar bullish candles after a gap in the gap direction (±100).
+    cdlgapsidesidewhite => GapSideSideWhite,
+    /// Score three declining bearish bodies opening near preceding closes (−100).
+    cdlidentical3crows => IdenticalThreeCrows,
+    /// Score opposing marubozu separated by a gap in the second candle's direction (±100).
+    cdlkicking => Kicking,
+    /// Score opposing gapped marubozu in the longer candle's direction (±100).
+    cdlkickingbylength => KickingByLength,
+    /// Score a bullish breakout after four bearish candles (+100).
+    cdlladderbottom => LadderBottom,
+    /// Score a bullish continuation after a three-candle pullback (+100).
+    cdlmathold => MatHold(penetration: f64),
+    /// Score a gapped doji followed by a bullish reversal (+100).
+    cdlmorningdojistar => MorningDojiStar(penetration: f64),
+    /// Score a gapped short body followed by a bullish reversal (+100).
+    cdlmorningstar => MorningStar(penetration: f64),
+    /// Score a long candle resuming the first candle's trend after three short bodies (±100).
+    cdlrisefall3methods => RiseFallThreeMethods,
+    /// Score opposite-colored candles with nearly equal opens in the second candle's direction (±100).
+    cdlseparatinglines => SeparatingLines,
+    /// Score a short bullish body stalling a two-candle advance (−100).
+    cdlstalledpattern => StalledPattern,
+    /// Score a partial gap fill in the direction of the preceding candle (±100).
+    cdltasukigap => TasukiGap,
+    /// Score three doji with a gapped middle body in the reversal direction (±100).
+    cdltristar => Tristar,
+    /// Score a bullish close after a bearish candle makes a lower low and higher close (+100).
+    cdlunique3river => UniqueThreeRiver,
+    /// Score two bearish crows remaining above the preceding bullish body (−100).
+    cdlupsidegap2crows => UpsideGapTwoCrows,
     /// Score a doji when the body is small relative to recent high-low ranges. A match scores +100.
     cdldoji => Doji,
     /// Score a dragonfly doji with a long lower shadow and very short upper shadow. A match scores
@@ -161,7 +219,7 @@ impl CandlePattern {
 
     /// Write only valid scores into a caller-initialized buffer. Returns the
     /// warm-up length if all remaining rows are valid, or None for gaps
-    /// or unequal lengths. Inputs wholly within warm-up return their length.
+    /// or unequal lengths or invalid penetration. Inputs wholly within warm-up return their length.
     /// Unavailable rows retain their initial values.
     pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [i8]) -> Option<usize> {
         self.write(columns, out)
@@ -264,13 +322,13 @@ enum Measure {
     Body(usize),
     Range(usize),
     Recent(usize),
-    Shadows,
+    Shadows(usize),
 }
 impl Measure {
     fn lag(self) -> usize {
         match self {
             Self::Body(i) | Self::Range(i) | Self::Recent(i) => i,
-            Self::Shadows => 0,
+            Self::Shadows(i) => i,
         }
     }
     fn period(self) -> usize {
@@ -283,7 +341,7 @@ impl Measure {
     fn value(self, b: Bar) -> f64 {
         match self {
             Self::Body(_) => b.body(),
-            Self::Shadows => b.upper() + b.lower(),
+            Self::Shadows(_) => b.upper() + b.lower(),
             _ => b.h - b.l,
         }
     }
@@ -319,7 +377,7 @@ fn line<const LONG: bool, O: Score>(
         out,
         read,
         10,
-        || [Body(0), Shadows],
+        || [Body(0), Shadows(0)],
         |x, _, _, [body, shadows]| {
             let size = if LONG {
                 x.body() > body
@@ -504,6 +562,138 @@ fn fixed_window<O: Score>(
     compute(0, rows).then_some(lookback)
 }
 
+fn advancing(x: Bar, p: Bar, a: Bar, r: f64, s: f64) -> bool {
+    a.white()
+        && p.white()
+        && x.white()
+        && x.c > p.c
+        && p.c > a.c
+        && p.o > a.o
+        && p.o <= a.c + 0.2 * r
+        && x.o > p.o
+        && x.o <= p.c + 0.2 * s
+}
+
+fn near(value: f64, target: f64, margin: f64) -> bool {
+    value >= target - margin && value <= target + margin
+}
+
+fn reversal_star<const MORNING: bool, const DOJI: bool, O: Score>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    pen: f64,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        read,
+        12,
+        || [Body(2), if DOJI { Range(1) } else { Body(1) }, Body(0)],
+        |x, p, a, [long, r, short]| {
+            let limit = if DOJI { 0.1 * r } else { r };
+            signal(
+                a.white() != MORNING
+                    && x.white() == MORNING
+                    && a.body() > long
+                    && p.body() <= limit
+                    && x.body() > short
+                    && if MORNING {
+                        p.top() < a.bottom() && x.c > a.body().mul_add(pen, a.c)
+                    } else {
+                        p.bottom() > a.top() && x.c < a.c - a.body() * pen
+                    },
+                100 * x.sign(),
+            )
+        },
+    )
+}
+
+/// Score an inside-bar breakout (±100) and its first confirmation within three bars (±200).
+pub fn cdlhikkake<T: Copy + Into<Option<f64>>>(
+    open: &[T],
+    high: &[T],
+    low: &[T],
+    close: &[T],
+) -> Vec<Option<i16>> {
+    hikkake::<false, _>(open, high, low, close)
+}
+
+/// Score a nested inside-bar breakout (±100) and its first confirmation within three bars (±200).
+pub fn cdlhikkakemod<T: Copy + Into<Option<f64>>>(
+    open: &[T],
+    high: &[T],
+    low: &[T],
+    close: &[T],
+) -> Vec<Option<i16>> {
+    hikkake::<true, _>(open, high, low, close)
+}
+
+fn hikkake<const MODIFIED: bool, T: Copy + Into<Option<f64>>>(
+    open: &[T],
+    high: &[T],
+    low: &[T],
+    close: &[T],
+) -> Vec<Option<i16>> {
+    let mut out = vec![None; open.len()];
+    if [high, low, close].iter().any(|col| col.len() != out.len()) {
+        return out;
+    }
+    let warmup = if MODIFIED { 10 } else { 5 };
+    let mut start = 0;
+    let mut direction = 0i16;
+    let mut expires = 0;
+    let mut level = 0.;
+    let mut history = [Bar::default(); 8];
+    let mut ranges = 0.;
+    for (i, score) in out.iter_mut().enumerate() {
+        let [o, h, l, c] = [open, high, low, close].map(|v| v[i].into().unwrap_or(f64::NAN));
+        let x = Bar { o, h, l, c };
+        if !x.is_finite() {
+            start = i + 1;
+            direction = 0;
+            ranges = 0.;
+            continue;
+        }
+        history[i % 8] = x;
+        let age = i - start;
+        // Search three bars before the first score so an earlier setup can be confirmed.
+        if age < warmup - 3 {
+            if MODIFIED && age < 5 {
+                ranges += h - l;
+            }
+            continue;
+        }
+        let p = history[(i - 1) % 8];
+        let a = history[(i - 2) % 8];
+        let mut inside = p.h < a.h && p.l > a.l;
+        let mut down = h < p.h && l < p.l;
+        let mut up = h > p.h && l > p.l;
+        if MODIFIED {
+            let b = history[(i - 3) % 8];
+            inside &= a.h < b.h && a.l > b.l;
+            let near = 0.2 * (ranges / 5.);
+            down &= a.c <= a.l + near;
+            up &= a.c >= a.h - near;
+            let old = history[(i - 7) % 8];
+            ranges += (a.h - a.l) - (old.h - old.l);
+        }
+        let value = if inside && (down || up) {
+            direction = if down { 100 } else { -100 };
+            level = if down { p.h } else { p.l };
+            expires = i + 3;
+            direction
+        } else if i <= expires && ((direction > 0 && c > level) || (direction < 0 && c < level)) {
+            std::mem::take(&mut direction) * 2
+        } else {
+            0
+        };
+        if age >= warmup {
+            *score = Some(value);
+        }
+    }
+    out
+}
+
 #[inline(always)]
 fn scan<const N: usize, O: Score>(
     out: &mut [O],
@@ -511,6 +701,19 @@ fn scan<const N: usize, O: Score>(
     lookback: usize,
     measures: impl Fn() -> [Measure; N] + Sync,
     classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8 + Sync,
+) -> Option<usize> {
+    scan_five(out, read, lookback, measures, |[x, p, a, _, _], avg| {
+        classify(x, p, a, avg)
+    })
+}
+
+#[inline(always)]
+fn scan_five<const N: usize, O: Score>(
+    out: &mut [O],
+    read: impl Fn(usize) -> Bar + Sync,
+    lookback: usize,
+    measures: impl Fn() -> [Measure; N] + Sync,
+    classify: impl Fn([Bar; 5], [f64; N]) -> i8 + Sync,
 ) -> Option<usize> {
     debug_assert!(
         measures().iter().all(|m| lookback >= m.period() + m.lag()),
@@ -568,7 +771,7 @@ fn scan_chunk<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar,
     lookback: usize,
     measures: [Measure; N],
-    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8,
+    classify: impl Fn([Bar; 5], [f64; N]) -> i8,
     verify: bool,
 ) -> Option<bool> {
     let mut ready_at = lookback;
@@ -576,7 +779,7 @@ fn scan_chunk<const N: usize, O: Score>(
     let mut values = [[0.; N]; SIZE];
     let mut sums = [0.; N];
 
-    let (mut prev, mut older) = (Bar::default(), Bar::default());
+    let mut history = [Bar::default(); 4];
     let len = rows.len() + lookback;
     for i in 0..len {
         let b = read(i);
@@ -586,18 +789,11 @@ fn scan_chunk<const N: usize, O: Score>(
             continue;
         }
         // Apply the lag once, so every rolling window ends at the same index.
-        let current = std::array::from_fn(|j| {
-            let m = measures[j];
-            m.value(match m.lag() {
-                0 => b,
-                1 => prev,
-                2 => older,
-                _ => unreachable!("candle measures use at most two prior bars"),
-            })
-        });
+        let [prev, older, third, fourth] = history;
+        let bars = [b, prev, older, third, fourth];
+        let current = std::array::from_fn(|j| measures[j].value(bars[measures[j].lag()]));
         values[i % SIZE] = current;
-        let (previous, second) = (prev, older);
-        (prev, older) = (b, prev);
+        history = [b, prev, older, third];
         if i < ready_at {
             for (j, (m, sum)) in measures.iter().zip(&mut sums).enumerate() {
                 if i >= ready_at - m.period() {
@@ -617,7 +813,7 @@ fn scan_chunk<const N: usize, O: Score>(
             };
             *sum += current[j] - expired;
         }
-        rows[i - lookback] = O::from(classify(b, previous, second, averages));
+        rows[i - lookback] = O::from(classify(bars, averages));
     }
     // Rebuild the next chunk's seed using its exact warm-up order. A gap in
     // the overlap resets both scans at the same bar, so no sum carries over.

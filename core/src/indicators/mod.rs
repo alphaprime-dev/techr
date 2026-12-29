@@ -328,6 +328,41 @@ mod tests {
             let (main, following) = mama(&c, 0.5, 0.05);
             // Then
             for (name, values) in [
+                ("cdl2crows", cdl2crows(&o, &h, &l, &c)),
+                ("cdl3blackcrows", cdl3blackcrows(&o, &h, &l, &c)),
+                ("cdl3inside", cdl3inside(&o, &h, &l, &c)),
+                ("cdl3linestrike", cdl3linestrike(&o, &h, &l, &c)),
+                ("cdl3starsinsouth", cdl3starsinsouth(&o, &h, &l, &c)),
+                ("cdl3whitesoldiers", cdl3whitesoldiers(&o, &h, &l, &c)),
+                ("cdlabandonedbaby", cdlabandonedbaby(&o, &h, &l, &c, 0.3)),
+                ("cdladvanceblock", cdladvanceblock(&o, &h, &l, &c)),
+                ("cdlbreakaway", cdlbreakaway(&o, &h, &l, &c)),
+                ("cdlconcealbabyswall", cdlconcealbabyswall(&o, &h, &l, &c)),
+                ("cdlcounterattack", cdlcounterattack(&o, &h, &l, &c)),
+                ("cdldarkcloudcover", cdldarkcloudcover(&o, &h, &l, &c, 0.5)),
+                (
+                    "cdleveningdojistar",
+                    cdleveningdojistar(&o, &h, &l, &c, 0.3),
+                ),
+                ("cdleveningstar", cdleveningstar(&o, &h, &l, &c, 0.3)),
+                ("cdlgapsidesidewhite", cdlgapsidesidewhite(&o, &h, &l, &c)),
+                ("cdlidentical3crows", cdlidentical3crows(&o, &h, &l, &c)),
+                ("cdlkicking", cdlkicking(&o, &h, &l, &c)),
+                ("cdlkickingbylength", cdlkickingbylength(&o, &h, &l, &c)),
+                ("cdlladderbottom", cdlladderbottom(&o, &h, &l, &c)),
+                ("cdlmathold", cdlmathold(&o, &h, &l, &c, 0.5)),
+                (
+                    "cdlmorningdojistar",
+                    cdlmorningdojistar(&o, &h, &l, &c, 0.3),
+                ),
+                ("cdlmorningstar", cdlmorningstar(&o, &h, &l, &c, 0.3)),
+                ("cdlrisefall3methods", cdlrisefall3methods(&o, &h, &l, &c)),
+                ("cdlseparatinglines", cdlseparatinglines(&o, &h, &l, &c)),
+                ("cdlstalledpattern", cdlstalledpattern(&o, &h, &l, &c)),
+                ("cdltasukigap", cdltasukigap(&o, &h, &l, &c)),
+                ("cdltristar", cdltristar(&o, &h, &l, &c)),
+                ("cdlunique3river", cdlunique3river(&o, &h, &l, &c)),
+                ("cdlupsidegap2crows", cdlupsidegap2crows(&o, &h, &l, &c)),
                 ("cdldoji", cdldoji(&o, &h, &l, &c)),
                 ("cdldragonflydoji", cdldragonflydoji(&o, &h, &l, &c)),
                 ("cdlgravestonedoji", cdlgravestonedoji(&o, &h, &l, &c)),
@@ -361,6 +396,14 @@ mod tests {
             ] {
                 let expected =
                     load_expected::<Option<i8>>(&format!("../data/expected/{name}_{symbol}.json"));
+                assert_eq!(values, expected, "{name} {symbol}");
+            }
+            for (name, values) in [
+                ("cdlhikkake", cdlhikkake(&o, &h, &l, &c)),
+                ("cdlhikkakemod", cdlhikkakemod(&o, &h, &l, &c)),
+            ] {
+                let expected =
+                    load_expected::<Option<i16>>(&format!("../data/expected/{name}_{symbol}.json"));
                 assert_eq!(values, expected, "{name} {symbol}");
             }
             for (name, values) in [

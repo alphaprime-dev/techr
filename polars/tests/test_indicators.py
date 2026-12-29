@@ -105,6 +105,37 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     *(
         (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
         for fn in (
+            ta.cdl2crows,
+            ta.cdl3blackcrows,
+            ta.cdl3inside,
+            ta.cdl3linestrike,
+            ta.cdl3starsinsouth,
+            ta.cdl3whitesoldiers,
+            ta.cdlabandonedbaby,
+            ta.cdladvanceblock,
+            ta.cdlbreakaway,
+            ta.cdlconcealbabyswall,
+            ta.cdlcounterattack,
+            ta.cdldarkcloudcover,
+            ta.cdleveningdojistar,
+            ta.cdleveningstar,
+            ta.cdlgapsidesidewhite,
+            ta.cdlhikkake,
+            ta.cdlhikkakemod,
+            ta.cdlidentical3crows,
+            ta.cdlkicking,
+            ta.cdlkickingbylength,
+            ta.cdlladderbottom,
+            ta.cdlmathold,
+            ta.cdlmorningdojistar,
+            ta.cdlmorningstar,
+            ta.cdlrisefall3methods,
+            ta.cdlseparatinglines,
+            ta.cdlstalledpattern,
+            ta.cdltasukigap,
+            ta.cdltristar,
+            ta.cdlunique3river,
+            ta.cdlupsidegap2crows,
             ta.cdldoji,
             ta.cdldragonflydoji,
             ta.cdlgravestonedoji,
@@ -729,7 +760,9 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
 
     assert len(scores) == prices.height
     if name.startswith("cdl"):
-        assert scores.dtype == pl.Int8
+        assert scores.dtype == {"cdlhikkake": pl.Int16, "cdlhikkakemod": pl.Int16}.get(
+            name, pl.Int8
+        )
         assert scores.slice(first + 2).to_list() == expected
     assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
     assert scores[first + 1] is None
@@ -1217,9 +1250,37 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
     scores = load_ohlcv(symbol).select(
         ta.candle_patterns("open", "high", "low", "close")
     )
-    assert scores.dtypes == [pl.Int8] * 30
+    assert scores.select("cdlhikkake", "cdlhikkakemod").dtypes == [pl.Int16] * 2
+    assert scores.drop("cdlhikkake", "cdlhikkakemod").dtypes == [pl.Int8] * 59
     for name in scores.columns:
         assert scores[name].to_list() == load_expected(name, symbol)
+
+
+def test_dark_cloud_cover_requires_the_selected_body_penetration() -> None:
+    bars = [(8, 15, 5, 12)] * 10 + [(21, 28, 21, 28), (30, 31, 21, 23)]
+    df = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    result = df.select(
+        ta.cdldarkcloudcover("o", "h", "l", "c").alias("default"),
+        ta.cdldarkcloudcover("o", "h", "l", "c", penetration=0.8).alias("deep"),
+    )
+    assert result.row(-1) == (-100, 0)
+    with pytest.raises(ValueError, match="penetration"):
+        ta.cdldarkcloudcover("o", "h", "l", "c", penetration=-0.1)
+
+
+def test_hikkake_preserves_the_first_confirmation_score_in_lazy_queries() -> None:
+    bars = [
+        (8, 15, 5, 12),
+        (15, 19, 8, 10),
+        (16, 16, 13, 13),
+        (28, 31, 19, 21),
+        (18, 22, 17, 17),
+        (15, 19, 8, 10),
+    ]
+    df = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    scores = select_expr(df, ta.cdlhikkake("o", "h", "l", "c"), "score", lazy=True)
+    assert scores.dtype == pl.Int16
+    assert scores.to_list() == [None] * 5 + [-200]
 
 
 def test_candle_patterns_keeps_selections_independent() -> None:
@@ -1229,7 +1290,7 @@ def test_candle_patterns_keeps_selections_independent() -> None:
         {"o": [5.0] * 11, "h": [8.0] * 11, "l": [1.0] * 11, "c": [5.0] * 11}
     )
     scores = df.select(ta.candle_patterns("o", "h", "l", "c"))
-    assert scores.width == 30
+    assert scores.width == 61
     assert scores["cdldoji"][-1] == 100
     shifted = df.select(ta.candle_patterns("o", "h", "l", pl.col("c") + 2))
     assert shifted["cdldoji"][-1] == 0
