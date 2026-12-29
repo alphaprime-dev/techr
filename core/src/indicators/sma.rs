@@ -22,11 +22,13 @@ pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         }
         sum += value;
         if run >= period {
-            if last_nonzero_end <= i + 1 - period {
-                sum = 0.;
-            }
             result[i] = Some(sum / period as f64);
-            sum -= data[i + 1 - period].unwrap();
+            let start = i + 1 - period;
+            sum = if last_nonzero_end <= start + 1 {
+                0.
+            } else {
+                sum - data[start].unwrap()
+            };
         }
     }
     result
@@ -97,5 +99,6 @@ mod tests {
     fn sma_clears_fractional_residue_in_zero_windows() {
         let prices = [0.1, 0.2, 0., 0., 1e-30].map(Some);
         assert_eq!(&sma(&prices, 2)[3..], &[Some(0.), Some(5e-31)]);
+        assert_eq!(sma(&[0.1, 0.2, 0., 1e-30].map(Some), 2)[3], Some(5e-31));
     }
 }

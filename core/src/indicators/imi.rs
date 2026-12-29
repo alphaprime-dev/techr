@@ -36,26 +36,23 @@ pub fn imi_slices<T: Copy + Into<Option<f64>>>(
         count += 1;
         if count >= period {
             let start = i + 1 - period;
-            // Each side can expire independently, even when the window isn't flat.
             *result = Some(match (last_gain > start, last_loss > start) {
                 (true, true) => 100. * gains / (gains + losses),
-                (false, true) => {
-                    gains = 0.;
-                    0.
-                }
-                (true, false) => {
-                    losses = 0.;
-                    100.
-                }
-                (false, false) => {
-                    gains = 0.;
-                    losses = 0.;
-                    50.
-                }
+                (false, true) => 0.,
+                (true, false) => 100.,
+                (false, false) => 50.,
             });
             let old = closes[start].into().unwrap() - opens[start].into().unwrap();
-            gains -= old.max(0.0);
-            losses -= (-old).max(0.0);
+            if last_gain == start + 1 {
+                gains = 0.;
+            } else {
+                gains -= old.max(0.);
+            }
+            if last_loss == start + 1 {
+                losses = 0.;
+            } else {
+                losses -= (-old).max(0.);
+            }
         }
     }
     out
@@ -67,5 +64,7 @@ fn imi_clears_expired_fractional_gains_and_losses() {
     for (sign, expected) in [(1., 0.), (-1., 100.)] {
         let close = bodies.map(|x| Some(x * sign));
         assert_eq!(imi(&[Some(0.); 4], &close, 2)[3], Some(expected));
+        let mixed = [0.1, 0.2, -1e-30, 1e-30].map(|x| Some(x * sign));
+        assert_eq!(imi(&[Some(0.); 4], &mixed, 2)[3], Some(50.));
     }
 }

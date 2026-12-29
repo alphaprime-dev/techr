@@ -1021,16 +1021,25 @@ def test_filters_restart_after_gaps_but_continue_across_chunks(name: str) -> Non
     assert_values_close(result.to_list(), expected + [None, None] + expected)
 
 
-def test_zero_windows_discard_expired_fractional_values() -> None:
-    df = pl.DataFrame({"v": [0.1, 0.2, 0.0, 0.0, 1e-30, 1e-30]})
+@pytest.mark.parametrize(
+    ("zeros", "rvol", "means"),
+    [
+        (1, [None, None, 0.0, 1e-29, 2.0], [5e-31, 1e-30]),
+        (2, [None, None, 0.0, 0.0, None, 2.0], [0.0, 5e-31, 1e-30]),
+    ],
+)
+def test_expired_fractions_leave_tiny_values_intact(
+    zeros: int, rvol: list[float | None], means: list[float]
+) -> None:
+    df = pl.DataFrame({"v": [0.1, 0.2] + [0.0] * zeros + [1e-30, 1e-30]})
     result = df.select(
         ta.rvol("v", period=2).alias("rvol"),
         ta.adr("v", pl.lit(0.0), period=2).alias("adr"),
         ta.qstick(pl.lit(0.0), "v", period=2).alias("qstick"),
     )
-    assert result["rvol"].to_list() == [None, None, 0.0, 0.0, None, 2.0]
+    assert result["rvol"].to_list() == pytest.approx(rvol, abs=0.0)
     for name in ("adr", "qstick"):
-        assert result[name].slice(3).to_list() == [0.0, 5e-31, 1e-30]
+        assert result[name].slice(3).to_list() == means
 
 
 def test_apo_moving_average_selector() -> None:

@@ -75,6 +75,18 @@ pub(crate) fn verified_chunks(
     Some(out)
 }
 
+// When the other period - 1 entries are zero, discard any residual from expired values.
+#[inline]
+pub(crate) fn add_to_window(sum: f64, zeros: usize, value: f64, period: usize) -> (f64, usize) {
+    let sum = if zeros >= period - 1 {
+        value
+    } else {
+        sum + value
+    };
+    let zeros = if value == 0. { zeros + 1 } else { 0 };
+    (sum, zeros)
+}
+
 pub(crate) fn parallel_rolling_sum(
     len: usize,
     period: usize,
@@ -92,8 +104,7 @@ pub(crate) fn parallel_rolling_sum(
         for (j, slot) in out.iter_mut().enumerate() {
             let i = start + j;
             let next = value(i + period - 1);
-            zeros = if next == 0. { zeros + 1 } else { 0 };
-            sum = if zeros >= period { 0. } else { sum + next };
+            (sum, zeros) = add_to_window(sum, zeros, next, period);
             if !sum.is_finite() {
                 return None;
             }

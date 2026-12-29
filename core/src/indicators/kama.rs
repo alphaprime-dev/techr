@@ -62,9 +62,7 @@ fn run<T: Copy + Into<Option<f64>>>(
             continue;
         }
         // A flat window has unit efficiency and no outgoing movement.
-        // Reset any rounding residual and skip the ratio and subtraction.
         if last_change <= i - period {
-            volatility = 0.0;
             previous = update(price, previous, 1., 0.);
             emit(i, previous);
             continue;
@@ -79,7 +77,11 @@ fn run<T: Copy + Into<Option<f64>>>(
         };
         previous = update(price, previous, efficiency, delta);
         emit(i, previous);
-        volatility -= (x[i - period + 1].into().unwrap() - first).abs();
+        volatility = if last_change == i - period + 1 {
+            0.
+        } else {
+            volatility - (x[i - period + 1].into().unwrap() - first).abs()
+        };
     }
     volatility
 }

@@ -38,8 +38,7 @@ pub fn average_difference_iter<'a, T: Copy + Into<Option<f64>> + 'a>(
             (sum, count, zeros) = (0.0, 0, 0);
             return None;
         };
-        zeros = if diff == 0. { zeros + 1 } else { 0 };
-        sum = if zeros >= period { 0. } else { sum + diff };
+        (sum, zeros) = crate::utils::add_to_window(sum, zeros, diff, period);
         count += 1;
         if count < period {
             return None;
