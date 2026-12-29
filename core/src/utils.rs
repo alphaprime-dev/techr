@@ -867,7 +867,7 @@ mod tests {
             (1.23456, 2, 1.23),
             (7.891011, 2, 7.89),
             (12.345678, 2, 12.35),
-            (3.14159, 3, 3.142),
+            (3.45159, 3, 3.452),
             (100.0, 1, 100.0),
             (0.001, 1, 0.0),
         ];
@@ -887,9 +887,9 @@ mod tests {
                 vec![Some(1.23), Some(7.89), None, Some(12.35)],            // expected
             ),
             (
-                vec![Some(3.14159), Some(2.71828), Some(1.41421)],
+                vec![Some(3.45159), Some(2.63828), Some(1.43421)],
                 3,
-                vec![Some(3.142), Some(2.718), Some(1.414)],
+                vec![Some(3.452), Some(2.638), Some(1.434)],
             ),
             (
                 vec![Some(100.0), Some(0.001), Some(10.0)],
@@ -1107,12 +1107,12 @@ mod tests {
     #[test]
     fn test_calc_wilders_smoothing() {
         // Using extended data for a more robust test case.
-        let data = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let data = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
         let period = 3;
         let mut result = Vec::with_capacity(data.len() - period + 1);
         let mut partial_sum: f64 = data.iter().take(period - 1).sum();
-        for i in period - 1..data.len() {
-            partial_sum = partial_sum - (partial_sum / period as f64) + data[i];
+        for &value in &data[period - 1..] {
+            partial_sum = partial_sum - (partial_sum / period as f64) + value;
             result.push(partial_sum);
         }
 

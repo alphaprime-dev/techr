@@ -1,8 +1,10 @@
+use super::Series;
+
 pub fn pchan(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
     period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     let upper = pchan_upper(highs, lows, period);
     let lower = pchan_lower(highs, lows, period);
     let middle = upper

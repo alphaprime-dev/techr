@@ -1,3 +1,4 @@
+use super::Series;
 use crate::utils::{forward_shift, rolling_midpoint};
 
 fn leading_span_a_from_lines(
@@ -110,11 +111,11 @@ pub fn ichimoku(
     base_line_period: usize,
     leading_span_b_period: usize,
 ) -> (
-    Vec<Option<f64>>, // Conversion line
-    Vec<Option<f64>>, // Base line
-    Vec<Option<f64>>, // Lagging span
-    Vec<Option<f64>>, // Leading span A
-    Vec<Option<f64>>, // Leading span B
+    Series, // Conversion line
+    Series, // Base line
+    Series, // Lagging span
+    Series, // Leading span A
+    Series, // Leading span B
 ) {
     let len = highs.len();
     if len != lows.len() || len != closes.len() || base_line_period == 0 || len < base_line_period {

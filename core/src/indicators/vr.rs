@@ -21,7 +21,7 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
     let mut last_nonzero = [0; 3];
     let mut run = 0;
 
-    for i in 1..len {
+    for (i, value) in result.iter_mut().enumerate().skip(1) {
         let Some((category, volume)) = classify(i) else {
             sums = [0.0; 3];
             last_nonzero = [0; 3];
@@ -38,7 +38,7 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
             let half_flat = sums[2] * 0.5;
             let denominator = sums[1] + half_flat;
             if denominator != 0.0 {
-                result[i] = Some(((sums[0] + half_flat) / denominator) * 100.0);
+                *value = Some(((sums[0] + half_flat) / denominator) * 100.0);
             }
             let start = i + 1 - period;
             let (outgoing, volume) = classify(start).unwrap();
