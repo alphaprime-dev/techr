@@ -77,10 +77,9 @@ pub fn kstext(
         }
         let src: Line = sums.into_iter().map(Some).collect();
         let averaged = smooth(&src, signal, signal_ma);
-        for i in delay..src.len() {
-            line[start + first + i] = src[i];
-            sig[start + first + i] = averaged[i];
-        }
+        let rows = start + first + delay..start + x.len();
+        line[rows.clone()].copy_from_slice(&src[delay..]);
+        sig[rows].copy_from_slice(&averaged[delay..]);
     });
     (line, sig)
 }
