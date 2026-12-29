@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { Worker } from 'node:worker_threads'
+import * as api from './dist/index.js'
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+const camel = key => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
+const catalog = read('./indicators.txt').trim().split(/\r?\n/)
+const batchNames = { var: 'variance' }
+const offsets = { leadingSpanA: 25, leadingSpanB: 25 }
+const index = { open: 1, high: 2, low: 3, close: 4, volume: 5, tradingValue: 6, first: 4, second: 1 }
+
+function fixture(symbol) {
+  const rows = JSON.parse(read(`../data/${symbol}.json`))
+  return Object.fromEntries(Object.entries(index).map(([name, i]) =>
+    [name, Float64Array.from(rows, row => row[i])]))
+}
+
+const tsla = fixture('TSLA')
+const gapped = fixture('005930')
+for (const column of Object.values(gapped)) {
+  column[1] = NaN
+  column[180] = Infinity
+  column[181] = -Infinity
+}
+gapped.high[245] = NaN
+gapped.volume[300] = NaN
+
+const singleInput = (keys, readColumn) => readColumn(keys[0])
+const multipleInputs = (keys, readColumn) => Object.fromEntries(keys.map(key => [key, readColumn(key)]))
+const singleOutput = (_, result) => [result]
+const multipleOutputs = (keys, result) => keys.map(key => result[key])
+
+function checkValue(actual, expected, context) {
+  assert.equal(typeof actual, 'number', context)
+  assert.ok(Object.is(actual, expected) ||
+    Math.abs(actual - expected) <= 1e-8 + 1e-10 * Math.abs(expected),
+    `${context}: ${actual} vs ${expected}`)
+}
+
+for (const entry of catalog) {
+  const [name, , rawInputs, , rawOutputs] = entry.split('|')
+  const keys = rawInputs.split(',').map(camel)
+  const fields = rawOutputs.split(',').map(camel)
+  const batch = api[batchNames[name] ?? camel(name)]
+  const inputs = { 1: singleInput }[keys.length] ?? multipleInputs
+  const columns = { 1: singleOutput }[fields.length] ?? multipleOutputs
+  const State = api.stream[name.toUpperCase()]
+
+  test(`${name} preserves history and current values through previews, gaps and reset`, t => {
+    const state = new State()
+    t.after(() => state.free())
+    for (const data of [tsla, gapped]) {
+      const history = n => inputs(keys, key => data[key].subarray(0, n))
+      const point = i => inputs(keys, key => data[key][i])
+      const n = data.close.length
+      const expected = columns(fields, batch(history(n)))
+      const initialized = columns(fields, state.initialize(history(n)))
+      for (const [j, field] of fields.entries()) {
+        assert.ok(expected[j] instanceof Float64Array)
+        assert.equal(expected[j].length, n + (offsets[field] ?? 0))
+        assert.ok(initialized[j] instanceof Float64Array)
+        assert.equal(initialized[j].length, expected[j].length)
+        initialized[j].forEach((value, i) => checkValue(value, expected[j][i], `${field} initialized row ${i}`))
+      }
+      state.reset()
+      for (let i = 0; i < n; i++) {
+        // Short-history seeds and displaced lines depend on the available prefix.
+        const latest = columns(fields, batch(history(i + 1))).map(line => line.at(-1))
+        const bar = point(i)
+        const preview = columns(fields, state.preview(bar))
+        const committed = columns(fields, state.commit(bar))
+        for (const [j, field] of fields.entries()) {
+          const label = `${name}.${field} row ${i}`
+          checkValue(preview[j], latest[j], label)
+          checkValue(committed[j], latest[j], label)
+        }
+      }
+      state.initialize(history(n - 1))
+      const resumed = columns(fields, state.commit(point(n - 1)))
+      resumed.forEach((value, j) => checkValue(value, expected[j].at(-1), fields[j]))
+    }
+  })
+}
+
+test('omitted options use indicator defaults and partial options retain other defaults', () => {
+  const { high, low, close } = tsla
+  const bars = { high, low, close }
+  assert.deepEqual(api.ema(close), api.ema(close, { period: 30 }))
+  assert.deepEqual(api.atr(bars), api.atr(bars, { period: 14 }))
+  assert.deepEqual(api.rsi(close), api.rsi(close, { period: 14, signalPeriod: 9 }))
+  assert.deepEqual(api.macd(close), api.macd(close, { fastPeriod: 12, slowPeriod: 26, signalPeriod: 9 }))
+  assert.deepEqual(api.rsi(close, { period: 7 }), api.rsi(close, { period: 7, signalPeriod: 9 }))
+  assert.ok(api.ema(close, { period: 0 }).every(Number.isNaN))
+})
+
+test('EMA keeps valid zeros and resumes after non-finite prices', t => {
+  const prices = [0, 0, Infinity, -Infinity, NaN, 3]
+  const expected = new Float64Array([NaN, 0, NaN, NaN, NaN, 2])
+  const state = new api.stream.EMA({ period: 2 })
+  t.after(() => state.free())
+  assert.deepEqual(api.ema(prices, { period: 2 }), expected)
+  assert.deepEqual(state.initialize(prices), expected)
+  assert.equal(state.preview(5), 4)
+  assert.equal(state.commit(8), 6)
+  state.reset()
+  assert.ok(Number.isNaN(state.commit(0)))
+  assert.equal(state.commit(3), 1.5)
+})
+
+test('VWAP accepts omitted trading value and prefers a supplied amount', t => {
+  const bars = { high: [12], low: [8], close: [10], volume: [2] }
+  const state = new api.stream.VWAP()
+  t.after(() => state.free())
+  assert.deepEqual(api.vwap(bars), new Float64Array([10]))
+  assert.deepEqual(state.initialize(bars), new Float64Array([10]))
+  const point = { high: 14, low: 10, close: 12, volume: 2 }
+  assert.equal(state.preview(point), 11)
+  assert.equal(state.commit({ ...point, tradingValue: 26 }), 11.5)
+})
+
+test('invalid periods and mismatched input lengths fail before calculation', () => {
+  for (const period of [-1, 1.5, NaN, Infinity, 2 ** 32]) {
+    assert.throws(() => api.ema([1], { period }))
+    assert.throws(() => new api.stream.EMA({ period }))
+  }
+  assert.throws(() => api.atr({ high: [3], low: [1], close: [] }))
+})
+
+test('free releases a stream without invalidating its returned arrays', () => {
+  const state = new api.stream.EMA({ period: 1 })
+  const history = state.initialize([1, 2, 3])
+  state.free()
+  state.free()
+  assert.throws(() => state.commit(4))
+  assert.deepEqual(history, new Float64Array([1, 2, 3]))
+})
+
+test('WASM memory plateaus during sustained previews and explicit disposal', async () => {
+  const { memory } = await (await import('./dist/native.js')).default()
+  function exercise() {
+    for (let i = 0; i < 100; i++) {
+      const state = new api.stream.RSI()
+      state.initialize(tsla.close)
+      for (let j = 0; j < 100; j++) {
+        state.preview(j)
+        state.commit(j + 1)
+      }
+      state.free()
+    }
+    return memory.buffer.byteLength
+  }
+  const warm = exercise()
+  assert.equal(exercise(), warm)
+})
+
+test('a Worker can explicitly initialize the manual entry before computing indicators', async t => {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads')
+    const assert = require('node:assert/strict')
+    import(workerData).then(async ({ init, ema }) => {
+      assert.throws(() => ema([1]))
+      await init()
+      parentPort.postMessage(ema([1, 2, 3], { period: 2 }))
+    })
+  `, { eval: true, workerData: new URL('./dist/manual.js', import.meta.url).href })
+  t.after(() => worker.terminate())
+  const [values] = await once(worker, 'message')
+  assert.deepEqual(values, new Float64Array([NaN, 1.5, 2.5]))
+})
