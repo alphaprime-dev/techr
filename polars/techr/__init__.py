@@ -547,15 +547,12 @@ def candle_patterns(
 ) -> list[pl.Expr]:
     """Return candlestick scores named by lowercase TA-Lib function.
 
-    Hikkake and modified Hikkake use Int16 for ±200 confirmations.
-    All other patterns use Int8.
-
-    Cast to Int32 before summing across columns to avoid Int8 overflow.
+    All patterns use Int16, including Hikkake and modified Hikkake with ±200 confirmations.
     Use `ignore_nulls=False` to preserve warm-up and gap nulls.
 
     >>> df = pl.DataFrame({"o": [5.] * 11, "h": [10.] * 11, "l": [0.] * 11, "c": [5.] * 11})
     >>> scores = df.select(candle_patterns("o", "h", "l", "c"))
-    >>> signals = pl.col("cdldoji", "cdllongleggeddoji").cast(pl.Int32)
+    >>> signals = pl.col("cdldoji", "cdllongleggeddoji")
     >>> total = scores.select(pl.sum_horizontal(signals, ignore_nulls=False))
     >>> total.to_series().tail(2).to_list()
     [None, 200]

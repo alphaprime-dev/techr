@@ -2284,19 +2284,19 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
     )))
 }
 
-fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
-    // All valid signals are in -100..=100. Untouched slots become null.
-    const MISSING: i8 = i8::MIN;
-    let mut scores = vec![MISSING; cols[0].len()];
-    let validity = match pattern.write_dense(cols, &mut scores) {
-        Some(warmup) => warmup_mask(scores.len(), warmup),
-        None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
-    };
-    Int8Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
-}
-
-fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
-    with_candle_columns(inputs, |cols| candle_scores(pattern, cols))
+fn candle_series(
+    inputs: &[Series],
+    write: impl FnOnce([&[f64]; 4], &mut [i16]) -> Option<usize>,
+) -> PolarsResult<Series> {
+    with_candle_columns(inputs, |cols| {
+        const MISSING: i16 = i16::MIN;
+        let mut scores = vec![MISSING; cols[0].len()];
+        let validity = match write(cols, &mut scores) {
+            Some(warmup) => warmup_mask(scores.len(), warmup),
+            None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
+        };
+        Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+    })
 }
 
 fn with_candle_columns(
@@ -2341,9 +2341,11 @@ fn with_candle_columns(
 
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
-        #[polars_expr(output_type=Int8)]
+        #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
-            candle_series(core::CandlePattern::$pattern, inputs)
+            candle_series(inputs, |cols, out| {
+                core::CandlePattern::$pattern.write_dense(cols, out)
+            })
         }
     };
 }
@@ -2355,9 +2357,11 @@ struct PenetrationKwargs {
 
 macro_rules! penetration_candle {
     ($name:ident,$pattern:ident) => {
-        #[polars_expr(output_type=Int8)]
+        #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series], kwargs: PenetrationKwargs) -> PolarsResult<Series> {
-            candle_series(core::CandlePattern::$pattern(kwargs.penetration), inputs)
+            candle_series(inputs, |cols, out| {
+                core::CandlePattern::$pattern(kwargs.penetration).write_dense(cols, out)
+            })
         }
     };
 }
@@ -2376,25 +2380,13 @@ penetration_candle!(cdldarkcloudcover, DarkCloudCover);
 penetration_candle!(cdleveningdojistar, EveningDojiStar);
 penetration_candle!(cdleveningstar, EveningStar);
 candle_expr!(cdlgapsidesidewhite, GapSideSideWhite);
-fn hikkake_series<const MODIFIED: bool>(inputs: &[Series]) -> PolarsResult<Series> {
-    with_candle_columns(inputs, |cols| {
-        const MISSING: i16 = i16::MIN;
-        let mut scores = vec![MISSING; cols[0].len()];
-        let validity = match core::write_hikkake_dense::<MODIFIED>(cols, &mut scores) {
-            Some(warmup) => warmup_mask(scores.len(), warmup),
-            None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
-        };
-        Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
-    })
-}
-
 #[polars_expr(output_type=Int16)]
 fn cdlhikkake(inputs: &[Series]) -> PolarsResult<Series> {
-    hikkake_series::<false>(inputs)
+    candle_series(inputs, core::write_hikkake_dense::<false>)
 }
 #[polars_expr(output_type=Int16)]
 fn cdlhikkakemod(inputs: &[Series]) -> PolarsResult<Series> {
-    hikkake_series::<true>(inputs)
+    candle_series(inputs, core::write_hikkake_dense::<true>)
 }
 candle_expr!(cdlidentical3crows, IdenticalThreeCrows);
 candle_expr!(cdlkicking, Kicking);

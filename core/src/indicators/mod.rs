@@ -393,12 +393,6 @@ mod tests {
                 ("cdlthrusting", cdlthrusting(&o, &h, &l, &c)),
                 ("cdl3outside", cdl3outside(&o, &h, &l, &c)),
                 ("cdlxsidegap3methods", cdlxsidegap3methods(&o, &h, &l, &c)),
-            ] {
-                let expected =
-                    load_expected::<Option<i8>>(&format!("../data/expected/{name}_{symbol}.json"));
-                assert_eq!(values, expected, "{name} {symbol}");
-            }
-            for (name, values) in [
                 ("cdlhikkake", cdlhikkake(&o, &h, &l, &c)),
                 ("cdlhikkakemod", cdlhikkakemod(&o, &h, &l, &c)),
             ] {

@@ -19,7 +19,7 @@ macro_rules! patterns {
         mod $name;
         $(#[doc = $doc])+
         #[doc = "A nonmatch scores zero. Missing or non-finite bars restart warm-up, which yields `None`."]
-        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>] $(, $arg: $ty)?) -> Vec<Option<i8>> {
+        pub fn $name(open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>] $(, $arg: $ty)?) -> Vec<Option<i16>> {
             CandlePattern::$variant $(($arg))?.evaluate([open, high, low, close])
         })+
     };
@@ -202,19 +202,19 @@ patterns! {
     cdlxsidegap3methods => SideGapThreeMethods,
 }
 
-trait Score: From<i8> + Send {
+trait Score: From<i16> + Send {
     const DENSE: bool;
 }
-impl Score for i8 {
+impl Score for i16 {
     const DENSE: bool = true;
 }
-impl Score for Option<i8> {
+impl Score for Option<i16> {
     const DENSE: bool = false;
 }
 
 impl CandlePattern {
     /// Evaluate contiguous OHLC columns. Missing or non-finite bars restart warm-up.
-    pub fn evaluate_dense(self, columns: [&[f64]; 4]) -> Vec<Option<i8>> {
+    pub fn evaluate_dense(self, columns: [&[f64]; 4]) -> Vec<Option<i16>> {
         self.evaluate(columns)
     }
 
@@ -222,11 +222,11 @@ impl CandlePattern {
     /// warm-up length if all remaining rows are valid, or None for gaps
     /// or unequal lengths or invalid penetration. Inputs wholly within warm-up return their length.
     /// Unavailable rows retain their initial values.
-    pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [i8]) -> Option<usize> {
+    pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [i16]) -> Option<usize> {
         self.write(columns, out)
     }
 
-    fn evaluate<T: Copy + Into<Option<f64>> + Sync>(self, columns: [&[T]; 4]) -> Vec<Option<i8>> {
+    fn evaluate<T: Copy + Into<Option<f64>> + Sync>(self, columns: [&[T]; 4]) -> Vec<Option<i16>> {
         let mut out = vec![None; columns[0].len()];
         self.write(columns, &mut out);
         out
@@ -261,7 +261,7 @@ impl CandlePattern {
     }
 }
 
-fn signal(yes: bool, score: i8) -> i8 {
+fn signal(yes: bool, score: i16) -> i16 {
     if yes {
         score
     } else {
@@ -287,7 +287,7 @@ impl Bar {
     fn white(self) -> bool {
         self.c >= self.o
     }
-    fn sign(self) -> i8 {
+    fn sign(self) -> i16 {
         if self.white() {
             1
         } else {
@@ -472,7 +472,7 @@ fn marubozu<O: Score>(
 }
 
 #[inline]
-fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> i8 {
+fn harami(x: Bar, p: Bar, long: f64, limit: f64) -> i16 {
     let valid = (p.body() > long) & (x.body() <= limit);
     let score = if x.inside(p) { -100 } else { -80 };
     signal(
@@ -529,7 +529,7 @@ fn fixed_window<O: Score>(
     out: &mut [O],
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
-    classify: impl Fn(Bar, Bar, Bar) -> i8 + Sync,
+    classify: impl Fn(Bar, Bar, Bar) -> i16 + Sync,
 ) -> Option<usize> {
     if out.len() <= lookback {
         return Some(out.len());
@@ -697,7 +697,7 @@ fn scan<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
     measures: impl Fn() -> [Measure; N] + Sync,
-    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8 + Sync,
+    classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i16 + Sync,
 ) -> Option<usize> {
     scan_five(out, read, lookback, measures, |[x, p, a, _, _], avg| {
         classify(x, p, a, avg)
@@ -710,7 +710,7 @@ fn scan_five<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar + Sync,
     lookback: usize,
     measures: impl Fn() -> [Measure; N] + Sync,
-    classify: impl Fn([Bar; 5], [f64; N]) -> i8 + Sync,
+    classify: impl Fn([Bar; 5], [f64; N]) -> i16 + Sync,
 ) -> Option<usize> {
     debug_assert!(
         measures().iter().all(|m| lookback >= m.period() + m.lag()),
@@ -768,7 +768,7 @@ fn scan_chunk<const N: usize, O: Score>(
     read: impl Fn(usize) -> Bar,
     lookback: usize,
     measures: [Measure; N],
-    classify: impl Fn([Bar; 5], [f64; N]) -> i8,
+    classify: impl Fn([Bar; 5], [f64; N]) -> i16,
     verify: bool,
 ) -> Option<bool> {
     let mut ready_at = lookback;
