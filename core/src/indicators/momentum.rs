@@ -1,4 +1,3 @@
-use super::MaType;
 use crate::utils::WindowValue;
 use std::ops::Range;
 
@@ -44,14 +43,6 @@ impl Strength {
         } else {
             100. * (self.gain / total)
         })
-    }
-}
-
-pub(super) fn average(data: &[Option<f64>], period: usize, kind: MaType) -> Vec<Option<f64>> {
-    if period == 1 {
-        data.to_vec()
-    } else {
-        kind.apply(data, period)
     }
 }
 

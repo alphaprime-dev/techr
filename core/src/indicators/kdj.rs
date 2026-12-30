@@ -1,4 +1,4 @@
-use super::momentum::{average, extrema, runs, Average};
+use super::momentum::{extrema, runs, Average};
 use super::MaType;
 use crate::utils::{finite_window, WindowValue};
 
@@ -37,7 +37,7 @@ pub fn kdj_dense(
     {
         return None;
     }
-    let warmup = (period - 1).checked_add(k - 1)?.checked_add(d - 1)?;
+    let warmup = period - 1 + k_type.lookback(k) + d_type.lookback(d);
     if !finite_window(&[h, l, c], warmup.checked_add(1)?) {
         return None;
     }
@@ -100,11 +100,11 @@ fn kdj_impl<T: WindowValue>(
         extrema(h, l, r.clone(), period, |i, hi, lo| {
             raw[i + 1 - period - r.start] = Some(stochastic(i, hi, lo));
         });
-        let a = average(&raw, k, select(k_type));
+        let a = select(k_type).smooth(&raw, k);
         let Some(start) = a.iter().position(Option::is_some) else {
             return;
         };
-        let b = average(&a[start..], d, select(d_type));
+        let b = select(d_type).smooth(&a[start..], d);
         for (j, (&x, y)) in a[start..].iter().zip(b).enumerate() {
             if let (Some(x), Some(y)) = (x, y) {
                 let i = r.start + period - 1 + start + j;

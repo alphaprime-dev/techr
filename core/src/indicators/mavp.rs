@@ -59,10 +59,11 @@ fn mavp_run(
     kind: MaType,
     out: &mut [Option<f64>],
 ) {
-    let longest = kind.apply(data, max);
-    let Some(start) = longest.iter().position(Option::is_some) else {
+    let start = kind.lookback(max);
+    if start >= data.len() {
         return;
-    };
+    }
+    let longest = kind.smooth(data, max);
     let mut groups = vec![Vec::new(); max - min + 1];
     for (i, p) in periods.iter().enumerate() {
         if let Some(p) = p.filter(|x| x.is_finite()) {
@@ -83,19 +84,12 @@ fn mavp_run(
             }
             continue;
         }
-        let mut values = kind.apply(data, period);
-        let Some(warmup) = values.iter().position(Option::is_some) else {
-            continue;
-        };
-        // Seed recursive averages relative to the common first output row.
-        let offset = if matches!(kind, MaType::Sma | MaType::Default) {
-            0
+        // Keep the full rolling history for SMA to preserve rounding order.
+        let (values, offset) = if matches!(kind, MaType::Sma | MaType::Default) {
+            (kind.smooth(data, period), 0)
         } else {
-            start.saturating_sub(warmup)
+            kind.aligned(data, period, start)
         };
-        if offset > 0 {
-            values = kind.apply(&data[offset..], period);
-        }
         for &i in indices {
             out[i] = values[i - offset];
         }

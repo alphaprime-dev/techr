@@ -1345,6 +1345,15 @@ def test_talib_columns_match_daily_values_and_restart_after_a_gap(
         assert_values_close(column.tail(frame.height).to_list(), expected, 1e-7)
 
 
+def test_fractal_keeps_asymmetric_windows_across_input_paths() -> None:
+    frame = pl.DataFrame({"h": [6., 9., 5., 7., 8.], "l": [3., 4., 1., 2., 3.]})
+    expr = ta.fractal("h", "l", left_bars=1, right_bars=2).struct.unnest()
+    expected = [(None, None)] * 3 + [(100., 0.), (0., 100.)]
+    assert frame.select(expr).rows() == expected
+    gapped = pl.concat([frame, frame.clear(1), frame], rechunk=False)
+    assert gapped.select(expr).rows() == expected + [(None, None)] + expected
+
+
 def test_pivot_levels_accept_literal_lows() -> None:
     df = pl.DataFrame({"h": [6.0, 4.0], "c": [0.0, 2.0]})
     levels = df.select(ta.cpr("h", pl.lit(0.0), "c").struct.unnest())

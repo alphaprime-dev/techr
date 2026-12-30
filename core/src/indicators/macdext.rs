@@ -1,4 +1,4 @@
-use super::momentum::{average, runs, write_macd};
+use super::momentum::{runs, write_macd};
 use super::MaType;
 
 /// MACD with independently selectable moving averages for both legs and signal.
@@ -29,27 +29,17 @@ pub fn macdext(
             simple_macd(data, a, b, signal, &mut out, r.start);
             return;
         }
-        let mut x = average(data, a, ma);
-        let mut y = average(data, b, mb);
-        let (Some(left), Some(right)) = (
-            x.iter().position(Option::is_some),
-            y.iter().position(Option::is_some),
-        ) else {
+        let start = ma.lookback(a).max(mb.lookback(b));
+        if start >= data.len() {
             return;
-        };
-        let start = left.max(right);
-        // Both averages must seed immediately before the first common output.
-        if left < start {
-            x = average(&data[start - left..], a, ma);
         }
-        if right < start {
-            y = average(&data[start - right..], b, mb);
-        }
-        let line = &mut x[left..];
-        for (u, v) in line.iter_mut().zip(&y[right..]) {
+        let (mut x, left) = ma.aligned(data, a, start);
+        let (y, right) = mb.aligned(data, b, start);
+        let line = &mut x[start - left..];
+        for (u, v) in line.iter_mut().zip(&y[start - right..]) {
             *u = u.zip(*v).map(|(u, v)| u - v);
         }
-        let signals = average(line, signal, signal_type);
+        let signals = signal_type.smooth(line, signal);
         for (i, (&u, v)) in line.iter().zip(signals).enumerate() {
             if let (Some(u), Some(v)) = (u, v) {
                 write_macd(&mut out, r.start + start + i, u, v);
@@ -114,6 +104,16 @@ mod tests {
             assert_indicator("macdext_macdsignal", symbol, &macdsignal);
             assert_indicator("macdext_macdhist", symbol, &macdhist);
         }
+    }
+
+    #[test]
+    fn seeds_the_shorter_ema_at_the_common_output() {
+        let close = [1., 2., 8., 10., 6.].map(Some);
+        let (line, signal, histogram) =
+            macdext(&close, 2, MaType::Ema, 4, MaType::Sma, 2, MaType::Sma);
+        assert_eq!(line, [None, None, None, None, Some(0.5)]);
+        assert_eq!(signal[4], Some(2.125));
+        assert_eq!(histogram[4], Some(-1.625));
     }
 
     super::super::momentum::flat_after_gap!(macdext_waits_for_the_selected_signal, 4, 0., |x| {
