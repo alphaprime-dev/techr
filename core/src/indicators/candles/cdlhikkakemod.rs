@@ -22,28 +22,61 @@ first_signal_after_gap!(
     [26, 32, 23, 29]
 );
 
-#[test]
-fn hikkake_dense_preserves_confirmations_across_boundaries_and_gaps() {
-    // Confirmations land on the first output of each ten-bar-aligned chunk.
-    let mut open = [26., 15., 23., 21., 14.].repeat(8192);
-    let mut high = [32., 25., 23., 22., 14.].repeat(8192);
-    let low = [23., 14., 16., 18., 4.].repeat(8192);
-    let close = [29., 23., 16.5, 22., 7.].repeat(8192);
-    for gap in [None, Some(20_480)] {
-        if let Some(i) = gap {
-            // A large expired range changes the serial sum until the gap.
-            high[150] = 1e20;
-            open[i] = f64::NAN;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bars() -> [Vec<f64>; 4] {
+        // Confirmations land on the first output of each ten-bar-aligned chunk.
+        [
+            [26., 15., 23., 21., 14.],
+            [32., 25., 23., 22., 14.],
+            [23., 14., 16., 18., 4.],
+            [29., 23., 16.5, 22., 7.],
+        ]
+        .map(|column| column.repeat(8192))
+    }
+
+    fn check_dense(
+        [open, high, low, close]: [Vec<f64>; 4],
+        warmup: Option<usize>,
+    ) -> Vec<Option<i16>> {
         let cols = [&open[..], &high, &low, &close];
         let mut scores = vec![i16::MIN; open.len()];
-        let warmup = write_hikkake_dense::<true>(cols, &mut scores);
-        assert_eq!(warmup, gap.is_none().then_some(10));
-        let expected = cdlhikkakemod(&open, &high, &low, &close);
-        assert_eq!(expected[10], Some(200));
-        assert_eq!(expected[10_000], Some(if gap.is_some() { 0 } else { 200 }));
-        for (score, serial) in scores.into_iter().zip(expected) {
-            assert_eq!(score, serial.unwrap_or(i16::MIN));
+        assert_eq!(write_hikkake_dense::<true>(cols, &mut scores), warmup);
+        let serial = cdlhikkakemod(&open, &high, &low, &close);
+        for (i, (score, expected)) in scores.into_iter().zip(&serial).enumerate() {
+            assert_eq!(score, expected.unwrap_or(i16::MIN), "row {i}");
         }
+        serial
+    }
+
+    #[test]
+    fn dense_preserves_confirmations_across_chunk_boundaries() {
+        let scores = check_dense(bars(), Some(10));
+        assert_eq!(scores[10], Some(200));
+        assert_eq!(scores[10_000], Some(200));
+    }
+
+    #[test]
+    fn dense_preserves_rounding_drift_after_a_large_range_expires() {
+        let [open, mut high, low, close] = bars();
+        high[150] = 1e20;
+        let scores = check_dense([open, high, low, close], Some(10));
+        assert_eq!(scores[10], Some(200));
+        assert_eq!(scores[10_000], Some(0));
+        assert_eq!(scores[20_495], Some(0));
+    }
+
+    #[test]
+    fn gap_resets_rounding_drift_and_restarts_warmup() {
+        let [mut open, mut high, low, close] = bars();
+        high[150] = 1e20;
+        open[20_480] = f64::NAN;
+        let scores = check_dense([open, high, low, close], None);
+        assert_eq!(scores[10_000], Some(0));
+        assert_eq!(scores[20_480..20_491], [None; 11]);
+        assert_eq!(scores[20_491], Some(0));
+        assert_eq!(scores[20_495], Some(200));
     }
 }
