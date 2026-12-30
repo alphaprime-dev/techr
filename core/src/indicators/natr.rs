@@ -1,7 +1,7 @@
 use super::atr;
 
 /// ATR as a percentage of close, using Techr's ATR warm-up and gap rules.
-/// A zero close produces zero, as in TA-Lib.
+/// A zero close produces zero.
 pub fn natr(
     high: &[Option<f64>],
     low: &[Option<f64>],
@@ -43,7 +43,6 @@ mod tests {
         let high = [2., 5., 3.].map(Some);
         let low = [0., 3., 1.].map(Some);
         let close = [1., 4., 2.].map(Some);
-        // TA-Lib starts at row 2 and returns raw TR for period 1.
         assert_eq!(
             natr(&high, &low, &close, 2),
             vec![None, Some(100.), Some(175.)]

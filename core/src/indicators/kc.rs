@@ -126,7 +126,6 @@ mod tests {
         let high = [2., 5., 3.].map(Some);
         let low = [0., 3., 1.].map(Some);
         let close = [1., 4., 2.].map(Some);
-        // TA-Lib rebases the EMA at the joint lookback, giving 3 at row 2.
         let (upper, middle, lower) = kc(&high, &low, &close, 2, 2.);
         assert_eq!(
             crate::round_vec(middle, 8),

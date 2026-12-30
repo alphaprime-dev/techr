@@ -77,7 +77,7 @@ CASE_TOLERANCES = {
     "stochrsi_percent_k": 1e-4,
 }
 
-TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("ao", lambda: ta.ao("high", "low"), "ao"),
     ("ac", lambda: ta.ac("high", "low"), "ac"),
     ("er", lambda: ta.er("close"), "er"),
@@ -213,7 +213,7 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 
 # Indicators whose expected fixture length matches the input row count.
 CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
-    *TALIB_CASES,
+    *REFERENCE_CASES,
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -263,7 +263,7 @@ CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "atr",
     ),
     ("sma", lambda: ta.sma(pl.col("close"), period=20), "sma"),
-    # TA-Lib v0.8.4, period 20. NATR, KC and Supertrend use Techr's earlier
+    # Reference period: 20. NATR, KC and Supertrend use Techr's earlier
     # ATR seed. KC uses the full typical-price EMA history.
     ("hma", lambda: ta.hma(pl.col("close"), period=20), "hma"),
     ("vwma", lambda: ta.vwma(pl.col("close"), pl.col("volume"), period=20), "vwma"),
@@ -746,7 +746,7 @@ TRUNCATED_CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 ]
 
 
-@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), TALIB_CASES)
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), REFERENCE_CASES)
 def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     name: str, expr_builder: SeriesExprBuilder, expected_name: str
 ) -> None:

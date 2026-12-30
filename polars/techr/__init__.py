@@ -322,7 +322,7 @@ def _ma_type(value: int) -> int:
 def apo(
     expr: IntoExpr, *, fast_period: int = 12, slow_period: int = 26, ma_type: int = 1
 ) -> pl.Expr:
-    """Subtract the long moving average from the short one using a TA-Lib MA code (default EMA)."""
+    """Subtract the long moving average from the short one using an MA code (default EMA)."""
     return _register(
         "apo",
         [expr],
@@ -545,9 +545,8 @@ def marketfi(high: IntoExpr, low: IntoExpr, volume: IntoExpr) -> pl.Expr:
 def candle_patterns(
     open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr
 ) -> list[pl.Expr]:
-    """Return candlestick scores named by lowercase TA-Lib function.
+    """Return Int16 candlestick scores named after their lowercase functions.
 
-    All patterns use Int16, including Hikkake and modified Hikkake with ±200 confirmations.
     Use `ignore_nulls=False` to preserve warm-up and gap nulls.
 
     >>> df = pl.DataFrame({"o": [5.] * 11, "h": [10.] * 11, "l": [0.] * 11, "c": [5.] * 11})
@@ -1376,7 +1375,7 @@ def bbw(
     """
     Return Bollinger Band width as a percentage of the moving average, or zero for a
     zero mean.
-    Set ma_type to a TA-Lib moving average code for the center (default SMA).
+    Set ma_type to a moving average code for the center (default SMA).
     """
     return _register(
         "bbw",
@@ -1401,7 +1400,7 @@ def percentb(
     """
     Return the price's fractional position between the Bollinger Bands, or 0.5 when they
     coincide.
-    Set ma_type to a TA-Lib moving average code for the center (default SMA).
+    Set ma_type to a moving average code for the center (default SMA).
     """
     return _register(
         "percentb",

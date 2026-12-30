@@ -106,7 +106,6 @@ mod tests {
         let high = [2., 5., 3.].map(Some);
         let low = [0., 3., 1.].map(Some);
         let close = [1., 4., 2.].map(Some);
-        // TA-Lib seeds at row 2 with a lower band of -1.5.
         assert_eq!(
             supertrend(&high, &low, &close, 2, 1.),
             vec![None, Some(0.), Some(0.)]

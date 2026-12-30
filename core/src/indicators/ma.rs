@@ -1,6 +1,6 @@
 use super::*;
 
-/// Moving average selectors in TA-Lib code order (0 through 16).
+/// Moving average selectors in numeric order (0 through 16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaType {
     Sma,
@@ -23,7 +23,7 @@ pub enum MaType {
 }
 
 impl MaType {
-    /// Decode a TA-Lib moving average selector.
+    /// Decode a moving average selector.
     pub fn from_code(code: u8) -> Option<Self> {
         use MaType::*;
         [

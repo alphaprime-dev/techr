@@ -318,7 +318,7 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable, load_expected};
 
     #[test]
-    fn indicators_match_talib_on_daily_prices() {
+    fn indicators_match_expected_daily_values() {
         for symbol in ["TSLA", "005930"] {
             // Given
             let path = format!("../data/{symbol}.json");

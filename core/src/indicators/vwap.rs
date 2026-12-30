@@ -54,7 +54,6 @@ mod tests {
 
     #[test]
     fn test_vwap_anchors_to_input_and_preserves_totals_across_gaps() {
-        // TA-Lib carries 0 before the first trade. Techr leaves it unavailable.
         let price = [Some(2.), Some(4.), None, Some(8.), Some(10.)];
         let volume = [Some(0.), Some(2.), Some(3.), Some(0.), Some(2.)];
         assert_eq!(vwap(&price, &price, &price, &[], None), vec![None; 5]);

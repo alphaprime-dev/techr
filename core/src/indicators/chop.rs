@@ -69,7 +69,6 @@ mod tests {
 
     #[test]
     fn test_chop_flat_range_is_unavailable() {
-        // TA-Lib returns 100 for a flat window.
         let data = [Some(1.); 3];
         for period in [1, 2] {
             assert_eq!(chop(&data, &data, &data, period), vec![None; 3]);

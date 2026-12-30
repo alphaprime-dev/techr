@@ -35,7 +35,7 @@ fn compute<O: From<f64> + Default + Clone>(
     if period == 0 || period > data.len() {
         return out;
     }
-    // TA-Lib uses a truncated pi for decay and degrees for the phase.
+    // Use truncated pi for decay and degrees for the phase.
     #[allow(clippy::approx_constant)]
     let decay = (-1.414 * 3.14159 / period as f64).exp();
     let phase = (1.414 * 180.0 / period as f64).to_radians();
