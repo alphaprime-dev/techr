@@ -15,4 +15,4 @@ impl super::FinitePrices<'_> {
         self.independent_efficiency(period, er_step)
     }
 }
-window_stream!(Er, er, (data), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+window_stream!(Er, er, (data), (period: usize = 10 => DEFAULT_PERIOD), period, 1);

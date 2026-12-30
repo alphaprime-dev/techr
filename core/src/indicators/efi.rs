@@ -74,27 +74,6 @@ pub mod stream {
 }
 
 #[cfg(test)]
-mod stream_tests {
-    #[test]
-    fn preview_and_commit_match_history_across_gaps() {
-        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
-        values[4] = None;
-        let low = values.map(|x| x.map(|v| v * 0.5));
-
-        let expected = super::efi(&values, &low, 2);
-        let mut state = super::stream::Efi::new(2);
-        assert_eq!(state.initialize(&values, &low), expected);
-        state.reset();
-        for i in 0..values.len() {
-            let expected = super::efi(&values[..=i], &low[..=i], 2);
-            let point = expected[i];
-            assert_eq!(state.preview(values[i], low[i]), point);
-            assert_eq!(state.commit(values[i], low[i]), point);
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;

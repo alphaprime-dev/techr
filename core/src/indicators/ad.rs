@@ -23,30 +23,6 @@ composite_stream!(
 );
 
 #[cfg(test)]
-mod stream_tests {
-    #[test]
-    fn preview_and_commit_match_history_across_gaps() {
-        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
-        values[4] = None;
-        let low = values.map(|x| x.map(|v| v * 0.5));
-        let volume = values.map(|x| x.map(|v| v * 100.));
-        let expected = super::ad(&values, &low, &values, &volume);
-        let mut state = super::stream::Ad::new();
-        assert_eq!(state.initialize(&values, &low, &values, &volume), expected);
-        state.reset();
-        for i in 0..values.len() {
-            let expected = super::ad(&values[..=i], &low[..=i], &values[..=i], &volume[..=i]);
-            let point = expected[i];
-            assert_eq!(
-                state.preview(values[i], low[i], values[i], volume[i]),
-                point
-            );
-            assert_eq!(state.commit(values[i], low[i], values[i], volume[i]), point);
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;

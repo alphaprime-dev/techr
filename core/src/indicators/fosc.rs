@@ -68,7 +68,7 @@ composite_stream!(
     Fosc,
     use super::super::linearreg::RollingFit;
     use crate::Regression;
-    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    (data), (period: usize = 5 => DEFAULT_PERIOD), 1,
     { fit: RollingFit = RollingFit::default(), prior: Option<f64> = None },
     |s| {
         let prior=s.prior;

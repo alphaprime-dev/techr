@@ -507,6 +507,43 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable, load_expected};
 
     #[test]
+    fn volume_streams_resume_from_history_across_price_and_volume_gaps() {
+        const HISTORY: usize = 30;
+        for symbol in ["TSLA", "005930"] {
+            let path = format!("../data/{symbol}.json");
+            let [h, l, mut c, mut v] =
+                ["h", "l", "c", "v"].map(|key| load_data_nullable(&path, key));
+            c[35] = None;
+            v[53] = None;
+
+            macro_rules! check {
+                ($state:expr, $expected:expr, $($column:ident),+) => {{
+                    let mut state = $state;
+                    state.initialize($(&$column[..HISTORY]),+);
+                    for (i, point) in $expected.into_iter().enumerate().skip(HISTORY) {
+                        assert_eq!(state.preview($($column[i]),+), point, "{symbol} preview at {i}");
+                        assert_eq!(state.commit($($column[i]),+), point, "{symbol} commit at {i}");
+                    }
+                }};
+            }
+
+            check!(stream::Ad::new(), ad(&h, &l, &c, &v), h, l, c, v);
+            check!(stream::Cmf::new(2), cmf(&h, &l, &c, &v, 2), h, l, c, v);
+            check!(stream::Co::new(2, 3), co(&h, &l, &c, &v, 2, 3), h, l, c, v);
+            check!(stream::Mfi::new(2), mfi(&h, &l, &c, &v, 2), h, l, c, v);
+            check!(stream::Efi::new(2), efi(&c, &v, 2), c, v);
+            let (line, signal) = eom(&h, &l, &v, 2, 2, 10000.);
+            check!(
+                stream::Eom::new(2, 2, 10000.),
+                line.into_iter().zip(signal),
+                h,
+                l,
+                v
+            );
+        }
+    }
+
+    #[test]
     fn indicators_match_expected_daily_values() {
         for symbol in ["TSLA", "005930"] {
             // Given

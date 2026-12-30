@@ -99,6 +99,17 @@ test('omitted options use indicator defaults and partial options retain other de
   assert.ok(api.ema(close, { period: 0 }).every(Number.isNaN))
 })
 
+test('indicator defaults match Polars when options are omitted', () => {
+  const { close } = tsla
+  const periods = { er: 10, rma: 30, cti: 20, fosc: 5, vhf: 28, median: 30, percentile: 100, percentrank: 100, vidya: 12 }
+  for (const [name, period] of Object.entries(periods)) {
+    assert.deepEqual(api[name](close), api[name](close, { period }), name)
+  }
+  // Override one lag because swapping the two default lags leaves their sum unchanged.
+  assert.deepEqual(api.coppock(close, { roc1Period: 7 }), api.coppock(close, { roc1Period: 7, roc2Period: 14 }))
+  assert.deepEqual(api.coppock(close, { roc2Period: 7 }), api.coppock(close, { roc1Period: 11, roc2Period: 7 }))
+})
+
 test('EMA keeps valid zeros and resumes after non-finite prices', t => {
   const prices = [0, 0, Infinity, -Infinity, NaN, 3]
   const expected = new Float64Array([NaN, 0, NaN, NaN, NaN, 2])
@@ -159,24 +170,29 @@ test('WASM memory plateaus during sustained previews and explicit disposal', asy
   assert.equal(exercise(), warm)
 })
 
-test('a Worker can explicitly initialize the manual entry before computing indicators', async t => {
-  const worker = new Worker(`
-    const { parentPort, workerData } = require('node:worker_threads')
-    const assert = require('node:assert/strict')
-    import(workerData).then(async ({ init, ema }) => {
-      assert.throws(() => ema([1]))
-      await assert.rejects(init(new Uint8Array([0])))
-      assert.throws(() => ema([1]))
-      const loading = init()
-      assert.equal(init(), loading)
-      await loading
-      parentPort.postMessage(ema([1, 2, 3], { period: 2 }))
-    })
-  `, { eval: true, workerData: new URL('./dist/manual.js', import.meta.url).href })
-  t.after(() => worker.terminate())
-  const [values] = await once(worker, 'message')
-  assert.deepEqual(values, new Float64Array([NaN, 1.5, 2.5]))
-})
+for (const [label, source] of [
+  ['the default URL', undefined],
+  ['a resolved file URL string', import.meta.resolve('techr/native_bg.wasm')],
+]) {
+  test(`a Worker can retry manual initialization with ${label}`, async t => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      const assert = require('node:assert/strict')
+      import(workerData.entry).then(async ({ init, ema }) => {
+        assert.throws(() => ema([1]))
+        await assert.rejects(init(new Uint8Array([0])))
+        assert.throws(() => ema([1]))
+        const loading = init(workerData.source)
+        assert.equal(init(), loading)
+        await loading
+        parentPort.postMessage(ema([1, 2, 3], { period: 2 }))
+      })
+    `, { eval: true, workerData: { entry: import.meta.resolve('techr/manual'), source } })
+    t.after(() => worker.terminate())
+    const [values] = await once(worker, 'message')
+    assert.deepEqual(values, new Float64Array([NaN, 1.5, 2.5]))
+  })
+}
 
 test('Ichimoku assigns the new close to the displaced lagging span', t => {
   const state = new api.stream.ICHIMOKU({ baseLinePeriod: 2, conversionLinePeriod: 2, leadingSpanBPeriod: 2 })

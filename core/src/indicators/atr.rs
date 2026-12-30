@@ -129,14 +129,15 @@ mod tests {
             Some(0.),
             Some(8.),
         ];
+        let close = [3., 8.5, 3., 2.5, 0., 3., 0.5, 9.].map(Some);
         let mut state = super::stream::Atr::new(2);
-        let expected = super::atr(&high, &low, &low, 2);
+        let expected = super::atr(&high, &low, &close, 2);
         for i in 0..high.len() {
             state.preview(100., 0., 22.);
-            assert_eq!(state.preview(high[i], low[i], low[i]), expected[i]);
-            assert_eq!(state.commit(high[i], low[i], low[i]), expected[i]);
+            assert_eq!(state.preview(high[i], low[i], close[i]), expected[i]);
+            assert_eq!(state.commit(high[i], low[i], close[i]), expected[i]);
         }
-        assert_eq!(state.initialize(&high, &low, &low), expected);
+        assert_eq!(state.initialize(&high, &low, &close), expected);
     }
 
     #[test]

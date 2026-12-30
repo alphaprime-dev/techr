@@ -12,7 +12,7 @@ pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<(Vec<f64>
         .then(|| (quantile(data, period, Some(p)), period - 1))
 }
 
-window_stream!(Percentile, percentile, (data), (period: usize = 20 => DEFAULT_PERIOD, percentile: f64 = 50.0 => DEFAULT_PERCENTILE), period, 1);
+window_stream!(Percentile, percentile, (data), (period: usize = 100 => DEFAULT_PERIOD, percentile: f64 = 50.0 => DEFAULT_PERCENTILE), period, 1);
 
 #[cfg(test)]
 mod tests {

@@ -118,7 +118,7 @@ pub mod stream {
     }
 
     impl Vidya {
-        pub const DEFAULT_PERIOD: usize = 14;
+        pub const DEFAULT_PERIOD: usize = 12;
         pub const DEFAULT_CMO_PERIOD: usize = 9;
         pub fn new(period: usize, cmo_period: usize) -> Self {
             Self {
@@ -214,7 +214,7 @@ mod tests {
             .map(|i| Some(((i * 13) % 29) as f64 / 5.))
             .collect();
         data[48] = None;
-        let expected = super::vidya(&data, 14, 9);
+        let expected = super::vidya(&data, 12, 9);
         let mut state = super::stream::Vidya::default();
         for (i, &v) in data.iter().enumerate() {
             state.preview(999.);

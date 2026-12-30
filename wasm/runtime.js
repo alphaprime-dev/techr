@@ -12,6 +12,7 @@ export function init(source) {
 }
 
 async function initialize(source = new URL('./native_bg.wasm', import.meta.url)) {
+  if (typeof source === 'string' && /^file:/i.test(source)) source = new URL(source)
   if (source instanceof URL && source.protocol === 'file:' && globalThis.process?.versions?.node) {
     const fs = 'node:fs/promises'
     const { readFile } = await import(/* @vite-ignore */ fs)

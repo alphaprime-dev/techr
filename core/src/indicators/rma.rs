@@ -42,7 +42,7 @@ pub mod stream {
     }
 
     impl Rma {
-        pub const DEFAULT_PERIOD: usize = 14;
+        pub const DEFAULT_PERIOD: usize = 30;
 
         pub fn new(period: usize) -> Self {
             Self {
