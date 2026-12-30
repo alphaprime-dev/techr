@@ -60,6 +60,26 @@ mod tests {
     }
 
     #[test]
+    fn follows_each_smoothers_first_valid_row() {
+        let x = [Some(3.); 128];
+        for code in 0..=16 {
+            let ma = MaType::from_code(code).unwrap();
+            for period in [1, 3, 10] {
+                let smooth = ma.smooth(&x, period);
+                let start = smooth.iter().position(Option::is_some).unwrap();
+                let (line, signal) = kstext(&x, [1; 4], [period; 4], period, ma, ma);
+                for values in [line, signal] {
+                    assert_eq!(
+                        values.iter().position(Option::is_some),
+                        Some(1 + 2 * start),
+                        "{ma:?} {period}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn neutral_on_zero_range() {
         let x = [Some(0.); 68];
         let (a, b) = kstext(

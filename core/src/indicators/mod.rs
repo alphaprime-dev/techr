@@ -298,6 +298,7 @@ pub use stddev::*;
 pub use stochf::*;
 pub use stochrsi::*;
 pub use stochs::*;
+pub use study::StudyColumn;
 pub use supertrend::*;
 pub use swak_2php::*;
 pub use swak_bp::*;

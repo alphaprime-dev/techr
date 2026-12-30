@@ -42,9 +42,9 @@ impl FinitePrices<'_> {
         {
             return None;
         }
-        let back = periods.map(|n| warmup(n, roc_ma));
+        let back = periods.map(|n| roc_ma.lookback(n));
         let first = roc.iter().zip(back).map(|(r, b)| r + b).max().unwrap();
-        let delay = warmup(signal, signal_ma);
+        let delay = signal_ma.lookback(signal);
         let len_rows = data.len();
         if len_rows < first + delay + 1 {
             return None;
@@ -72,7 +72,7 @@ impl FinitePrices<'_> {
                 }
             } else {
                 let raw: Line = rates.map(Some).collect();
-                let smoothed = smooth(&raw, periods[j], roc_ma);
+                let smoothed = roc_ma.smooth(&raw, periods[j]);
                 for (out, v) in values.iter_mut().zip(&smoothed[back[j]..]) {
                     *out += weight * v.unwrap_or(f64::NAN);
                 }
@@ -111,40 +111,13 @@ impl FinitePrices<'_> {
             return Some(([line, sig], first + delay));
         }
         let src: Line = sums.iter().copied().map(Some).collect();
-        let averaged = smooth(&src, signal, signal_ma);
+        let averaged = signal_ma.smooth(&src, signal);
         let rows = first + delay..len_rows;
 
         for (v, s) in sig[rows].iter_mut().zip(&averaged[delay..]) {
             *v = s.unwrap_or(f64::NAN);
         }
         Some(([line, sig], first + delay))
-    }
-}
-
-fn smooth(x: &[Option<f64>], period: usize, ma: MaType) -> Line {
-    if period == 1 {
-        x.to_vec()
-    } else {
-        ma.apply(x, period)
-    }
-}
-
-fn warmup(n: usize, ma: MaType) -> usize {
-    if n == 1 {
-        return 0;
-    }
-    match ma {
-        MaType::Dema => 2 * (n - 1),
-        MaType::Tema => 3 * (n - 1),
-        MaType::T3 => 6 * (n - 1),
-        MaType::Kama => n,
-        MaType::Mama => 32,
-        MaType::Hma => n + n.isqrt() - 2,
-        MaType::Identity => 0,
-        MaType::Zlema => n - 1 + (n - 1) / 2,
-        MaType::Vidya => (3 * n + 2) / 4,
-        MaType::Ssf => (n - 1).max(3),
-        _ => n - 1,
     }
 }
 

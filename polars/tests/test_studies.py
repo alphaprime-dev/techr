@@ -74,6 +74,12 @@ def test_sqzmom_overflow_keeps_prior_values() -> None:
     assert result["momentum"][2] == 0.0
     assert result["momentum"][4] is None
     assert result["squeeze"][2] == 0.0
+    assert result["squeeze"][4] == 0.0
+    split = pl.concat([df, df.clear(1), df], rechunk=False)
+    recovered = split.select(
+        ta.sqzmom("x", "x", "x", bb_period=2, kc_period=2).struct.unnest()
+    )
+    assert recovered.tail(df.height).equals(result)
 
 
 def test_alligator_display_shifts_preserve_calculation_rows() -> None:

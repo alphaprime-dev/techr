@@ -2,6 +2,32 @@ use super::FinitePrices;
 
 pub(super) type Line = Vec<Option<f64>>;
 
+pub enum StudyColumn {
+    Dense { values: Vec<f64>, warmup: usize },
+    Nullable(Vec<Option<f64>>),
+}
+
+fn valid_value(v: f64) -> Option<f64> {
+    (!v.is_nan()).then_some(v)
+}
+
+impl StudyColumn {
+    pub fn from_dense(values: Vec<f64>, warmup: usize) -> Self {
+        let warmup = warmup.min(values.len());
+        if values
+            .iter()
+            .fold(false, |missing, x| missing | valid_value(*x).is_none())
+        {
+            let mut line = Vec::with_capacity(values.len());
+            line.resize(warmup, None);
+            line.extend(values.into_iter().skip(warmup).map(valid_value));
+            Self::Nullable(line)
+        } else {
+            Self::Dense { values, warmup }
+        }
+    }
+}
+
 /// Split nullable inputs into aligned runs and scatter dense results back into the original rows.
 pub(super) fn studies<const N: usize, const M: usize>(
     inputs: [&[Option<f64>]; N],
@@ -29,12 +55,7 @@ pub(super) fn studies<const N: usize, const M: usize>(
             {
                 for (dst, src) in out.iter_mut().zip(values) {
                     dst.resize(start + warmup, None);
-                    dst.extend(
-                        src[warmup..]
-                            .iter()
-                            .copied()
-                            .map(|v| (!v.is_nan()).then_some(v)),
-                    );
+                    dst.extend(src[warmup..].iter().copied().map(valid_value));
                 }
             }
             for col in &mut cols {
