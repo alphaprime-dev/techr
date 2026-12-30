@@ -202,6 +202,42 @@ patterns! {
     cdlxsidegap3methods => SideGapThreeMethods,
 }
 
+const MISSING: i16 = i16::MIN;
+
+/// Decode a score from a dense output buffer, including gaps and warm-up rows.
+pub fn candle_score(value: i16) -> Option<i16> {
+    (value != MISSING).then_some(value)
+}
+
+/// Contiguous scores for columnar consumers, with a fast path for gapless input.
+pub struct CandleScores {
+    values: Vec<i16>,
+    warmup: Option<usize>,
+}
+
+impl CandleScores {
+    fn new(len: usize, write: impl FnOnce(&mut [i16]) -> Option<usize>) -> Self {
+        let mut values = vec![MISSING; len];
+        let warmup = write(&mut values);
+        Self { values, warmup }
+    }
+
+    /// A known prefix of unavailable rows followed only by valid scores.
+    pub fn warmup(&self) -> Option<usize> {
+        self.warmup
+    }
+
+    /// Validity per row, including gaps and the following warm-up.
+    pub fn validity(&self) -> impl ExactSizeIterator<Item = bool> + '_ {
+        self.values.iter().map(|&v| candle_score(v).is_some())
+    }
+
+    /// Consume the scores without copying. Apply the validity mask to these values.
+    pub fn into_values(self) -> Vec<i16> {
+        self.values
+    }
+}
+
 trait Score: From<i16> + Send {
     const DENSE: bool;
 }
@@ -218,11 +254,17 @@ impl CandlePattern {
         self.evaluate(columns)
     }
 
-    /// Write only valid scores into a caller-initialized buffer. Returns the
+    /// Return scores and validity for a columnar output.
+    pub fn scores_dense(self, columns: [&[f64]; 4]) -> CandleScores {
+        CandleScores::new(columns[0].len(), |out| self.write(columns, out))
+    }
+
+    /// Replace every score in a reusable buffer. Returns the
     /// warm-up length if all remaining rows are valid, or None for gaps
     /// or unequal lengths or invalid penetration. Inputs wholly within warm-up return their length.
-    /// Unavailable rows retain their initial values.
+    /// Use [`candle_score`] to distinguish unavailable rows from valid zeros.
     pub fn write_dense(self, columns: [&[f64]; 4], out: &mut [i16]) -> Option<usize> {
+        out.fill(MISSING);
         self.write(columns, out)
     }
 

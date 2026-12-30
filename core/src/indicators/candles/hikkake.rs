@@ -15,13 +15,25 @@ pub(super) fn hikkake<const MODIFIED: bool, T: Copy + Into<Option<f64>>>(
     out
 }
 
-/// Write Hikkake scores into a prefilled buffer, preserving unavailable slots.
+/// Return Hikkake scores and validity for a columnar output.
+pub fn hikkake_scores_dense<const MODIFIED: bool>(columns: [&[f64]; 4]) -> CandleScores {
+    CandleScores::new(columns[0].len(), |out| {
+        write_hikkake::<MODIFIED>(columns, out)
+    })
+}
+
+/// Replace every Hikkake score. Use [`candle_score`] to decode unavailable rows.
 /// Returns the warm-up length for gapless input and None for gaps or length mismatches.
 /// Inputs entirely within warm-up return their length without checking for gaps.
 pub fn write_hikkake_dense<const MODIFIED: bool>(
     columns: [&[f64]; 4],
     out: &mut [i16],
 ) -> Option<usize> {
+    out.fill(MISSING);
+    write_hikkake::<MODIFIED>(columns, out)
+}
+
+fn write_hikkake<const MODIFIED: bool>(columns: [&[f64]; 4], out: &mut [i16]) -> Option<usize> {
     if columns.iter().any(|col| col.len() != out.len()) {
         return None;
     }

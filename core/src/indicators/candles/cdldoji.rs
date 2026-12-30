@@ -46,3 +46,30 @@ fn doji_keeps_the_serial_threshold_after_a_large_range_expires() {
     assert_eq!(&scores[30_000..30_011], &[None; 11]);
     assert_eq!(scores[30_011], Some(100));
 }
+
+#[test]
+fn reused_buffer_clears_old_signals_on_gaps_and_invalid_lengths() {
+    let open = [5.; 25];
+    let high = [10.; 25];
+    let low = [0.; 25];
+    let mut close = open;
+    let mut out = [100; 25];
+    let pattern = CandlePattern::Doji;
+    assert_eq!(pattern.write_dense([&open, &high, &low, &close], &mut out), Some(10));
+    assert_eq!(out[11], 100);
+    close[11] = f64::NAN;
+    close[22] = 8.;
+    let columns = [&open[..], &high, &low, &close];
+    assert_eq!(pattern.write_dense(columns, &mut out), None);
+    let scores = out.map(candle_score);
+    assert_eq!(scores[..10], [None; 10]);
+    assert_eq!(scores[10], Some(100));
+    assert_eq!(scores[11..22], [None; 11]);
+    assert_eq!(scores[22..], [Some(0), Some(100), Some(100)]);
+    let dense = pattern.scores_dense(columns);
+    assert_eq!(dense.warmup(), None);
+    assert!(dense.validity().eq(scores.iter().map(Option::is_some)));
+    assert_eq!(dense.into_values(), out);
+    assert_eq!(pattern.write_dense([&open, &high, &low, &close[..24]], &mut out), None);
+    assert_eq!(out.map(candle_score), [None; 25]);
+}

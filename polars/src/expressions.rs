@@ -2286,16 +2286,16 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
 
 fn candle_series(
     inputs: &[Series],
-    write: impl FnOnce([&[f64]; 4], &mut [i16]) -> Option<usize>,
+    compute: impl FnOnce([&[f64]; 4]) -> core::CandleScores,
 ) -> PolarsResult<Series> {
     with_candle_columns(inputs, |cols| {
-        const MISSING: i16 = i16::MIN;
-        let mut scores = vec![MISSING; cols[0].len()];
-        let validity = match write(cols, &mut scores) {
-            Some(warmup) => warmup_mask(scores.len(), warmup),
-            None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
+        let scores = compute(cols);
+        let validity = match scores.warmup() {
+            Some(warmup) => warmup_mask(cols[0].len(), warmup),
+            None => scores.validity().collect(),
         };
-        Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+        Int16Chunked::from_vec_validity("".into(), scores.into_values(), Some(validity))
+            .into_series()
     })
 }
 
@@ -2343,8 +2343,8 @@ macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
         #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
-            candle_series(inputs, |cols, out| {
-                core::CandlePattern::$pattern.write_dense(cols, out)
+            candle_series(inputs, |cols| {
+                core::CandlePattern::$pattern.scores_dense(cols)
             })
         }
     };
@@ -2359,8 +2359,8 @@ macro_rules! penetration_candle {
     ($name:ident,$pattern:ident) => {
         #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series], kwargs: PenetrationKwargs) -> PolarsResult<Series> {
-            candle_series(inputs, |cols, out| {
-                core::CandlePattern::$pattern(kwargs.penetration).write_dense(cols, out)
+            candle_series(inputs, |cols| {
+                core::CandlePattern::$pattern(kwargs.penetration).scores_dense(cols)
             })
         }
     };
@@ -2382,11 +2382,11 @@ penetration_candle!(cdleveningstar, EveningStar);
 candle_expr!(cdlgapsidesidewhite, GapSideSideWhite);
 #[polars_expr(output_type=Int16)]
 fn cdlhikkake(inputs: &[Series]) -> PolarsResult<Series> {
-    candle_series(inputs, core::write_hikkake_dense::<false>)
+    candle_series(inputs, core::hikkake_scores_dense::<false>)
 }
 #[polars_expr(output_type=Int16)]
 fn cdlhikkakemod(inputs: &[Series]) -> PolarsResult<Series> {
-    candle_series(inputs, core::write_hikkake_dense::<true>)
+    candle_series(inputs, core::hikkake_scores_dense::<true>)
 }
 candle_expr!(cdlidentical3crows, IdenticalThreeCrows);
 candle_expr!(cdlkicking, Kicking);

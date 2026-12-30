@@ -42,11 +42,11 @@ mod tests {
         warmup: Option<usize>,
     ) -> Vec<Option<i16>> {
         let cols = [&open[..], &high, &low, &close];
-        let mut scores = vec![i16::MIN; open.len()];
+        let mut scores = vec![200; open.len()];
         assert_eq!(write_hikkake_dense::<true>(cols, &mut scores), warmup);
         let serial = cdlhikkakemod(&open, &high, &low, &close);
         for (i, (score, expected)) in scores.into_iter().zip(&serial).enumerate() {
-            assert_eq!(score, expected.unwrap_or(i16::MIN), "row {i}");
+            assert_eq!(candle_score(score), *expected, "row {i}");
         }
         serial
     }
