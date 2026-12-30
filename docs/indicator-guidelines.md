@@ -9,10 +9,24 @@
   indicator-specific tests in the same file. Share common calculations
   without grouping distinct indicators in one file.
 - **Keep outputs aligned with inputs.** Return one value per row. Use Rust
-  `None` (Polars `null`) when a value is unavailable, including during warm-up.
+  `None` (Polars `null`, JavaScript `NaN`) when a value is unavailable, including during warm-up.
   Preserve valid zeros.
 - **Preserve precision.** Do not round intermediate values or indicator outputs.
 - **Test real data and edge cases.** Add regression tests using the TSLA and
   005930 fixtures and expected values in `data/expected/`. Follow the warm-up
   and gap handling of any indicators you reuse. Test the first valid output,
   recovery after gaps, and relevant cases such as flat inputs or zero denominators.
+
+## Adding a streaming indicator
+
+- Keep the [stream](streaming.md) beside the batch function and re-export its
+  type through `indicators::stream`. Use `window_stream!` for a bounded lookback
+  and `composite_stream!` for a custom update step. Write a dedicated struct
+  when the indicator needs a different initialization or preview strategy.
+- Share the calculation and preserve the order of floating-point operations.
+  Compare `preview` and `commit` with the batch result for the same history,
+  including after gaps and when a large outlier leaves the window.
+- Define defaults in Rust. Prefer TA-Lib defaults where available and use
+  market conventions otherwise. Register the [WASM binding](../wasm/indicators.txt)
+  in argument order. Each row contains the batch name, Rust type, inputs,
+  options and outputs. Mark floating-point options with `!`.

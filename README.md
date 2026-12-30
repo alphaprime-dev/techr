@@ -1,7 +1,7 @@
 # Techr
 
-Techr calculates technical indicators from price and volume data. Use it in Rust
-or add indicators to a Python Polars DataFrame with expressions.
+Techr calculates technical indicators from price and volume data in Rust,
+Python with Polars, and JavaScript or TypeScript with WebAssembly.
 
 [Browse supported indicators](polars/README.md#supported-indicators) · [Rust source](core/src/indicators)
 
@@ -51,6 +51,23 @@ fn main() {
     println!("{averages:?}");
 }
 ```
+
+## JavaScript and TypeScript
+
+After [building and installing the WebAssembly package](docs/wasm.md),
+calculate the same five-day average. Missing values appear as `NaN`.
+
+```js
+import { sma } from 'techr'
+
+const close = [67500, 66600, 66700, 67300, 67400, 67700, 67000]
+console.log(sma(close, { period: 5 }).slice(-3)) // [67100, 67140, 67220]
+```
+
+## Streaming
+
+In Rust and JavaScript, use `preview` while a candle is forming and `commit`
+once when it closes. See the [streaming guide](docs/streaming.md) for examples.
 
 ## Development
 
