@@ -13,7 +13,7 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
-    fn matches_talib_on_market_prices() {
+    fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {
             let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
             let scores = ht_trendline(&c);

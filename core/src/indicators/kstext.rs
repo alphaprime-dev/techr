@@ -29,7 +29,7 @@ impl FinitePrices<'_> {
         roc_ma: MaType,
         signal_ma: MaType,
     ) -> Option<([Vec<f64>; 2], usize)> {
-        // TA-Lib caps selectable MA periods more tightly than KST's fixed SMA.
+        // Selectable moving averages have a smaller maximum period than KST's fixed SMA.
         if periods.into_iter().chain([signal]).any(|n| n > 10_000) {
             return None;
         }
@@ -43,7 +43,7 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
-    fn matches_talib_on_market_prices() {
+    fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {
             let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");
             let scores = kstext(

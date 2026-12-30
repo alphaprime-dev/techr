@@ -77,7 +77,7 @@ CASE_TOLERANCES = {
     "stochrsi_percent_k": 1e-4,
 }
 
-TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("ao", lambda: ta.ao("high", "low"), "ao"),
     ("ac", lambda: ta.ac("high", "low"), "ac"),
     ("er", lambda: ta.er("close"), "er"),
@@ -182,7 +182,7 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 
 # Indicators whose expected fixture length matches the input row count.
 CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
-    *TALIB_CASES,
+    *REFERENCE_CASES,
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -232,7 +232,7 @@ CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "atr",
     ),
     ("sma", lambda: ta.sma(pl.col("close"), period=20), "sma"),
-    # TA-Lib v0.8.4, period 20. NATR, KC and Supertrend use Techr's earlier
+    # Reference period: 20. NATR, KC and Supertrend use Techr's earlier
     # ATR seed. KC uses the full typical-price EMA history.
     ("hma", lambda: ta.hma(pl.col("close"), period=20), "hma"),
     ("vwma", lambda: ta.vwma(pl.col("close"), pl.col("volume"), period=20), "vwma"),
@@ -715,7 +715,7 @@ TRUNCATED_CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 ]
 
 
-@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), TALIB_CASES)
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), REFERENCE_CASES)
 def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     name: str, expr_builder: SeriesExprBuilder, expected_name: str
 ) -> None:
@@ -729,7 +729,7 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
 
     assert len(scores) == prices.height
     if name.startswith("cdl"):
-        assert scores.dtype == pl.Int8
+        assert scores.dtype == pl.Int16
         assert scores.slice(first + 2).to_list() == expected
     assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
     assert scores[first + 1] is None
@@ -1186,19 +1186,19 @@ def test_candles_distinguish_warmup_gaps_and_neutral_scores(gap: float | None) -
     close[26] = 7.0
     df = pl.DataFrame({"o": [5.0] * n, "h": [10.0] * n, "l": [0.0] * n, "c": close})
     result = df.select(ta.cdldoji("o", "h", "l", "c")).to_series()
-    assert result.dtype == pl.Int8
+    assert result.dtype == pl.Int16
     assert result.to_list() == (
         [None] * 10 + [100] * 5 + [None] * 11 + [0] + [100] * 13
     )
 
 
-def test_engulfing_preserves_signed_int8_scores_in_lazy_queries() -> None:
+def test_engulfing_preserves_signed_int16_scores_in_lazy_queries() -> None:
     df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]})
     expr = ta.cdlengulfing("o", pl.lit(8), pl.lit(1), "c").alias("score")
     query = df.lazy().select(expr)
-    assert query.collect_schema()["score"] == pl.Int8
+    assert query.collect_schema()["score"] == pl.Int16
     scores = cast(pl.DataFrame, query.collect())["score"]
-    assert scores.dtype == pl.Int8
+    assert scores.dtype == pl.Int16
     assert scores.to_list() == [None, None, 80, -80, 100, -100, 0]
 
 
@@ -1217,9 +1217,17 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
     scores = load_ohlcv(symbol).select(
         ta.candle_patterns("open", "high", "low", "close")
     )
-    assert scores.dtypes == [pl.Int8] * 30
+    assert scores.dtypes == [pl.Int16] * 30
     for name in scores.columns:
         assert scores[name].to_list() == load_expected(name, symbol)
+
+
+def test_candle_patterns_sum_preserves_overlapping_signals() -> None:
+    frame = pl.DataFrame({"o": [5.0] * 20, "h": [10.0] * 20, "l": [0.0] * 20, "c": [5.0] * 20})
+    scores = frame.select(ta.candle_patterns("o", "h", "l", "c"))
+    total = scores.select(pl.sum_horizontal(pl.all(), ignore_nulls=False)).to_series()
+    assert total[0] is None
+    assert total[-1] == 300
 
 
 def test_candle_patterns_keeps_selections_independent() -> None:

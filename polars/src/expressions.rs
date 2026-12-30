@@ -2739,13 +2739,13 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
 
 fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
     // All valid signals are in -100..=100. Untouched slots become null.
-    const MISSING: i8 = i8::MIN;
+    const MISSING: i16 = i16::MIN;
     let mut scores = vec![MISSING; cols[0].len()];
     let validity = match pattern.write_dense(cols, &mut scores) {
         Some(warmup) => warmup_mask(scores.len(), warmup),
         None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
     };
-    Int8Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+    Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
 }
 
 fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
@@ -2787,7 +2787,7 @@ fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResul
 
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
-        #[polars_expr(output_type=Int8)]
+        #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
             candle_series(core::CandlePattern::$pattern, inputs)
         }

@@ -116,7 +116,7 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
-    fn matches_talib_on_market_prices() {
+    fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {
             let load = |field: &str| load_data_nullable(&format!("../data/{symbol}.json"), field);
             let h = load("h");
