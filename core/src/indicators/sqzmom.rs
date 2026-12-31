@@ -156,7 +156,8 @@ composite_stream!(
     use super::super::momentum::RangeWindow;
     use super::super::linearreg::RollingFit;
     use super::midpoint;
-    use std::collections::VecDeque;
+    use super::super::stddev::Dispersion;
+    use super::super::history::History;
     (high, low, close),
     (bb_period: usize = 20 => DEFAULT_BB_PERIOD,
      nb_dev: f64 = 2.0 => DEFAULT_NB_DEV,
@@ -164,9 +165,9 @@ composite_stream!(
      factors: [f64; 3] = [2., 1.5, 1.] => DEFAULT_FACTORS), 2,
     {
         count: usize = 0, flat: usize = 0, previous: Option<f64> = None,
-        prices: VecDeque<f64> = VecDeque::new(), sum: f64 = 0.,
-        ranges: VecDeque<f64> = VecDeque::new(), tr: f64 = 0.,
-        bands: Vec<f64> = Vec::new(), extrema: RangeWindow = RangeWindow::default(),
+        prices: History<f64> = History::new(), sum: f64 = 0.,
+        ranges: History<f64> = History::new(), tr: f64 = 0.,
+        bands: Dispersion = Dispersion::default(), extrema: RangeWindow = RangeWindow::default(),
         fit: RollingFit = RollingFit::default()
     },
     |s| {
@@ -186,9 +187,11 @@ composite_stream!(
         s.count += 1;
         let prev = s.previous.replace(c).unwrap_or(c);
         s.flat = if c == prev { s.flat + 1 } else { 1 };
-        if i >= first + 1 - bb {
-            s.bands.push(c);
-        }
+        let band = if i >= first + 1 - bb {
+            s.bands.update(Some(c), bb)
+        } else {
+            None
+        };
         if i < stage + 1 - kc {
             return (None, None);
         }
@@ -209,13 +212,9 @@ composite_stream!(
         if i < first {
             return (None, None);
         }
-        let mut level = None;
-        super::super::stddev::for_each_mean_stddev(&s.bands, bb, |_, mid, std| {
-            level = Some(super::level(mid, std * s.nb_dev, center, s.tr / kc as f64, bb + kc, s.factors));
+        let level = band.map(|(mid, std)| {
+            super::level(mid, std * s.nb_dev, center, s.tr / kc as f64, bb + kc, s.factors)
         });
-        if s.bands.len() == 2 * bb {
-            s.bands.drain(..bb);
-        }
         s.tr = crate::utils::drop_term(s.tr, s.ranges.pop_front().unwrap(), || s.ranges.iter().copied());
         (momentum.filter(|x| !x.is_nan()), level)
     }

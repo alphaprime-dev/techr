@@ -111,7 +111,7 @@ fn falling_alternating_values_recover_after_a_pair_of_outliers() {
 }
 #[derive(Clone, Default)]
 pub(super) struct RollingFit {
-    prices: std::collections::VecDeque<f64>,
+    prices: crate::indicators::history::History<f64>,
     offset: usize,
     fit: Fit,
 }

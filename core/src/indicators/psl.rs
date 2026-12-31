@@ -37,7 +37,20 @@ pub fn psl(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
-window_stream!(Psl, psl, (closes), (period: usize = 12 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Psl,
+    use crate::stream::Sma;
+    (closes), (period: usize = 12 => DEFAULT_PERIOD), 1,
+    {
+        mean: Sma = Sma::new(period),
+        previous: Option<f64> = None,
+    },
+    |s| {
+        let old = std::mem::replace(&mut s.previous, closes);
+        let gain = closes.zip(old).map(|(c, p)| f64::from(c > p));
+        s.mean.commit(gain).map(|mean| mean * 100.)
+    }
+);
 
 #[cfg(test)]
 mod tests {

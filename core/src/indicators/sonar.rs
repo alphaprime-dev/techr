@@ -42,14 +42,14 @@ pub fn sonar_line(data: &[Option<f64>], period: usize, step: usize) -> Vec<Optio
 
 pub mod stream {
     use super::super::ema::stream::Ema;
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     #[derive(Clone)]
     pub struct Sonar {
         period: usize,
         step: usize,
         signal_period: usize,
         average: Ema,
-        history: VecDeque<Option<f64>>,
+        history: History<Option<f64>>,
         signal: Ema,
     }
 
@@ -74,7 +74,7 @@ pub mod stream {
                 step,
                 signal_period,
                 average: Ema::new(period),
-                history: VecDeque::new(),
+                history: History::new(),
                 signal: Ema::new(signal_period),
             }
         }

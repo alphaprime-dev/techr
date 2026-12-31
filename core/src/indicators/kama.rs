@@ -21,108 +21,18 @@ impl super::FinitePrices<'_> {
     }
 }
 
-pub mod stream {
-    use std::collections::VecDeque;
-
-    #[derive(Clone)]
-    pub struct Kama {
-        period: usize,
-        prices: VecDeque<f64>,
-        volatility: f64,
-        unchanged: usize,
-        average: Option<f64>,
+composite_stream!(
+    Kama,
+    use super::super::efficiency::Efficiency;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { state: Efficiency = Efficiency::default() },
+    |s| {
+        if s.period == 1 {
+            return data.filter(|x| x.is_finite());
+        }
+        s.state.next(data, s.period, super::kama_step)
     }
-
-    impl Default for Kama {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Kama {
-        pub const DEFAULT_PERIOD: usize = 30;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                prices: VecDeque::new(),
-                volatility: 0.,
-                unchanged: 0,
-                average: None,
-            }
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).collect()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let price = value.into().filter(|x| x.is_finite())?;
-            if self.period == 1 {
-                return Some(price);
-            }
-            if self.prices.len() != self.period {
-                return None;
-            }
-            let first = self.prices.front()?;
-            let last = self.prices.back()?;
-            let volatility = self.volatility + (price - last).abs();
-            let change = (price - first).abs();
-            let ratio = if change >= volatility {
-                1.
-            } else {
-                change / volatility
-            };
-            Some(super::kama_step(
-                price,
-                self.average.unwrap_or(*last),
-                ratio,
-                price - first,
-            ))
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let Some(price) = value.into().filter(|x| x.is_finite()) else {
-                self.reset();
-                return None;
-            };
-            match self.period {
-                0 => return None,
-                1 => return Some(price),
-                _ => {}
-            }
-            self.average = self.preview(price);
-            if let Some(&last) = self.prices.back() {
-                self.volatility += (price - last).abs();
-                self.unchanged = if price == last { self.unchanged + 1 } else { 0 };
-            }
-            self.prices.push_back(price);
-            if self.prices.len() > self.period {
-                let first = self.prices.pop_front().unwrap();
-                self.volatility = crate::utils::remaining_sum(
-                    self.volatility,
-                    (self.prices[0] - first).abs(),
-                    self.unchanged >= self.period - 1,
-                    || {
-                        self.prices
-                            .iter()
-                            .zip(self.prices.iter().skip(1))
-                            .map(|(a, b)| (b - a).abs())
-                    },
-                );
-            }
-            self.average
-        }
-
-        pub fn reset(&mut self) {
-            self.prices.clear();
-            self.average = None;
-            self.volatility = 0.;
-            self.unchanged = 0;
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

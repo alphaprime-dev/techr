@@ -183,7 +183,7 @@ pub(super) struct Curve {
     starts: [usize; 4],
     averages: [MovingMean; 4],
     signal: MovingMean,
-    prices: std::collections::VecDeque<f64>,
+    prices: crate::indicators::history::History<f64>,
     index: usize,
     first: usize,
     ready: usize,

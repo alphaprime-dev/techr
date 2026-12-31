@@ -18,7 +18,16 @@ pub fn aroonosc(highs: &[Option<f64>], lows: &[Option<f64>], period: usize) -> V
     aroonosc
 }
 
-window_stream!(Aroonosc, aroonosc, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Aroonosc,
+    use crate::stream::Aroon;
+    (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { aroon: Aroon = Aroon::new(period) },
+    |s| {
+        let (up, down) = s.aroon.commit(highs, lows);
+        Some(up? - down?)
+    }
+);
 
 #[cfg(test)]
 mod tests {

@@ -10,7 +10,16 @@ pub fn kurtosis_dense(data: &[f64], period: usize) -> Vec<Option<f64>> {
     shape::<true, _>(data, period)
 }
 
-window_stream!(Kurtosis, kurtosis, (close), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Kurtosis,
+    use super::super::statistics::ShapeWindow;
+    (close),
+    (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { window: ShapeWindow = ShapeWindow::default() },
+    |s| {
+        s.window.update::<true>(close, s.period)
+    }
+);
 
 #[cfg(test)]
 mod tests {

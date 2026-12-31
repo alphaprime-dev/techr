@@ -7,18 +7,31 @@ pub fn vwma(data: &[Option<f64>], volume: &[Option<f64>], period: usize) -> Vec<
     crate::utils::for_each_rolling_block(
         data.len(),
         period,
-        |i| {
-            let p = data[i]?;
-            let v = volume[i]?;
-            (p.is_finite() && v.is_finite() && v >= 0.0).then_some((p * v, v))
-        },
+        |i| term(data[i], volume[i]),
         |(a, b), (c, d)| (a + c, b + d),
         |i, (weighted, total)| result[i] = (total > 0.0).then(|| weighted / total),
     );
     result
 }
 
-window_stream!(Vwma, vwma, (data, volume), (period: usize = 20 => DEFAULT_PERIOD), period, 1);
+fn term(price: Option<f64>, volume: Option<f64>) -> Option<(f64, f64)> {
+    let (p, v) = price.zip(volume)?;
+    (p.is_finite() && v.is_finite() && v >= 0.0).then_some((p * v, v))
+}
+
+composite_stream!(
+    Vwma,
+    use super::super::statistics::Block;
+    (data, volume), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    {
+        window: Block<(f64, f64)> = Block::default(),
+    },
+    |s| {
+        let term = super::term(data, volume);
+        let (weighted, total) = s.window.update(s.period, term, |(a, b), (c, d)| (a + c, b + d))?;
+        (total > 0.).then(|| weighted / total)
+    }
+);
 
 #[cfg(test)]
 mod tests {

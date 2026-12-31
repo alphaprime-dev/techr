@@ -40,9 +40,9 @@ fn run(x: &[f64], period: usize, mut emit: impl FnMut(usize, f64)) {
 
 composite_stream!(
     Dpo,
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
-    { prices: VecDeque<f64> = VecDeque::new(), sum: f64 = 0. },
+    { prices: History<f64> = History::new(), sum: f64 = 0. },
     |s| {
         let Some(price) = data.filter(|v| v.is_finite()) else {
             s.prices.clear();

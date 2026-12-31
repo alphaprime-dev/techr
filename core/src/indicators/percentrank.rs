@@ -41,7 +41,13 @@ fn rank<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
-window_stream!(Percentrank, percentrank, (data), (period: usize = 100 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Percentrank,
+    use super::super::distribution::OrderWindow;
+    (data), (period: usize = 100 => DEFAULT_PERIOD), 1,
+    { prices: OrderWindow = OrderWindow::default() },
+    |s| { s.prices.rank(data, s.period) }
+);
 
 #[cfg(test)]
 mod tests {

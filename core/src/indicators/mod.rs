@@ -1,5 +1,6 @@
 #[macro_use]
 mod streaming;
+mod history;
 
 type Series = Vec<Option<f64>>;
 

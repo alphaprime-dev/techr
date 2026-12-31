@@ -2,7 +2,7 @@ pub fn mom(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut result = vec![None; len];
 
-    if period == 0 || len < period + 1 {
+    if period == 0 || period >= len {
         return result;
     }
 
@@ -15,7 +15,17 @@ pub fn mom(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
-window_stream!(Mom, mom, (closes), (period: usize = 10 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Mom,
+    use crate::indicators::history::History;
+    (data), (period: usize = 10 => DEFAULT_PERIOD), 1,
+    { prices: History<Option<f64>> = History::new() },
+    |s| {
+        let previous = s.prices.lag(data, s.period)??;
+        let now = data?;
+        Some(now - previous)
+    }
+);
 
 #[cfg(test)]
 mod tests {

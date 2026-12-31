@@ -60,7 +60,17 @@ pub fn pchan_middle(
     middle
 }
 
-window_stream!(Pchan, pchan, (highs, lows), (period: usize = 20 => DEFAULT_PERIOD), period, 3);
+composite_stream!(
+    Pchan,
+    use super::super::momentum::RangeWindow;
+    (highs, lows), (period: usize = 20 => DEFAULT_PERIOD), 3,
+    { window: RangeWindow = RangeWindow::default(), previous: Option<(f64, f64)> = None },
+    |s| {
+        let prior = s.previous;
+        s.previous = s.window.range(highs, lows, s.period);
+        prior.map(|(h, l)| (Some(h), Some((h + l) / 2.), Some(l))).unwrap_or_default()
+    }
+);
 
 #[cfg(test)]
 mod tests {

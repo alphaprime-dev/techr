@@ -12,7 +12,13 @@ pub fn median_dense(data: &[f64], period: usize) -> Option<(Vec<f64>, usize)> {
         .then(|| (quantile(data, period, None), period - 1))
 }
 
-window_stream!(Median, median, (data), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Median,
+    use super::super::distribution::OrderWindow;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { prices: OrderWindow = OrderWindow::default() },
+    |s| { s.prices.quantile(data, s.period, None) }
+);
 
 #[cfg(test)]
 mod tests {

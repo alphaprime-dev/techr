@@ -1,6 +1,7 @@
+use super::history::History;
 use super::{stream, MaType};
 use crate::utils::WindowValue;
-use std::{collections::VecDeque, ops::Range};
+use std::ops::Range;
 
 macro_rules! smoothers {
     ($($kind:ident),+) => {
@@ -8,6 +9,7 @@ macro_rules! smoothers {
         pub(super) enum Smoother {
             Identity,
             Mama(Box<stream::Mama>),
+            Hma(Box<stream::Hma>),
             T3(Box<stream::T3>),
             $($kind(stream::$kind)),+
         }
@@ -20,6 +22,7 @@ macro_rules! smoothers {
                 match kind {
                     MaType::Identity => Self::Identity,
                     MaType::Mama => Self::Mama(Box::default()),
+                    MaType::Hma => Self::Hma(Box::new(stream::Hma::new(period))),
                     MaType::T3 => Self::T3(Box::new(stream::T3::new(period, 0.7))),
                     MaType::Default => Self::Sma(stream::Sma::new(period)),
                     $(MaType::$kind => Self::$kind(smoothers!(@new $kind, period))),+
@@ -30,6 +33,7 @@ macro_rules! smoothers {
                 match self {
                     Self::Identity => value,
                     Self::Mama(s) => s.commit(value).0,
+                    Self::Hma(s) => s.commit(value),
                     Self::T3(s) => s.commit(value),
                     $(Self::$kind(s) => s.commit(value)),+
                 }
@@ -42,24 +46,84 @@ macro_rules! smoothers {
     };
     (@new $kind:ident, $p:expr) => { stream::$kind::new($p) };
 }
-smoothers!(Sma, Ema, Wma, Dema, Tema, Trima, Kama, Hma, Zlema, Rma, Vidya, Alma, Ssf);
+smoothers!(Sma, Ema, Wma, Dema, Tema, Trima, Kama, Zlema, Rma, Vidya, Alma, Ssf);
 
+// Each extreme candidate enters and leaves its monotone queue at most once.
 #[derive(Clone, Default)]
-pub(super) struct RangeWindow(VecDeque<(f64, f64)>);
+pub(super) struct RangeWindow {
+    highs: History<(usize, f64)>,
+    lows: History<(usize, f64)>,
+    count: usize,
+}
 
 impl RangeWindow {
     pub(super) fn update(&mut self, high: f64, low: f64, period: usize) -> Option<(f64, f64)> {
-        self.0.push_back((high, low));
-        if self.0.len() < period {
+        self.push(high, low, period, false)?;
+        Some((self.highs[0].1, self.lows[0].1))
+    }
+
+    pub(super) fn range(
+        &mut self,
+        high: Option<f64>,
+        low: Option<f64>,
+        period: usize,
+    ) -> Option<(f64, f64)> {
+        let Some((high, low)) = high.zip(low) else {
+            *self = Self::default();
+            return None;
+        };
+        self.update(high, low, period)
+    }
+
+    pub(super) fn ages(&self) -> (usize, usize) {
+        (
+            self.count - 1 - self.highs[0].0,
+            self.count - 1 - self.lows[0].0,
+        )
+    }
+
+    pub(super) fn pivots(
+        &mut self,
+        high: f64,
+        low: f64,
+        left: usize,
+        right: usize,
+    ) -> Option<(bool, bool)> {
+        // Preserve equal prices here: a strict pivot must be the only extreme.
+        self.push(high, low, left + right + 1, true)?;
+        let unique = |q: &History<(usize, f64)>| {
+            q[0].0 == self.count - 1 - right && (q.len() == 1 || q[1].1 != q[0].1)
+        };
+        Some((unique(&self.highs), unique(&self.lows)))
+    }
+
+    fn push(&mut self, high: f64, low: f64, period: usize, keep_ties: bool) -> Option<()> {
+        if period == 0 {
             return None;
         }
-        let pair = self
-            .0
-            .iter()
-            .copied()
-            .reduce(|(a, b), (h, l)| (a.max(h), b.min(l)));
-        self.0.pop_front();
-        pair
+        let i = self.count;
+        self.count += 1;
+        let first = self.count.saturating_sub(period);
+        let advance = |q: &mut History<(usize, f64)>, value: f64, max: bool| {
+            if q.front().is_some_and(|&(row, _)| row < first) {
+                q.pop_front();
+            }
+            let superseded = |&(_, v): &(usize, f64)| {
+                (!keep_ties && v == value) || if max { v < value } else { v > value }
+            };
+            // Repeated previews of a new extreme can discard every candidate at once.
+            if q.front().is_some_and(superseded) {
+                q.clear();
+            } else {
+                while q.back().is_some_and(superseded) {
+                    q.pop_back();
+                }
+            }
+            q.push_back((i, value));
+        };
+        advance(&mut self.highs, high, true);
+        advance(&mut self.lows, low, false);
+        (self.count >= period).then_some(())
     }
 }
 
@@ -86,7 +150,7 @@ impl MovingMean {
 #[derive(Clone, Default)]
 pub(super) struct Mean {
     sum: f64,
-    values: VecDeque<f64>,
+    values: History<f64>,
 }
 impl Mean {
     pub(super) fn update(&mut self, x: f64, period: usize) -> Option<f64> {

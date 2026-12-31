@@ -12,14 +12,14 @@ pub fn ultosc(
 composite_stream!(
     Ultosc,
     use super::OscillatorWindow;
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     (high, low, close),
     (period_short: usize = 7 => DEFAULT_PERIOD_SHORT,
      period_medium: usize = 14 => DEFAULT_PERIOD_MEDIUM,
      period_long: usize = 28 => DEFAULT_PERIOD_LONG), 1,
     {
         previous: Option<f64> = None,
-        history: VecDeque<(Option<f64>, Option<f64>)> = VecDeque::new(),
+        history: History<(Option<f64>, Option<f64>)> = History::new(),
         windows: [OscillatorWindow; 3] = [OscillatorWindow::default(); 3],
         seen: usize = 0,
         last_pressure_end: usize = 0,

@@ -50,7 +50,7 @@ fn compute<O: From<f64> + Send>(x: &[f64], period: usize, out: &mut [O]) {
 
 fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O]) {
     for start in (0..=x.len() - period).step_by(block_size) {
-        let mut sums = Triangle::seed(&x[start..start + period]);
+        let mut sums = Triangle::seed(x[start..start + period].iter().copied());
         let end = start + period - 1;
         out[start] = O::from(sums.value());
         for i in end + 1..x.len().min(end + block_size) {
@@ -71,18 +71,18 @@ struct Triangle {
 }
 
 impl Triangle {
-    fn seed(window: &[f64]) -> Self {
+    fn seed(window: impl ExactSizeIterator<Item = f64> + Clone) -> Self {
         let period = window.len();
         let left = period.div_ceil(2);
         let right = period + 1 - left;
         let scale = 1.0 / (left as f64 * right as f64);
-        let base = window[0];
+        let base = window.clone().next().unwrap();
         let mut sums = Self {
             base,
             scale,
             ..Self::default()
         };
-        for (j, &v) in window.iter().enumerate() {
+        for (j, v) in window.enumerate() {
             sums.weighted += (v - base) * (j + 1).min(period - j) as f64;
             if j < left {
                 sums.first += v - base;
@@ -118,7 +118,7 @@ composite_stream!(
     use super::Triangle;
     (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
     {
-        prices: std::collections::VecDeque<f64> = Default::default(),
+        prices: crate::indicators::history::History<f64> = Default::default(),
         offset: usize = 0,
         sums: Triangle = Triangle::default(),
     },
@@ -133,7 +133,7 @@ composite_stream!(
         s.prices.push_back(price);
         if s.prices.len() < s.period { return None; }
         if s.offset == 0 {
-            s.sums = Triangle::seed(s.prices.make_contiguous());
+            s.sums = Triangle::seed(s.prices.iter().copied());
         } else {
             s.sums.slide(old?, &s.prices, s.period);
         }

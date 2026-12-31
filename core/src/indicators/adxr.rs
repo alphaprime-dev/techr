@@ -11,13 +11,13 @@ pub fn adxr(
 
 pub mod stream {
     use super::super::adx::stream::Adx;
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
 
     #[derive(Clone)]
     pub struct Adxr {
         adx: Adx,
         adxr_period: usize,
-        history: VecDeque<Option<f64>>,
+        history: History<Option<f64>>,
     }
 
     impl Default for Adxr {
@@ -39,7 +39,7 @@ pub mod stream {
             Self {
                 adx: Adx::new(dmi_period, adx_period),
                 adxr_period,
-                history: VecDeque::new(),
+                history: History::new(),
             }
         }
 

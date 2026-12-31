@@ -24,70 +24,62 @@ pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
-pub mod stream {
-
-    #[derive(Clone)]
-    pub struct Wma {
-        period: usize,
-        window: std::collections::VecDeque<Option<f64>>,
-    }
-
-    impl Default for Wma {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Wma {
-        pub const DEFAULT_PERIOD: usize = 30;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                window: Default::default(),
-            }
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            let start = data.len().saturating_sub(self.period.saturating_sub(1));
-            self.window.extend(&data[start..]);
-            super::wma(data, self.period)
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            if self.period == 0 {
-                return None;
-            }
-            // The batch period is capped at the available history.
-            let len = (self.window.len() + 1) as f64;
-            let sum = self
-                .window
-                .iter()
-                .copied()
-                .chain([value.into()])
-                .enumerate()
-                .try_fold(0., |sum, (i, v)| Some(sum + v? * (i + 1) as f64))?;
-            Some(sum / ((len + 1.) / 2. * len))
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let value = value.into();
-            let result = self.preview(value);
-            if self.period > 1 {
-                self.window.push_back(value);
-                if self.window.len() == self.period {
-                    self.window.pop_front();
+composite_stream!(
+    Wma, batch wma;
+    use crate::indicators::history::History;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    {
+        window: History<f64> = History::new(),
+        width: usize = 0,
+        sum: f64 = 0.,
+        weighted: f64 = 0.,
+        slides: usize = 0
+    },
+    |s| {
+        if s.period == 0 { return None; }
+        // Only the initial prefix uses a shortened period. A gap never shortens it.
+        s.width = (s.width + 1).min(s.period);
+        let Some(x) = data else {
+            s.window.clear();
+            s.sum = 0.;
+            s.weighted = 0.;
+            s.slides = 0;
+            return None;
+        };
+        if s.period == 1 { return Some(x); }
+        s.window.push_back(x);
+        s.sum += x;
+        s.weighted += s.window.len() as f64 * x;
+        if s.window.len() < s.width { return None; }
+        let n = s.width as f64;
+        // Short windows also seed nested smoothers. Preserve the batch addition
+        // order there, especially when opposite-signed rates nearly cancel.
+        let numerator = if s.width <= 16 {
+            s.window.iter().enumerate().fold(0., |sum,(i,v)| sum + *v * (i+1) as f64)
+        } else {
+            s.weighted
+        };
+        let result = numerator / ((n + 1.) / 2. * n);
+        if s.width == s.period {
+            // Every surviving weight decreases by one as the window advances.
+            let old = s.window.pop_front()?;
+            if s.period <= 16 { return Some(result); }
+            s.weighted -= s.sum;
+            s.sum -= old;
+            s.slides += 1;
+            if s.slides >= s.period.max(256) || crate::utils::needs_rebuild(s.sum, old) || !s.weighted.is_finite() {
+                s.sum = 0.;
+                s.weighted = 0.;
+                for (i, &v) in s.window.iter().enumerate() {
+                    s.sum += v;
+                    s.weighted += (i + 1) as f64 * v;
                 }
+                s.slides = 0;
             }
-            result
         }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
+        Some(result)
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

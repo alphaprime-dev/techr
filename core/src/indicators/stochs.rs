@@ -95,7 +95,66 @@ pub fn stochs(
     (percent_k, percent_d)
 }
 
-window_stream!(Stochs, stochs, (highs, lows, closes), (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD, slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD, slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD), fastk_period.saturating_add(slowk_period).saturating_add(slowd_period), 2);
+// Preserve rolling_mean_strict's add-then-remove order and exact flat windows.
+#[derive(Clone, Default)]
+pub(super) struct StrictMean {
+    values: super::history::History<Option<f64>>,
+    sum: f64,
+    run: usize,
+    same: usize,
+}
+
+impl StrictMean {
+    pub(super) fn update(&mut self, value: Option<f64>, period: usize) -> Option<f64> {
+        if period <= 1 {
+            return value.filter(|_| period == 1);
+        }
+        if let Some(v) = value {
+            self.run += 1;
+            self.same = if self.values.back() == Some(&value) {
+                self.same + 1
+            } else {
+                1
+            };
+            self.sum += v;
+        } else {
+            self.run = 0;
+            self.same = 0;
+        }
+        if let Some(old) = self.values.lag(value, period).flatten() {
+            self.sum -= old;
+        }
+        if self.run < period {
+            return None;
+        }
+        if self.same >= period {
+            self.sum = value? * period as f64;
+            return value;
+        }
+        Some(self.sum / period as f64)
+    }
+}
+
+composite_stream!(
+    Stochs,
+    use super::super::momentum::RangeWindow;
+    use super::super::stochf::fast_k;
+    use super::StrictMean;
+    (highs, lows, closes),
+    (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD,
+     slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD,
+     slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD), 2,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        k: StrictMean = StrictMean::default(),
+        d: StrictMean = StrictMean::default(),
+    },
+    |s| {
+        let raw = fast_k(&mut s.window, highs, lows, closes, s.fastk_period);
+        let k = s.k.update(raw, s.slowk_period);
+        (k, s.d.update(k, s.slowd_period))
+    }
+);
 
 #[cfg(test)]
 mod tests {

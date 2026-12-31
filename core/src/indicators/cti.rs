@@ -10,28 +10,13 @@ fn time_correlation<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         return vec![T::default(); data.len()];
     }
     map_window_chunks(data, period, |_, data, out| {
-        let n = period as f64;
-        let time_ss = n * (n * n - 1.0) / 12.0;
+        let time_ss = time_variance(period);
         for_each_rolling_block(
             data.len(),
             period,
             |i| Some((1.0, data[i].finite()?, 0.0, 0.0)),
-            |(n, a, aa, at), (m, b, bb, bt)| {
-                let d = b - a;
-                (
-                    n + m,
-                    a + d * m / (n + m),
-                    aa + bb + d * d * n * m / (n + m),
-                    at + bt + d * n * m / 2.0,
-                )
-            },
-            |i, (_, _, ss, cov)| {
-                out[i + 1 - period] = T::from(if ss == 0.0 {
-                    0.0
-                } else {
-                    cov / (ss * time_ss).sqrt()
-                })
-            },
+            merge,
+            |i, values| out[i + 1 - period] = T::from(correlation(values, time_ss)),
         );
     })
 }
@@ -44,7 +29,46 @@ impl super::FinitePrices<'_> {
     }
 }
 
-window_stream!(Cti, cti, (data), (period: usize = 20 => DEFAULT_PERIOD), period, 1);
+type Summary = (f64, f64, f64, f64);
+
+fn merge((n, a, aa, at): Summary, (m, b, bb, bt): Summary) -> Summary {
+    let d = b - a;
+    (
+        n + m,
+        a + d * m / (n + m),
+        aa + bb + d * d * n * m / (n + m),
+        at + bt + d * n * m / 2.0,
+    )
+}
+
+fn time_variance(period: usize) -> f64 {
+    let n = period as f64;
+    n * (n * n - 1.0) / 12.0
+}
+
+fn correlation((_, _, ss, cov): Summary, time_ss: f64) -> f64 {
+    if ss == 0.0 {
+        0.0
+    } else {
+        cov / (ss * time_ss).sqrt()
+    }
+}
+
+composite_stream!(
+    Cti,
+    use super::super::statistics::Block;
+    (data),
+    (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { values: Block<super::Summary> = Block::default() },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let item = data.filter(|v| v.is_finite()).map(|v| (1., v, 0., 0.));
+        let summary = s.values.update(s.period, item, super::merge)?;
+        Some(super::correlation(summary, super::time_variance(s.period)))
+    }
+);
 
 #[cfg(test)]
 mod tests {

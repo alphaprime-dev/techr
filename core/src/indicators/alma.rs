@@ -20,12 +20,7 @@ pub fn alma_dense(data: &[f64], period: usize, sigma: f64, offset: f64) -> Vec<O
     {
         return out;
     }
-    let center = (offset * (period - 1) as f64).floor();
-    let scale = sigma / period as f64;
-    let weights: Vec<_> = (0..period)
-        .map(|i| (-0.5 * ((i as f64 - center) * scale).powi(2)).exp())
-        .collect();
-    let total: f64 = weights.iter().sum();
+    let (weights, total) = weights(period, sigma, offset);
     let compute = |x: &[f64], results: &mut [Option<f64>]| {
         let full = results.len() / LANES * LANES;
         // Each lane accumulates a consecutive window in the original price order.
@@ -80,7 +75,33 @@ pub fn alma_dense(data: &[f64], period: usize, sigma: f64, offset: f64) -> Vec<O
     out
 }
 
-window_stream!(Alma, alma, (data), (period: usize = 9 => DEFAULT_PERIOD, sigma: f64 = 6.0 => DEFAULT_SIGMA, offset: f64 = 0.85 => DEFAULT_OFFSET), period, 1);
+composite_stream!(
+    Alma,
+    use crate::indicators::history::History;
+    use std::sync::Arc;
+    (data),
+    (period: usize = 9 => DEFAULT_PERIOD, sigma: f64 = 6.0 => DEFAULT_SIGMA, offset: f64 = 0.85 => DEFAULT_OFFSET), 1,
+    {
+        prices: History<f64> = History::new(),
+        kernel: Option<Arc<(Vec<f64>, f64)>> = None
+    },
+    |s| {
+        if s.period == 0 || !s.sigma.is_finite() || s.sigma < 0.01 || !(0.0..=1.0).contains(&s.offset) {
+            return None;
+        }
+        let Some(x) = data.filter(|x| x.is_finite()) else {
+            s.prices.clear();
+            return None;
+        };
+        s.prices.push_back(x);
+        if s.prices.len() < s.period { return None; }
+        let kernel = s.kernel.get_or_insert_with(|| Arc::new(super::weights(s.period, s.sigma, s.offset)));
+        let (weights, total) = &**kernel;
+        let sum = s.prices.iter().zip(weights).fold(0., |acc, (&v, &w)| v.mul_add(w, acc));
+        s.prices.pop_front();
+        Some(sum / total)
+    }
+);
 
 #[cfg(test)]
 mod tests {
@@ -103,4 +124,14 @@ mod tests {
             assert!((values[i].unwrap() - (i - 125) as f64).abs() < 1e-9);
         }
     }
+}
+
+fn weights(period: usize, sigma: f64, offset: f64) -> (Vec<f64>, f64) {
+    let center = (offset * (period - 1) as f64).floor();
+    let scale = sigma / period as f64;
+    let weights: Vec<_> = (0..period)
+        .map(|i| (-0.5 * ((i as f64 - center) * scale).powi(2)).exp())
+        .collect();
+    let total: f64 = weights.iter().sum();
+    (weights, total)
 }

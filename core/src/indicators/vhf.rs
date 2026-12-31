@@ -32,7 +32,25 @@ impl super::FinitePrices<'_> {
     }
 }
 
-window_stream!(Vhf, vhf, (data), (period: usize = 28 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Vhf,
+    use super::super::statistics::Block;
+    (data), (period: usize = 28 => DEFAULT_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        window: Block<(f64, f64, f64)> = Block::default(),
+    },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let price = data.filter(|x| x.is_finite());
+        let value = s.previous.zip(price).map(|(prev,x)| (x, x, (x - prev).abs()));
+        s.previous = price;
+        let (h, l, sum) = s.window.update(s.period, value, |(a,b,c),(d,e,f)| (a.max(d), b.min(e), c + f))?;
+        Some(if sum == 0. { 0. } else { (h - l) / sum })
+    }
+);
 
 #[cfg(test)]
 mod tests {

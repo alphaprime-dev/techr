@@ -38,7 +38,7 @@ composite_stream!(
     (period: usize = 10 => DEFAULT_PERIOD),
     1,
     {
-        ema: Ema = Ema::new(period), history: std::collections::VecDeque<Option<f64>>=Default::default(),
+        ema: Ema = Ema::new(period), history: crate::indicators::history::History<Option<f64>>=Default::default(),
     },
     |s| {
         let v = s.ema.commit(highs.zip(lows).map(|(h, l)| h - l));

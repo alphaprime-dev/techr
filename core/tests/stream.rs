@@ -124,3 +124,27 @@ fn weighted_macd_waits_for_both_legs_before_starting_the_signal() {
         assert_eq!(state.commit(price), (line[i], signal[i], hist[i]));
     }
 }
+
+#[test]
+fn median_snapshots_expire_duplicate_prices_independently() {
+    let mut state = stream::Median::new(4);
+    state.initialize(&[1., 2., 2., 4.].map(Some));
+    let mut fork = state.clone();
+    for x in [1., 2., 5., 6.] {
+        assert_eq!(state.preview(x), state.commit(x));
+        fork.commit(-x);
+    }
+    assert_eq!(state.preview(7.), Some(5.5));
+    assert_eq!(fork.preview(-7.), Some(-5.5));
+}
+
+#[test]
+fn cci_preserves_batch_precision_after_a_long_flat_run() {
+    let mut prices = vec![Some(100.1); 5000];
+    prices[4999] = Some(150.1);
+    let mut state = stream::Cci::new(5000, 9);
+    assert_eq!(
+        state.initialize(&prices, &prices, &prices),
+        techr_core::cci(&prices, &prices, &prices, 5000, 9)
+    );
+}

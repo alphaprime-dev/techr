@@ -22,7 +22,24 @@ pub fn hma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
-window_stream!(Hma, hma, (data), (period: usize = 20 => DEFAULT_PERIOD), period.saturating_mul(2), 1);
+composite_stream!(
+    Hma,
+    use crate::stream::Wma;
+    (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    {
+        half: Wma = Wma::new((period / 2).max(1)),
+        full: Wma = Wma::new(period),
+        smooth: Wma = Wma::new(period.isqrt().max(1)),
+        count: usize = 0
+    },
+    |s| {
+        if s.period <= 1 { return data.filter(|p| s.period == 1 && p.is_finite()); }
+        let pair = s.half.commit(data).zip(s.full.commit(data));
+        s.count += 1;
+        let diff = pair.filter(|_| s.count >= s.period).map(|(a,b)| 2. * a - b);
+        s.smooth.commit(diff).filter(|v| v.is_finite())
+    }
+);
 
 #[cfg(test)]
 mod tests {

@@ -69,7 +69,7 @@ pub(super) fn accelerator<O: From<f64>>(
 
 #[derive(Clone, Default)]
 struct Signal {
-    window: std::collections::VecDeque<f64>,
+    window: crate::indicators::history::History<f64>,
     sum: f64,
 }
 

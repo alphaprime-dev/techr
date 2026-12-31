@@ -64,4 +64,15 @@ pub fn average_difference_dense(a: &[f64], b: &[f64], period: usize) -> Option<(
     )
     .map(|values| (values, period - 1))
 }
-window_stream!(Adr, adr, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Adr,
+    use crate::stream::Sma;
+    (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        mean: Sma = Sma::new(period),
+    },
+    |s| {
+        let diff = highs.zip(lows).map(|(h, l)| h - l).filter(|x| x.is_finite());
+        s.mean.commit(diff)
+    }
+);

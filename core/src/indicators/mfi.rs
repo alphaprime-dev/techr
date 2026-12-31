@@ -88,104 +88,20 @@ fn flow_index(positive: f64, negative: f64) -> Option<f64> {
     (total > 0.0).then(|| (positive / total) * 100.0)
 }
 
-pub mod stream {
-    use std::collections::VecDeque;
-    #[derive(Clone)]
-    pub struct Mfi {
-        period: usize,
-        previous: Option<f64>,
-        flows: VecDeque<(f64, f64)>,
+composite_stream!(
+    Mfi,
+    use super::super::statistics::Block;
+    (high, low, close, volume), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { previous: Option<f64> = None, flows: Block<(f64, f64)> = Block::default() },
+    |s| {
+        if s.period <= 1 { return None; }
+        let current = super::typical(high, low, close);
+        let previous = std::mem::replace(&mut s.previous, current);
+        let value = super::flow(previous, current, volume);
+        let (up, down) = s.flows.update(s.period, value, |(u, d), (a,b)| (u+a, d+b))?;
+        super::flow_index(up, down)
     }
-
-    impl Default for Mfi {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Mfi {
-        pub const DEFAULT_PERIOD: usize = 14;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                previous: None,
-                flows: VecDeque::new(),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            high: &[Option<f64>],
-            low: &[Option<f64>],
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
-                return vec![None; high.len()];
-            }
-
-            (0..high.len())
-                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let current = super::typical(high.into(), low.into(), close.into());
-            self.index(super::flow(self.previous, current, volume.into())?)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-            let volume = volume.into();
-            let current = super::typical(high, low, close);
-            let previous = std::mem::replace(&mut self.previous, current);
-            let Some(flow) = super::flow(previous, current, volume) else {
-                self.flows.clear();
-                return None;
-            };
-            if self.period <= 1 {
-                return None;
-            }
-            let result = self.index(flow);
-            self.flows.push_back(flow);
-            if self.flows.len() == self.period {
-                self.flows.pop_front();
-            }
-            result
-        }
-
-        fn index(&self, flow: (f64, f64)) -> Option<f64> {
-            if self.period <= 1 || self.flows.len() + 1 != self.period {
-                return None;
-            }
-            let (up, down) = self
-                .flows
-                .iter()
-                .fold((0., 0.), |(u, d), &(a, b)| (u + a, d + b));
-            super::flow_index(up + flow.0, down + flow.1)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

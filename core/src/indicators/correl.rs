@@ -12,7 +12,16 @@ pub fn correl_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec
         .then(|| (paired(first, second, period, false), period - 1))
 }
 
-window_stream!(Correl, correl, (first, second), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Correl,
+    use super::super::paired::PairWindow;
+    (first, second),
+    (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { window: PairWindow = PairWindow::default() },
+    |s| {
+        s.window.update(first, second, s.period, false)
+    }
+);
 
 #[cfg(test)]
 mod tests {

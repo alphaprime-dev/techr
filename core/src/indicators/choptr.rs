@@ -55,7 +55,23 @@ fn choptr_impl<T: Copy + Into<Option<f64>>>(
     result
 }
 
-window_stream!(Choptr, choptr, (high,low,close), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Choptr,
+    use super::super::chop::Choppiness;
+    (high, low, close), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { state: Choppiness = Default::default() },
+    |s| {
+        if !(2..=100_000).contains(&s.period) {
+            return None;
+        }
+        let (hi, lo, tr) = s.state.next(high, low, close, s.period, true)?;
+        Some(if hi > lo && tr > 0. {
+            100. * ((tr / (hi - lo)).log10() / (s.period as f64).log10())
+        } else {
+            100.
+        })
+    }
+);
 
 #[cfg(test)]
 mod tests {

@@ -98,7 +98,7 @@ composite_stream!(
     (period: usize = 14 => DEFAULT_PERIOD, signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD),
     2,
     {
-        prices: std::collections::VecDeque<Option<f64>> = Default::default(),
+        prices: super::super::distribution::OrderWindow = Default::default(),
         signal: Ema = Ema::new(signal_period),
     },
     |s| {
@@ -106,18 +106,9 @@ composite_stream!(
             .zip(lows)
             .zip(closes)
             .map(|((h, l), c)| (h + l + c) / 3.);
-        s.prices.push_back(price);
-        if s.prices.len() > s.period {
-            s.prices.pop_front();
-        }
-        let v = (|| {
-            if s.period <= 1 || s.prices.len() != s.period || s.prices.iter().all(|p| *p == price) {
-                return None;
-            }
-            let mean = s.prices.iter().copied().sum::<Option<f64>>()? / s.period as f64;
-            let dev = s.prices.iter().flatten().map(|p| (p - mean).abs()).sum();
+        let v = s.prices.deviation(price, s.period, |_| None).and_then(|(mean, dev)| {
             super::cci_point(price?, mean, dev, s.period)
-        })();
+        });
         (v, s.signal.commit(v))
     }
 );

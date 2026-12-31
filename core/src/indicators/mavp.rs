@@ -99,19 +99,51 @@ fn mavp_run(
 const DIRECT_SMA_LIMIT: usize = 128;
 const MAX_CACHED_PERIODS: usize = 128;
 
+fn initialize(
+    state: &mut stream::Mavp,
+    data: &[Option<f64>],
+    periods: &[Option<f64>],
+    min: usize,
+    max: usize,
+    kind: MaType,
+) -> Vec<Option<f64>> {
+    if max.saturating_sub(min) < MAX_CACHED_PERIODS {
+        return data
+            .iter()
+            .zip(periods)
+            .map(|(&x, &p)| state.commit(x, p))
+            .collect();
+    }
+    // Group historical selections by period to avoid replaying the entire
+    // run on every eviction. Only the final finite run affects future bars.
+    let out = mavp(data, periods, min, max, kind);
+    let start = data
+        .iter()
+        .rposition(|x| !x.is_some_and(f64::is_finite))
+        .map_or(0, |i| i + 1);
+    if let Some((&last, prefix)) = data[start..].split_last() {
+        for &price in prefix {
+            state.commit(price, None);
+        }
+        state.commit(last, periods[data.len() - 1]);
+    }
+    out
+}
+
 composite_stream!(
     Mavp,
+    seed initialize;
     use super::super::momentum::Smoother;
     use crate::MaType;
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     (data, periods),
     (min_period: usize = 2 => DEFAULT_MIN_PERIOD, max_period: usize = 30 => DEFAULT_MAX_PERIOD,
      ma_type: MaType = MaType::Sma => DEFAULT_MA_TYPE), 1,
     {
         count: usize = 0,
-        prices: VecDeque<f64> = VecDeque::new(),
+        prices: History<f64> = History::new(),
         averages: Vec<Smoother> = Vec::new(),
-        active: Option<(usize,Smoother)> = None
+        active: Vec<(usize, Smoother)> = Vec::new()
     },
     |s| {
         let (min, max, kind) = (s.min_period, s.max_period, s.ma_type);
@@ -132,7 +164,7 @@ composite_stream!(
             if s.prices.len() < max {
                 return None;
             }
-            let value = selected.map(|p| s.prices.range(max - p..).sum::<f64>() / p as f64);
+            let value = selected.map(|p| s.prices.range(max - p..max).sum::<f64>() / p as f64);
             s.prices.pop_front();
             return value;
         }
@@ -142,8 +174,8 @@ composite_stream!(
         let first = kind.lookback(max);
         let offset = |p| if sma { 0 } else { first.saturating_sub(kind.lookback(p)) };
 
-        // Avoid quadratic window storage across very wide ranges. Keep only
-        // the longest and selected periods, replaying the run on a switch.
+        // Small ranges can update every smoother. For a wide range, retain
+        // recently requested periods so switching back does not replay the run.
         let wide = max - min >= super::MAX_CACHED_PERIODS;
         let from = if wide { max } else { min };
         if s.averages.is_empty() {
@@ -151,18 +183,24 @@ composite_stream!(
         }
         let mut result = None;
         if wide {
-            s.prices.push_back(price);
             if let Some(p) = selected.filter(|&p| p < max && i >= first) {
-                if s.active.as_ref().is_none_or(|(old, _)| *old != p) {
+                if let Some(pos) = s.active.iter().position(|(old, _)| *old == p) {
+                    s.active[pos..].rotate_left(1);
+                } else {
+                    if s.active.len() == super::MAX_CACHED_PERIODS - 1 {
+                        s.active.remove(0);
+                    }
                     let mut average = Smoother::new(kind, p);
                     for &v in s.prices.range(offset(p)..i) {
                         average.update(Some(v));
                     }
-                    s.active = Some((p, average));
+                    s.active.push((p, average));
                 }
             }
-            if let Some((_, average)) = &mut s.active {
-                result = average.update(Some(price));
+            s.prices.push_back(price);
+            for (p, average) in &mut s.active {
+                let value = average.update(Some(price));
+                if selected == Some(*p) { result = value; }
             }
         }
         for (p, average) in (from..=max).zip(&mut s.averages) {
@@ -220,6 +258,22 @@ mod tests {
                 mavp(&prices, &periods, 1, 129, kind),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn wide_period_rotation_continues_after_initialization() {
+        let prices: Vec<_> = (0..700).map(|i| Some((i % 31) as f64)).collect();
+        let periods: Vec<_> = (0..700).map(|i| Some((2 + i % 128) as f64)).collect();
+        let expected = mavp(&prices, &periods, 2, 130, MaType::Ema);
+        let mut state = stream::Mavp::new(2, 130, MaType::Ema);
+        assert_eq!(
+            state.initialize(&prices[..550], &periods[..550]),
+            expected[..550]
+        );
+        for i in 550..700 {
+            assert_eq!(state.preview(prices[i], periods[i]), expected[i]);
+            assert_eq!(state.commit(prices[i], periods[i]), expected[i]);
         }
     }
 

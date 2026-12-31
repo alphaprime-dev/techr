@@ -131,3 +131,58 @@ mod tests {
         }
     }
 }
+
+// KAMA, ER and CMOU use the same movement window and differ only in the projection.
+#[derive(Clone, Default)]
+pub(super) struct Efficiency {
+    prices: super::history::History<f64>,
+    volatility: f64,
+    unchanged: usize,
+    previous: Option<f64>,
+}
+
+impl Efficiency {
+    pub(super) fn next(
+        &mut self,
+        data: Option<f64>,
+        period: usize,
+        update: impl Fn(f64, f64, f64, f64) -> f64,
+    ) -> Option<f64> {
+        if period < 2 {
+            return None;
+        }
+        let Some(price) = data.filter(|v| v.is_finite()) else {
+            *self = Self::default();
+            return None;
+        };
+        if let Some(&old) = self.prices.back() {
+            self.volatility += (price - old).abs();
+            self.unchanged = if price == old { self.unchanged + 1 } else { 0 };
+        }
+        self.prices.push_back(price);
+        if self.prices.len() <= period {
+            self.previous = Some(price);
+            return None;
+        }
+        let first = self.prices.pop_front()?;
+        let delta = price - first;
+        let ratio = if delta.abs() >= self.volatility {
+            1.
+        } else {
+            delta.abs() / self.volatility
+        };
+        self.previous = Some(update(price, self.previous?, ratio, delta));
+        self.volatility = crate::utils::remaining_sum(
+            self.volatility,
+            (self.prices[0] - first).abs(),
+            self.unchanged >= period - 1,
+            || {
+                self.prices
+                    .iter()
+                    .zip(self.prices.iter().skip(1))
+                    .map(|(a, b)| (b - a).abs())
+            },
+        );
+        self.previous
+    }
+}

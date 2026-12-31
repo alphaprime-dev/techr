@@ -51,7 +51,7 @@ pub mod stream {
     #[derive(Clone)]
     pub struct Sma {
         period: usize,
-        window: std::collections::VecDeque<f64>,
+        window: crate::indicators::history::History<f64>,
         sum: f64,
         nonzero: usize,
     }

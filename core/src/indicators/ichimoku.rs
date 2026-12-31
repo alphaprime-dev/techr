@@ -150,6 +150,7 @@ pub fn ichimoku(
 }
 
 pub mod stream {
+    use super::super::momentum::RangeWindow;
     use super::Series;
 
     type Point = (
@@ -165,8 +166,8 @@ pub mod stream {
         conversion: usize,
         base: usize,
         span: usize,
-        highs: Series,
-        lows: Series,
+        count: usize,
+        windows: [RangeWindow; 3],
     }
 
     impl Default for Ichimoku {
@@ -189,8 +190,8 @@ pub mod stream {
                 conversion,
                 base,
                 span,
-                highs: vec![],
-                lows: vec![],
+                count: 0,
+                windows: Default::default(),
             }
         }
 
@@ -207,9 +208,9 @@ pub mod stream {
         ) -> (Series, Series, Series, Series, Series) {
             self.reset();
             if high.len() == low.len() && high.len() == close.len() {
-                let start = high.len().saturating_sub(self.lookback());
-                self.highs.extend_from_slice(&high[start..]);
-                self.lows.extend_from_slice(&low[start..]);
+                for (&h, &l) in high.iter().zip(low) {
+                    self.commit(h, l, None);
+                }
             }
             super::ichimoku(high, low, close, self.conversion, self.base, self.span)
         }
@@ -230,22 +231,24 @@ pub mod stream {
             low: impl Into<Option<f64>>,
             close: impl Into<Option<f64>>,
         ) -> Point {
-            self.highs.push(high.into());
-            self.lows.push(low.into());
-            if self.highs.len() > self.lookback() {
-                self.highs.remove(0);
-                self.lows.remove(0);
-            }
-            if self.base == 0 || self.highs.len() < self.base {
+            self.count += 1;
+            let (h, l) = (high.into(), low.into());
+            let mut midpoint = |i: usize, period| {
+                self.windows[i]
+                    .range(h, l, period)
+                    .map(|(h, l)| (h + l) / 2.)
+            };
+            let conversion = midpoint(0, self.conversion);
+            let base = midpoint(1, self.base);
+            let span = midpoint(2, self.span);
+            if self.base == 0 || self.count < self.base {
                 return Point::default();
             }
-            let conversion = self.midpoint(self.conversion);
-            let base = self.midpoint(self.base);
             let a = conversion
                 .zip(base)
                 .map(|(c, b)| (c + b) / 2.)
                 .filter(|v| *v != 0.);
-            let b = self.midpoint(self.span).filter(|v| *v != 0.);
+            let b = span.filter(|v| *v != 0.);
             if self.base == 1 {
                 return (None, None, None, a, b);
             }
@@ -259,23 +262,7 @@ pub mod stream {
         }
 
         pub fn reset(&mut self) {
-            self.highs.clear();
-            self.lows.clear();
-        }
-
-        fn lookback(&self) -> usize {
-            self.base.max(self.span).max(self.conversion)
-        }
-
-        fn midpoint(&self, period: usize) -> Option<f64> {
-            let start = self.highs.len().checked_sub(period)?;
-            let h = self.highs[start..]
-                .iter()
-                .try_fold(f64::NEG_INFINITY, |max, &v| Some(max.max(v?)))?;
-            let l = self.lows[start..]
-                .iter()
-                .try_fold(f64::INFINITY, |min, &v| Some(min.min(v?)))?;
-            (period > 0).then_some((h + l) / 2.)
+            *self = Self::new(self.conversion, self.base, self.span);
         }
     }
 }

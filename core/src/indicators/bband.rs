@@ -66,7 +66,21 @@ pub fn bband_lower(data: &[Option<f64>], period: usize, sigma: Option<f64>) -> V
     lower
 }
 
-window_stream!(Bband, bband, (data), (period: usize = 5 => DEFAULT_PERIOD, sigma: f64 = 2.0 => DEFAULT_SIGMA), period, 3);
+composite_stream!(
+    Bband,
+    use super::super::stddev::Dispersion;
+    (data),
+    (period: usize = 5 => DEFAULT_PERIOD,
+     sigma: f64 = 2.0 => DEFAULT_SIGMA), 3,
+    { bands: Dispersion = Dispersion::default() },
+    |s| {
+        let Some((mean, dev)) = s.bands.update(data, s.period) else {
+            return (None, None, None);
+        };
+        let width = s.sigma * dev;
+        (Some(mean + width), Some(mean), Some(mean - width))
+    }
+);
 
 #[cfg(test)]
 mod tests {

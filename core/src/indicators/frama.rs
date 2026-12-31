@@ -94,42 +94,32 @@ composite_stream!(
     use super::midpoint;
     (high, low),
     (period: usize = 16 => DEFAULT_PERIOD), 1,
-    { bars: std::collections::VecDeque<(f64, f64)> = Default::default(), avg: f64 = 0. },
+    {
+        window: super::super::momentum::RangeWindow = Default::default(),
+        ranges: super::super::history::History<(f64, f64)> = Default::default(),
+        avg: Option<f64> = None,
+    },
     |s| {
         if !s.period.is_multiple_of(2) || !(2..=100000).contains(&s.period) {
             return None;
         }
-        let Some((h, l)) = high
-            .zip(low)
-            .filter(|(h, l)| h.is_finite() && l.is_finite())
-        else {
-            s.bars.clear();
+        let Some((h, l)) = high.zip(low).filter(|(h, l)| h.is_finite() && l.is_finite()) else {
+            s.reset();
             return None;
         };
-        s.bars.push_back((h, l));
         let price = midpoint(h, l);
-        if s.bars.len() <= s.period {
-            s.avg = price;
-            return None;
-        }
-        s.bars.pop_front();
         let half = s.period / 2;
-        let range = |start| {
-            s.bars
-                .range(start..start + half)
-                .copied()
-                .reduce(|(x, y), (a, b)| (x.max(a), y.min(b)))
-                .unwrap()
-        };
-        let (h, l) = range(half);
-        let (ph, pl) = range(0);
+        let (h, l) = s.window.update(h, l, half)?;
+        let (ph, pl) = s.ranges.lag((h, l), half)?;
+        let avg = s.avg.replace(price)?;
         let alpha = super::alpha(h, l, ph, pl);
-        s.avg = if alpha == 1. {
+        let next = if alpha == 1. {
             price
         } else {
-            (1. - alpha).mul_add(s.avg, alpha * price)
+            (1. - alpha).mul_add(avg, alpha * price)
         };
-        Some(s.avg)
+        s.avg = Some(next);
+        Some(next)
     }
 );
 

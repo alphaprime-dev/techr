@@ -58,7 +58,19 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<(Vec
     (!invalid.into_inner()).then_some((result, period - 1))
 }
 
-window_stream!(Midprice, midprice, (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Midprice,
+    use super::super::momentum::RangeWindow;
+    (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { window: RangeWindow = RangeWindow::default() },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let (h, l) = s.window.range(highs.filter(|x| x.is_finite()), lows.filter(|x| x.is_finite()), s.period)?;
+        Some((h + l) * 0.5)
+    }
+);
 
 #[cfg(test)]
 mod tests {

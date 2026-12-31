@@ -108,7 +108,7 @@ pub mod stream {
         avg: f64,
         total: f64,
         changes: usize,
-        prices: std::collections::VecDeque<f64>,
+        prices: crate::indicators::history::History<f64>,
     }
 
     impl Default for Vidya {

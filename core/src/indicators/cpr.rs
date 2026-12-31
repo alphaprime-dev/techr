@@ -29,19 +29,35 @@ fn cpr_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T]) -> (Vec<T>, Vec<T>, Vec<T
                 .zip(l[i - 1].finite())
                 .zip(c[i - 1].finite())
             {
-                let pivot = (x + y + z) / 3.;
-                let base = (x + y) / 2.;
-                let top = pivot - base + pivot;
-                upper[i] = T::from(top.max(base));
-                mid[i] = T::from(pivot);
-                lower[i] = T::from(top.min(base));
+                let (u, m, d) = levels(x, y, z);
+                upper[i] = T::from(u);
+                mid[i] = T::from(m);
+                lower[i] = T::from(d);
             }
         }
     }
     (upper, mid, lower)
 }
 
-window_stream!(Cpr, cpr, (high, low, close), (), 1, 3);
+fn levels(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let pivot = (x + y + z) / 3.;
+    let base = (x + y) / 2.;
+    let top = pivot - base + pivot;
+    (top.max(base), pivot, top.min(base))
+}
+
+composite_stream!(
+    Cpr,
+    (high, low, close), (), 3,
+    { previous: Option<(f64, f64, f64)> = None },
+    |s| {
+        let current = high.zip(low).zip(close)
+            .filter(|((h,l),c)| h.is_finite() && l.is_finite() && c.is_finite())
+            .map(|((h,l),c)| super::levels(h,l,c));
+        std::mem::replace(&mut s.previous, current)
+            .map(|(u,m,d)| (Some(u), Some(m), Some(d))).unwrap_or_default()
+    }
+);
 
 #[cfg(test)]
 mod tests {

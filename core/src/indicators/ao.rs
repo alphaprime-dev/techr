@@ -146,13 +146,13 @@ impl Sums {
 composite_stream!(
     Ao,
     use super::Sums;
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     (high, low),
     (fast_period: usize = 5 => DEFAULT_FAST_PERIOD, slow_period: usize = 34 => DEFAULT_SLOW_PERIOD),
     1,
     {
         sums: Sums = Sums::default(),
-        prices: VecDeque<f64> = VecDeque::new(),
+        prices: History<f64> = History::new(),
     },
     |s| {
         if s.fast_period.min(s.slow_period) < 2 {

@@ -52,17 +52,7 @@ fn rogers_impl<T: WindowValue>(
             .enumerate()
             .map(|(j, open)| {
                 let i = offset + j;
-                let (a, x, y, b) = (
-                    open.finite()?,
-                    h[i].finite()?,
-                    l[i].finite()?,
-                    c[i].finite()?,
-                );
-                Some(if a > 0. && x > 0. && y > 0. && b > 0. {
-                    (x / b).ln() * (x / a).ln() + (y / b).ln() * (y / a).ln()
-                } else {
-                    0.
-                })
+                term(*open, h[i], l[i], c[i])
             })
             .collect();
         for_each_rolling_block(
@@ -77,7 +67,31 @@ fn rogers_impl<T: WindowValue>(
     })
 }
 
-window_stream!(Rogerssatchell, rogerssatchell, (open,high,low,close), (period: usize = 10 => DEFAULT_PERIOD, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), period, 1);
+fn term<T: WindowValue>(open: T, h: T, l: T, c: T) -> Option<f64> {
+    let (a, x, y, b) = (open.finite()?, h.finite()?, l.finite()?, c.finite()?);
+    Some(if a > 0. && x > 0. && y > 0. && b > 0. {
+        (x / b).ln() * (x / a).ln() + (y / b).ln() * (y / a).ln()
+    } else {
+        0.
+    })
+}
+
+composite_stream!(
+    Rogerssatchell,
+    use super::super::statistics::Block;
+    (open, high, low, close), (period: usize = 10 => DEFAULT_PERIOD, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), 1,
+    {
+        window: Block<f64> = Block::default(),
+    },
+    |s| {
+        if !(1..=100_000).contains(&s.period) || !(0.0..=3e37).contains(&s.annualization) {
+            return None;
+        }
+        let term = super::term(open, high, low, close);
+        let sum = s.window.update(s.period, term, |a, b| a + b)?;
+        Some(s.annualization.sqrt() * (sum / s.period as f64).max(0.).sqrt())
+    }
+);
 
 #[cfg(test)]
 mod tests {

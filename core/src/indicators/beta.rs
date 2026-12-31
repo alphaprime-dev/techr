@@ -12,7 +12,16 @@ pub fn beta_dense(first: &[f64], second: &[f64], period: usize) -> Option<(Vec<f
     finite_window(&[first, second], period).then(|| (paired(first, second, period, true), period))
 }
 
-window_stream!(Beta, beta, (first, second), (period: usize = 5 => DEFAULT_PERIOD), period, 1);
+composite_stream!(
+    Beta,
+    use super::super::paired::PairWindow;
+    (first, second),
+    (period: usize = 5 => DEFAULT_PERIOD), 1,
+    { window: PairWindow = PairWindow::default() },
+    |s| {
+        s.window.update(first, second, s.period, true)
+    }
+);
 
 #[cfg(test)]
 mod tests {

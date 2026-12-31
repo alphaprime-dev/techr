@@ -62,12 +62,12 @@ fn ratio(sums: [f64; 3]) -> Option<f64> {
 }
 
 pub mod stream {
-    use std::collections::VecDeque;
+    use crate::indicators::history::History;
     #[derive(Clone)]
     pub struct Vr {
         period: usize,
         previous: Option<f64>,
-        window: VecDeque<(usize, f64)>,
+        window: History<(usize, f64)>,
         sums: [f64; 3],
         nonzero: [usize; 3],
     }
@@ -85,7 +85,7 @@ pub mod stream {
             Self {
                 period,
                 previous: None,
-                window: VecDeque::new(),
+                window: History::new(),
                 sums: [0.; 3],
                 nonzero: [0; 3],
             }

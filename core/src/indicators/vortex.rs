@@ -37,67 +37,76 @@ fn vortex_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize) -> (Vec
     if h.len() != l.len() || h.len() != c.len() {
         return (plus, minus);
     }
-    let mut ring = vec![(0., 0., 0.); period];
-    let mut prev = None;
-    let (mut tr, mut pos, mut neg) = (0., 0., 0.);
-    let (mut count, mut index, mut zeros) = (0, 0, 0);
+    let mut state = stream::Vortex::new(period);
     for i in 0..h.len() {
-        let (Some(hi), Some(lo), Some(close)) = (h[i].finite(), l[i].finite(), c[i].finite())
-        else {
-            prev = None;
-            continue;
-        };
-
-        let Some((ph, pl, pc)) = prev.replace((hi, lo, close)) else {
-            (tr, pos, neg) = (0., 0., 0.);
-            (count, index, zeros) = (0, 0, 0);
-            continue;
-        };
-        let t = (hi - lo).max((hi - pc).abs()).max((lo - pc).abs());
-        let p = (hi - pl).abs();
-        let n = (lo - ph).abs();
-        tr += t;
-        pos += p;
-        neg += n;
-        zeros = if t == 0. { zeros + 1 } else { 0 };
-        ring[index] = (t, p, n);
-        index += 1;
-        if index == period {
-            index = 0;
-        }
-        count += 1;
-        if count >= period {
-            if zeros >= period {
-                tr = 0.;
-            }
-            plus[i] = T::from(if tr == 0. { 0. } else { pos / tr });
-            minus[i] = T::from(if tr == 0. { 0. } else { neg / tr });
-            let (t, p, n) = ring[index];
-            tr -= t;
-            pos -= p;
-            neg -= n;
-            if crate::utils::needs_rebuild(tr, t)
-                | crate::utils::needs_rebuild(pos, p)
-                | crate::utils::needs_rebuild(neg, n)
-            {
-                (tr, pos, neg) = remaining_moves(&ring, index);
-            }
+        if let (Some(up), Some(down)) = state.commit(h[i].finite(), l[i].finite(), c[i].finite()) {
+            plus[i] = T::from(up);
+            minus[i] = T::from(down);
         }
     }
     (plus, minus)
 }
 
-#[cold]
-fn remaining_moves(ring: &[(f64, f64, f64)], index: usize) -> (f64, f64, f64) {
-    ring[index + 1..]
-        .iter()
-        .chain(&ring[..index])
-        .fold((0., 0., 0.), |(tr, pos, neg), &(t, p, n)| {
-            (tr + t, pos + p, neg + n)
-        })
-}
-
-window_stream!(Vortex, vortex, (high,low,close), (period: usize = 14 => DEFAULT_PERIOD), period, 2);
+composite_stream!(
+    Vortex,
+    use super::super::history::History;
+    (high, low, close), (period: usize = 14 => DEFAULT_PERIOD), 2,
+    {
+        previous: Option<(f64, f64, f64)> = None,
+        moves: History<(f64, f64, f64)> = History::default(),
+        range: f64 = 0.,
+        positive: f64 = 0.,
+        negative: f64 = 0.,
+        zeros: usize = 0,
+    },
+    |s| {
+        if !(1..=100_000).contains(&s.period) {
+            return (None, None);
+        }
+        let Some(((h, l), c)) = high.zip(low).zip(close)
+            .filter(|((h, l), c)| h.is_finite() && l.is_finite() && c.is_finite())
+        else {
+            s.reset();
+            return (None, None);
+        };
+        let Some((ph, pl, pc)) = s.previous.replace((h, l, c)) else {
+            return (None, None);
+        };
+        let tr = (h - l).max((h - pc).abs()).max((l - pc).abs());
+        let positive = (h - pl).abs();
+        let negative = (l - ph).abs();
+        s.range += tr;
+        s.positive += positive;
+        s.negative += negative;
+        s.zeros = if tr == 0. { s.zeros + 1 } else { 0 };
+        s.moves.push_back((tr, positive, negative));
+        if s.moves.len() < s.period {
+            return (None, None);
+        }
+        if s.zeros >= s.period {
+            s.range = 0.;
+        }
+        let point = if s.range == 0. {
+            (Some(0.), Some(0.))
+        } else {
+            (Some(s.positive / s.range), Some(s.negative / s.range))
+        };
+        let (t, p, n) = s.moves.pop_front().unwrap();
+        s.range -= t;
+        s.positive -= p;
+        s.negative -= n;
+        if crate::utils::needs_rebuild(s.range, t)
+            | crate::utils::needs_rebuild(s.positive, p)
+            | crate::utils::needs_rebuild(s.negative, n)
+        {
+            (s.range, s.positive, s.negative) = s.moves.iter().fold(
+                (0., 0., 0.),
+                |(tr, pos, neg), &(t, p, n)| (tr + t, pos + p, neg + n),
+            );
+        }
+        point
+    }
+);
 
 #[cfg(test)]
 mod tests {

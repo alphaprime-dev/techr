@@ -70,7 +70,7 @@ pub(super) fn averages<'a, const N: usize>(
 
 #[derive(Clone, Default)]
 pub(super) struct Jaws<const N: usize> {
-    prices: std::collections::VecDeque<f64>,
+    prices: crate::indicators::history::History<f64>,
     averages: Option<[f64; N]>,
 }
 impl<const N: usize> Jaws<N> {

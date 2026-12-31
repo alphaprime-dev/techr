@@ -20,8 +20,8 @@
 ## Adding a streaming indicator
 
 - Keep the [stream](streaming.md) beside the batch function and re-export its
-  type through `indicators::stream`. Use `window_stream!` for a bounded lookback
-  and `composite_stream!` for a custom update step. Write a dedicated struct
+  type through `indicators::stream`. Use `composite_stream!` for a custom
+  update step and `History` for lookbacks shared with previews. Write a dedicated struct
   when the indicator needs a different initialization or preview strategy.
 - Share the calculation and preserve the order of floating-point operations.
   Compare `preview` and `commit` with the batch result for the same history,
