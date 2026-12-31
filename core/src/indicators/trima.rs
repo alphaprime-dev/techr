@@ -79,7 +79,7 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
             weighted += last - first;
             first += x[i - right + 1] - x[i - period];
             last -= x[i - left + 1] - base;
-            if crate::utils::needs_rebuild(base + weighted * scale, x[i - period])
+            if crate::utils::needs_rebuild(base / scale + weighted, x[i - period])
                 && (x[i].abs() < x[i - period].abs() || !weighted.is_finite())
             {
                 (base, weighted, first, last) = seed(i + 1 - period);
