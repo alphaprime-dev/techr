@@ -21,7 +21,7 @@ pub fn mavp(
         return out;
     }
     // Short SMA windows are cheaper to sum directly than to materialize every period.
-    if matches!(kind, MaType::Sma | MaType::Default) && max <= 128 {
+    if matches!(kind, MaType::Sma | MaType::Default) && max <= DIRECT_SMA_LIMIT {
         crate::utils::for_each_finite_run(data, max, |offset, prices| {
             for end in max..=prices.len() {
                 let i = offset + end - 1;
@@ -96,6 +96,92 @@ fn mavp_run(
     }
 }
 
+const DIRECT_SMA_LIMIT: usize = 128;
+const MAX_CACHED_PERIODS: usize = 128;
+
+composite_stream!(
+    Mavp,
+    use super::super::momentum::Smoother;
+    use crate::MaType;
+    use std::collections::VecDeque;
+    (data, periods),
+    (min_period: usize = 2 => DEFAULT_MIN_PERIOD, max_period: usize = 30 => DEFAULT_MAX_PERIOD,
+     ma_type: MaType = MaType::Sma => DEFAULT_MA_TYPE), 1,
+    {
+        count: usize = 0,
+        prices: VecDeque<f64> = VecDeque::new(),
+        averages: Vec<Smoother> = Vec::new(),
+        active: Option<(usize,Smoother)> = None
+    },
+    |s| {
+        let (min, max, kind) = (s.min_period, s.max_period, s.ma_type);
+        if min == 0 || max < min || max > 10000 {
+            return None;
+        }
+        let Some(price) = data.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        let selected = periods.filter(|p| p.is_finite()).map(|p| (p as usize).clamp(min, max));
+        if kind == MaType::Identity || max == 1 {
+            return selected.map(|_| price);
+        }
+        let sma = matches!(kind, MaType::Sma | MaType::Default);
+        if sma && max <= super::DIRECT_SMA_LIMIT {
+            s.prices.push_back(price);
+            if s.prices.len() < max {
+                return None;
+            }
+            let value = selected.map(|p| s.prices.range(max - p..).sum::<f64>() / p as f64);
+            s.prices.pop_front();
+            return value;
+        }
+
+        let i = s.count;
+        s.count += 1;
+        let first = kind.lookback(max);
+        let offset = |p| if sma { 0 } else { first.saturating_sub(kind.lookback(p)) };
+
+        // Avoid quadratic window storage across very wide ranges. Keep only
+        // the longest and selected periods, replaying the run on a switch.
+        let wide = max - min >= super::MAX_CACHED_PERIODS;
+        let from = if wide { max } else { min };
+        if s.averages.is_empty() {
+            s.averages = (from..=max).map(|p| Smoother::new(kind, p)).collect();
+        }
+        let mut result = None;
+        if wide {
+            s.prices.push_back(price);
+            if let Some(p) = selected.filter(|&p| p < max && i >= first) {
+                if s.active.as_ref().is_none_or(|(old, _)| *old != p) {
+                    let mut average = Smoother::new(kind, p);
+                    for &v in s.prices.range(offset(p)..i) {
+                        average.update(Some(v));
+                    }
+                    s.active = Some((p, average));
+                }
+            }
+            if let Some((_, average)) = &mut s.active {
+                result = average.update(Some(price));
+            }
+        }
+        for (p, average) in (from..=max).zip(&mut s.averages) {
+            if i < offset(p) {
+                continue;
+            }
+            let value = average.update(Some(price));
+            if selected == Some(p) {
+                result = value;
+            }
+            if p == max {
+                value?;
+            }
+        }
+        selected.filter(|_| i >= first)?;
+        result
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +194,32 @@ mod tests {
             let c = load_data_nullable(&path, "c");
             let periods: Vec<_> = (0..c.len()).map(|i| Some((2 + i % 29) as f64)).collect();
             assert_indicator("mavp", symbol, &mavp(&c, &periods, 2, 30, MaType::Sma));
+        }
+    }
+
+    #[test]
+    fn variable_period_streams_realign_after_gaps_and_missing_periods() {
+        let mut prices: Vec<_> = (0..240).map(|i| Some(((i * 7) % 23) as f64)).collect();
+        let mut periods: Vec<_> = (0..240).map(|i| Some(((i / 3) % 12) as f64)).collect();
+        prices[90] = None;
+        periods[72] = None;
+        periods[94] = Some(f64::INFINITY);
+        for code in 0..=16 {
+            let kind = MaType::from_code(code).unwrap();
+            let mut state = stream::Mavp::new(1, 7, kind);
+            assert_eq!(
+                state.initialize(&prices, &periods),
+                mavp(&prices, &periods, 1, 7, kind),
+                "{kind:?}"
+            );
+        }
+        for kind in [MaType::Sma, MaType::Ema, MaType::Wma] {
+            let mut state = stream::Mavp::new(1, 129, kind);
+            assert_eq!(
+                state.initialize(&prices, &periods),
+                mavp(&prices, &periods, 1, 129, kind),
+                "{kind:?}"
+            );
         }
     }
 

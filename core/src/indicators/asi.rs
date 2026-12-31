@@ -22,6 +22,17 @@ pub fn asi_dense(
     dense_swings::<true>(o, h, l, c, limit_move)
 }
 
+composite_stream!(
+    Asi,
+    use super::super::si::Swing;
+    (open, high, low, close),
+    (limit_move: f64 = 3.0 => DEFAULT_LIMIT_MOVE), 1,
+    { swing: Swing = Swing::default() },
+    |s| {
+        s.swing.next(open, high, low, close, s.limit_move, true)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

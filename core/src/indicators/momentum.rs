@@ -1,8 +1,110 @@
+use super::{stream, MaType};
 use crate::utils::WindowValue;
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range};
+
+macro_rules! smoothers {
+    ($($kind:ident),+) => {
+        #[derive(Clone)]
+        pub(super) enum Smoother {
+            Identity,
+            Mama(Box<stream::Mama>),
+            T3(Box<stream::T3>),
+            $($kind(stream::$kind)),+
+        }
+
+        impl Smoother {
+            pub(super) fn new(kind: MaType, period: usize) -> Self {
+                if period == 1 {
+                    return Self::Identity;
+                }
+                match kind {
+                    MaType::Identity => Self::Identity,
+                    MaType::Mama => Self::Mama(Box::default()),
+                    MaType::T3 => Self::T3(Box::new(stream::T3::new(period, 0.7))),
+                    MaType::Default => Self::Sma(stream::Sma::new(period)),
+                    $(MaType::$kind => Self::$kind(smoothers!(@new $kind, period))),+
+                }
+            }
+
+            pub(super) fn update(&mut self, value: Option<f64>) -> Option<f64> {
+                match self {
+                    Self::Identity => value,
+                    Self::Mama(s) => s.commit(value).0,
+                    Self::T3(s) => s.commit(value),
+                    $(Self::$kind(s) => s.commit(value)),+
+                }
+            }
+        }
+    };
+    (@new Alma, $p:expr) => { stream::Alma::new($p, 6., 0.85) };
+    (@new Vidya, $p:expr) => {
+        stream::Vidya::new($p, $p.saturating_mul(3).saturating_add(2) / 4)
+    };
+    (@new $kind:ident, $p:expr) => { stream::$kind::new($p) };
+}
+smoothers!(Sma, Ema, Wma, Dema, Tema, Trima, Kama, Hma, Zlema, Rma, Vidya, Alma, Ssf);
+
+#[derive(Clone, Default)]
+pub(super) struct RangeWindow(VecDeque<(f64, f64)>);
+
+impl RangeWindow {
+    pub(super) fn update(&mut self, high: f64, low: f64, period: usize) -> Option<(f64, f64)> {
+        self.0.push_back((high, low));
+        if self.0.len() < period {
+            return None;
+        }
+        let pair = self
+            .0
+            .iter()
+            .copied()
+            .reduce(|(a, b), (h, l)| (a.max(h), b.min(l)));
+        self.0.pop_front();
+        pair
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum MovingMean {
+    Simple(Mean, usize),
+    Selected(Smoother),
+}
+impl MovingMean {
+    pub(super) fn new(period: usize, kind: MaType, simple: bool) -> Self {
+        if simple {
+            Self::Simple(Mean::default(), period)
+        } else {
+            Self::Selected(Smoother::new(kind, period))
+        }
+    }
+    pub(super) fn update(&mut self, x: f64) -> Option<f64> {
+        match self {
+            Self::Simple(s, p) => s.update(x, *p),
+            Self::Selected(s) => s.update(Some(x)),
+        }
+    }
+}
+#[derive(Clone, Default)]
+pub(super) struct Mean {
+    sum: f64,
+    values: VecDeque<f64>,
+}
+impl Mean {
+    pub(super) fn update(&mut self, x: f64, period: usize) -> Option<f64> {
+        self.sum += x;
+        self.values.push_back(x);
+        if self.values.len() < period {
+            return None;
+        }
+        let avg = self.sum / period as f64;
+        let old = self.values.pop_front()?;
+        self.sum = crate::utils::drop_term(self.sum, old, || self.values.iter().copied());
+        Some(avg)
+    }
+}
 
 // TA-Lib seeds Wilder averages with the first full period of differences
 // and assigns neutral strength to a flat series.
+#[derive(Clone)]
 pub(super) struct Strength {
     period: usize,
     count: usize,
@@ -77,6 +179,7 @@ pub(super) fn extrema<T: Copy + Into<Option<f64>>>(
     );
 }
 
+#[derive(Clone)]
 pub(super) struct Average {
     period: usize,
     count: usize,
@@ -101,7 +204,17 @@ impl Average {
         }
     }
 
+    pub(super) fn with_decay(period: usize) -> Self {
+        Self {
+            beta: super::study::decay(period.clamp(1, 100_000)),
+            ..Self::new(period)
+        }
+    }
+
     pub(super) fn update(&mut self, x: f64) -> Option<f64> {
+        self.update_with_beta(x, self.beta)
+    }
+    pub(super) fn update_with_beta(&mut self, x: f64, beta: f64) -> Option<f64> {
         if self.count < self.period {
             self.value += x;
             self.count += 1;
@@ -110,7 +223,7 @@ impl Average {
             }
             self.value /= self.period as f64;
         } else {
-            self.value = self.beta.mul_add(self.value, (1. - self.beta) * x);
+            self.value = beta.mul_add(self.value, (1. - beta) * x);
         }
         Some(self.value)
     }
@@ -178,5 +291,47 @@ mod tests {
         assert!(macdv_dense(d, d, d, 12, 26, 9).is_none());
         assert!(smi_dense(d, d, d, 13, 2, 25, 9).is_none());
         assert!(vortex_dense(d, d, d, 14).is_none());
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::super::*;
+
+    #[test]
+    fn selectable_averages_preserve_alignment_after_a_gap() {
+        let mut close: Vec<_> = (0..180).map(|i| Some(30. + (i * 17 % 23) as f64)).collect();
+        close[78] = None;
+        let high: Vec<_> = close.iter().map(|v| v.map(|x| x + 1.)).collect();
+        let low: Vec<_> = close.iter().map(|v| v.map(|x| x - 2.)).collect();
+        for code in 0..=16 {
+            let kind = MaType::from_code(code).unwrap();
+            let mut macd = stream::Macdext::new(7, kind, 3, MaType::Ema, 4, kind);
+            let mut stochastic = stream::Kdj::new(5, 3, kind, 4, MaType::Ema);
+            let roc = [3, 5, 7, 9];
+            let periods = [2, 4, 5, 3];
+            let mut curve = stream::Kstext::new(roc, periods, 4, kind, kind);
+            for i in 0..close.len() {
+                let prefix = &close[..=i];
+                let (line, signal, hist) = macdext(prefix, 7, kind, 3, MaType::Ema, 4, kind);
+                assert_eq!(
+                    macd.commit(close[i]),
+                    (line[i], signal[i], hist[i]),
+                    "{kind:?} macdext at {i}"
+                );
+                let (k, d, j) = kdj(&high[..=i], &low[..=i], prefix, 5, 3, kind, 4, MaType::Ema);
+                assert_eq!(
+                    stochastic.commit(high[i], low[i], close[i]),
+                    (k[i], d[i], j[i]),
+                    "{kind:?} kdj at {i}"
+                );
+                let (kst, signal) = kstext(prefix, roc, periods, 4, kind, kind);
+                assert_eq!(
+                    curve.commit(close[i]),
+                    (kst[i], signal[i]),
+                    "{kind:?} kstext at {i}"
+                );
+            }
+        }
     }
 }

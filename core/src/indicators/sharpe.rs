@@ -20,6 +20,8 @@ pub fn sharpe_dense(
     ratio::<false, _>(data, period, risk_free_rate, annualization)
 }
 
+window_stream!(Sharpe, sharpe, (close), (period: usize = 20 => DEFAULT_PERIOD, risk_free_rate: f64 = 0.0 => DEFAULT_RISK_FREE_RATE, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

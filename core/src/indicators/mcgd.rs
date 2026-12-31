@@ -29,11 +29,7 @@ fn mcgd_impl<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         if run == 0 {
             avg = x;
         } else {
-            let r = (x / avg).powi(2);
-            let next = avg + (x - avg) / (period as f64 * (r * r));
-            if next.is_finite() {
-                avg = next;
-            }
+            avg = advance(avg, x, period);
         }
         run += 1;
         if run >= period {
@@ -41,6 +37,39 @@ fn mcgd_impl<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
         }
     }
     out
+}
+
+composite_stream!(
+    Mcgd,
+    (close),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { avg: f64 = 0., run: usize = 0 },
+    |s| {
+        let Some(x) = close.filter(|v| v.is_finite()) else {
+            s.run = 0;
+            return None;
+        };
+        if !(2..=100_000).contains(&s.period) {
+            return None;
+        }
+        if s.run == 0 {
+            s.avg = x;
+        } else {
+            s.avg = super::advance(s.avg, x, s.period);
+        }
+        s.run += 1;
+        (s.run >= s.period).then_some(s.avg)
+    }
+);
+
+fn advance(avg: f64, x: f64, period: usize) -> f64 {
+    let r = (x / avg).powi(2);
+    let next = avg + (x - avg) / (period as f64 * (r * r));
+    if next.is_finite() {
+        next
+    } else {
+        avg
+    }
 }
 
 #[cfg(test)]

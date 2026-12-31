@@ -20,6 +20,8 @@ pub fn sortino_dense(
     ratio::<true, _>(data, period, mar, annualization)
 }
 
+window_stream!(Sortino, sortino, (close), (period: usize = 20 => DEFAULT_PERIOD, mar: f64 = 0.0 => DEFAULT_MAR, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

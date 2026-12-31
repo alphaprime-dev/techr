@@ -1,4 +1,7 @@
-use super::{study::Line, swak::two_pole};
+use super::{
+    study::Line,
+    swak::{filter, Filter},
+};
 use crate::utils::WindowValue;
 
 /// Two-pole Gaussian smoother.
@@ -7,8 +10,18 @@ pub fn swak_gauss(data: &[Option<f64>], period: usize) -> Line {
 }
 
 fn filter_gauss<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
-    two_pole(data, period, true, |a, v, _, _| a * a * v)
+    filter(data, Filter::two_pole(period, true), input)
 }
+
+fn input(a: f64, v: f64, _: f64, _: f64) -> f64 {
+    a * a * v
+}
+
+composite_stream!(
+    SwakGauss, (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { filter: Option<super::Filter> = super::Filter::two_pole(period, true) },
+    |s| { s.filter.as_mut()?.update(data, super::input) }
+);
 
 impl super::FinitePrices<'_> {
     /// Compute [`swak_gauss`] on a gap-free price series.

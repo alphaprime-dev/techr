@@ -45,32 +45,95 @@ impl FinitePrices<'_> {
         let mut pivots = vec![0.; len_rows];
         let mut trends = vec![0.; len_rows];
         let mut indices = vec![0.; len_rows];
-        let (mut up, mut pivot, mut index) = (false, low[0], 0);
+        let mut state = Pivot::new(low[0], 0);
         let fraction = sensitivity / 100.;
         for i in 1..len_rows {
             let (h, l) = (high[i], low[i]);
-            let flip = i - index >= min_trend_length
-                && if up {
-                    l <= pivot * (1. - fraction)
-                } else {
-                    h >= pivot * (1. + fraction)
-                };
-            if flip {
-                up = !up;
-            }
-            if flip || if up { h >= pivot } else { l <= pivot } {
-                pivot = if up { h } else { l };
-                index = i;
-            }
+            state.update(i, h, l, fraction, min_trend_length);
             if i >= min_trend_length {
-                pivots[i] = pivot;
-                trends[i] = if up { 1. } else { -1. };
-                indices[i] = index as f64;
+                pivots[i] = state.price;
+                trends[i] = if state.up { 1. } else { -1. };
+                indices[i] = state.index as f64;
             }
         }
         Some(([pivots, trends, indices], min_trend_length))
     }
 }
+
+#[derive(Clone)]
+struct Pivot {
+    up: bool,
+    price: f64,
+    index: usize,
+}
+impl Pivot {
+    fn new(price: f64, index: usize) -> Self {
+        Self {
+            up: false,
+            price,
+            index,
+        }
+    }
+    fn update(&mut self, i: usize, h: f64, l: f64, fraction: f64, min_trend_length: usize) {
+        let flip = i - self.index >= min_trend_length
+            && if self.up {
+                l <= self.price * (1. - fraction)
+            } else {
+                h >= self.price * (1. + fraction)
+            };
+        if flip {
+            self.up = !self.up;
+        }
+        if flip
+            || if self.up {
+                h >= self.price
+            } else {
+                l <= self.price
+            }
+        {
+            self.price = if self.up { h } else { l };
+            self.index = i;
+        }
+    }
+}
+
+composite_stream!(
+    Zigzag,
+    use super::Pivot;
+    (high, low),
+    (sensitivity: f64 = 5.0 => DEFAULT_SENSITIVITY,
+     min_trend_length: usize = 1 => DEFAULT_MIN_TREND_LENGTH), 3,
+    { row: usize = 0, run: usize = 0, pivot: Option<Pivot> = None },
+    |s| {
+        let i = s.row;
+        s.row += 1;
+        let Some((h, l)) = high
+            .zip(low)
+            .filter(|(h, l)| h.is_finite() && l.is_finite())
+        else {
+            s.pivot = None;
+            s.run = 0;
+            return Default::default();
+        };
+        if !(0.0..=100.).contains(&s.sensitivity) || !(1..=100000).contains(&s.min_trend_length) {
+            return Default::default();
+        }
+        let Some(p) = s.pivot.as_mut() else {
+            s.pivot = Some(Pivot::new(l, i));
+            return Default::default();
+        };
+        s.run += 1;
+        p.update(i, h, l, s.sensitivity / 100., s.min_trend_length);
+        if s.run < s.min_trend_length {
+            return Default::default();
+        }
+        (
+            Some(p.price),
+            Some(if p.up { 1. } else { -1. }),
+            Some(p.index as f64),
+        )
+    }
+);
 
 #[cfg(test)]
 mod tests {

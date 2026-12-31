@@ -10,6 +10,8 @@ pub fn skew_dense(data: &[f64], period: usize) -> Vec<Option<f64>> {
     shape::<false, _>(data, period)
 }
 
+window_stream!(Skew, skew, (close), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -61,6 +61,8 @@ fn accbands_impl<T: WindowValue>(
     (upper, mid, lower)
 }
 
+window_stream!(Accbands, accbands, (high,low,close), (period: usize = 20 => DEFAULT_PERIOD), period, 3);
+
 #[cfg(test)]
 mod tests {
     use super::*;

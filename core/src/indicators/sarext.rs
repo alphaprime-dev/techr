@@ -47,55 +47,113 @@ impl FinitePrices<'_> {
             return None;
         }
         let mut out = vec![0.; len_rows];
-        let mut up = if start_value == 0. {
-            low[0] - low[1] <= (high[1] - high[0]).max(0.)
-        } else {
-            start_value > 0.
-        };
-        let mut ep = if up { high[1] } else { low[1] };
-        let mut sar = if start_value == 0. {
-            if up {
-                low[0]
-            } else {
-                high[0]
-            }
-        } else {
-            start_value.abs()
-        };
-        let params = [short, long];
-        let mut acc = params[up as usize][0].min(params[up as usize][2]);
-        let mut prev = [high[1], low[1]];
+        let mut state = Trail::default();
+        state.next(high[0], low[0], start_value, offset, long, short);
         for i in 1..len_rows {
-            let (h, l) = (high[i], low[i]);
-            let hi = h.max(prev[0]);
-            let lo = l.min(prev[1]);
-            if up && l <= sar {
-                up = false;
-                sar = ep.max(hi);
-                sar += sar * offset;
-                ep = l;
-                acc = short[0].min(short[2]);
-            } else if !up && h >= sar {
-                up = true;
-                sar = ep.min(lo);
-                sar -= sar * offset;
-                ep = h;
-                acc = long[0].min(long[2]);
-            } else if up && h > ep {
-                ep = h;
-                acc = (acc + long[1]).min(long[2]);
-            } else if !up && l < ep {
-                ep = l;
-                acc = (acc + short[1]).min(short[2]);
-            }
-            out[i] = if up { sar } else { -sar };
-            sar = acc.mul_add(ep - sar, sar);
-            sar = if up { sar.min(lo) } else { sar.max(hi) };
-            prev = [h, l];
+            out[i] = state.next(high[i], low[i], start_value, offset, long, short)?;
         }
         Some(([out], 1))
     }
 }
+
+#[derive(Default, Clone)]
+struct Trail {
+    previous: Option<[f64; 2]>,
+    active: Option<(bool, f64, f64, f64)>,
+}
+impl Trail {
+    fn next(
+        &mut self,
+        h: f64,
+        l: f64,
+        start_value: f64,
+        offset: f64,
+        long: [f64; 3],
+        short: [f64; 3],
+    ) -> Option<f64> {
+        let mut prev = self.previous.replace([h, l])?;
+        let (mut up, mut ep, mut sar, mut acc) = self.active.unwrap_or_else(|| {
+            let up = if start_value == 0. {
+                prev[1] - l <= (h - prev[0]).max(0.)
+            } else {
+                start_value > 0.
+            };
+            let ep = if up { h } else { l };
+            let sar = if start_value == 0. {
+                if up {
+                    prev[1]
+                } else {
+                    prev[0]
+                }
+            } else {
+                start_value.abs()
+            };
+            let params = [short, long];
+            let acc = params[up as usize][0].min(params[up as usize][2]);
+
+            prev = [h, l];
+            (up, ep, sar, acc)
+        });
+        let hi = h.max(prev[0]);
+        let lo = l.min(prev[1]);
+        if up && l <= sar {
+            up = false;
+            sar = ep.max(hi);
+            sar += sar * offset;
+            ep = l;
+            acc = short[0].min(short[2]);
+        } else if !up && h >= sar {
+            up = true;
+            sar = ep.min(lo);
+            sar -= sar * offset;
+            ep = h;
+            acc = long[0].min(long[2]);
+        } else if up && h > ep {
+            ep = h;
+            acc = (acc + long[1]).min(long[2]);
+        } else if !up && l < ep {
+            ep = l;
+            acc = (acc + short[1]).min(short[2]);
+        }
+        let value = if up { sar } else { -sar };
+        sar = acc.mul_add(ep - sar, sar);
+        sar = if up { sar.min(lo) } else { sar.max(hi) };
+
+        self.active = Some((up, ep, sar, acc));
+        (!value.is_nan()).then_some(value)
+    }
+}
+
+composite_stream!(
+    Sarext,
+    use super::Trail;
+    (high, low),
+    (start_value: f64 = 0.0 => DEFAULT_START_VALUE,
+     offset_on_reverse: f64 = 0.0 => DEFAULT_OFFSET_ON_REVERSE,
+     long: [f64; 3] = [0.02, 0.02, 0.2] => DEFAULT_LONG,
+     short: [f64; 3] = [0.02, 0.02, 0.2] => DEFAULT_SHORT), 1,
+    { trail: Trail = Trail::default() },
+    |s| {
+        let Some((h, l)) = high
+            .zip(low)
+            .filter(|(h, l)| h.is_finite() && l.is_finite())
+        else {
+            s.reset();
+            return None;
+        };
+        if !(-3e37..=3e37).contains(&s.start_value)
+            || s.long
+                .into_iter()
+                .chain(s.short)
+                .chain([s.offset_on_reverse])
+                .any(|v| !(0.0..=3e37).contains(&v))
+        {
+            return None;
+        }
+        s.trail
+            .next(h, l, s.start_value, s.offset_on_reverse, s.long, s.short)
+    }
+);
 
 #[cfg(test)]
 mod tests {

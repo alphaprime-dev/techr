@@ -7,6 +7,14 @@ pub fn ht_trendmode(data: &[Option<f64>]) -> Line {
     out
 }
 
+composite_stream!(
+    HtTrendmode, (data), (), 1,
+    { state: super::super::ht_cycle::State = Default::default() },
+    |s| {
+        super::super::ht_cycle::next::<true, true>(&mut s.state, data).map(|values| values.2)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

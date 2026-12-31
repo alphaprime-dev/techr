@@ -41,14 +41,7 @@ impl FinitePrices<'_> {
         if close.len() != high.len() {
             return None;
         }
-        if factors[1] > factors[0]
-            || factors[2] > factors[1]
-            || ![bb, kc].iter().all(|p| (2..=100000).contains(p))
-            || !factors
-                .into_iter()
-                .chain([dev])
-                .all(|v| (0.0..=3e37).contains(&v))
-        {
+        if !valid(bb, dev, kc, factors) {
             return None;
         }
         let first = (bb - 1).max(2 * (kc - 1));
@@ -107,31 +100,7 @@ impl FinitePrices<'_> {
                 let mid = a[i];
                 let width = b[i];
                 let band = tr / kc as f64;
-                // Touching a channel does not count as crossing it. Scale rounding error
-                // by width and window lengths, without a fixed price cutoff.
-                let tolerance = (bb + kc) as f64 * f64::EPSILON * width;
-                let outer = width + tolerance;
-                let inner = width - tolerance;
-                let inside =
-                    |k: f64| mid - outer > center - k * band && mid + outer < center + k * band;
-                // An overflowing channel cannot establish a squeeze or release.
-                b[i] = if !(center.abs() + factors[0] * band).is_finite()
-                    || !(mid.abs() + width).is_finite()
-                {
-                    0.
-                } else if inside(factors[2]) {
-                    3.
-                } else if inside(factors[1]) {
-                    2.
-                } else if inside(factors[0]) {
-                    1.
-                } else if mid - inner < center - factors[0] * band
-                    && mid + inner > center + factors[0] * band
-                {
-                    -1.
-                } else {
-                    0.
-                };
+                b[i] = level(mid, width, center, band, bb + kc, factors);
                 tr = crate::utils::drop_term(tr, range(i + 1 - kc), || (i + 2 - kc..=i).map(range));
             },
         );
@@ -148,6 +117,109 @@ impl FinitePrices<'_> {
         Some(([a, b], first))
     }
 }
+
+fn valid(bb: usize, dev: f64, kc: usize, factors: [f64; 3]) -> bool {
+    factors[1] <= factors[0]
+        && factors[2] <= factors[1]
+        && [bb, kc].iter().all(|p| (2..=100000).contains(p))
+        && factors
+            .into_iter()
+            .chain([dev])
+            .all(|v| (0.0..=3e37).contains(&v))
+}
+
+fn level(mid: f64, width: f64, center: f64, band: f64, periods: usize, factors: [f64; 3]) -> f64 {
+    // Touching a channel does not count as crossing it. Scale rounding error
+    // by width and window lengths, without a fixed price cutoff.
+    let tolerance = periods as f64 * f64::EPSILON * width;
+    let outer = width + tolerance;
+    let inner = width - tolerance;
+    let inside = |k: f64| mid - outer > center - k * band && mid + outer < center + k * band;
+    // An overflowing channel cannot establish a squeeze or release.
+    if !(center.abs() + factors[0] * band).is_finite() || !(mid.abs() + width).is_finite() {
+        0.
+    } else if inside(factors[2]) {
+        3.
+    } else if inside(factors[1]) {
+        2.
+    } else if inside(factors[0]) {
+        1.
+    } else if mid - inner < center - factors[0] * band && mid + inner > center + factors[0] * band {
+        -1.
+    } else {
+        0.
+    }
+}
+
+composite_stream!(
+    Sqzmom,
+    use super::super::momentum::RangeWindow;
+    use super::super::linearreg::RollingFit;
+    use super::midpoint;
+    use std::collections::VecDeque;
+    (high, low, close),
+    (bb_period: usize = 20 => DEFAULT_BB_PERIOD,
+     nb_dev: f64 = 2.0 => DEFAULT_NB_DEV,
+     kc_period: usize = 20 => DEFAULT_KC_PERIOD,
+     factors: [f64; 3] = [2., 1.5, 1.] => DEFAULT_FACTORS), 2,
+    {
+        count: usize = 0, flat: usize = 0, previous: Option<f64> = None,
+        prices: VecDeque<f64> = VecDeque::new(), sum: f64 = 0.,
+        ranges: VecDeque<f64> = VecDeque::new(), tr: f64 = 0.,
+        bands: Vec<f64> = Vec::new(), extrema: RangeWindow = RangeWindow::default(),
+        fit: RollingFit = RollingFit::default()
+    },
+    |s| {
+        let (bb, kc) = (s.bb_period, s.kc_period);
+        if !super::valid(bb, s.nb_dev, kc, s.factors) {
+            return (None, None);
+        }
+        let Some(((h, l), c)) = high.zip(low).zip(close)
+            .filter(|((h, l), c)| h.is_finite() && l.is_finite() && c.is_finite())
+        else {
+            s.reset();
+            return (None, None);
+        };
+        let first = (bb - 1).max(2 * (kc - 1));
+        let stage = first + 1 - kc;
+        let i = s.count;
+        s.count += 1;
+        let prev = s.previous.replace(c).unwrap_or(c);
+        s.flat = if c == prev { s.flat + 1 } else { 1 };
+        if i >= first + 1 - bb {
+            s.bands.push(c);
+        }
+        if i < stage + 1 - kc {
+            return (None, None);
+        }
+        let scale = 2. * kc.next_power_of_two() as f64;
+        let scaled = c * scale.recip();
+        s.sum += scaled;
+        s.prices.push_back(scaled);
+        let Some((hi, lo)) = s.extrema.update(h, l, kc) else {
+            return (None, None);
+        };
+        let center = if s.flat >= kc { c } else { s.sum / kc as f64 * scale };
+        let diff = c - midpoint(midpoint(hi, lo), center);
+        let momentum = s.fit.update(Some(diff), kc, crate::Regression::Value);
+        s.sum = crate::utils::drop_term(s.sum, s.prices.pop_front().unwrap(), || s.prices.iter().copied());
+        let range = h.max(prev) - l.min(prev);
+        s.tr += range;
+        s.ranges.push_back(range);
+        if i < first {
+            return (None, None);
+        }
+        let mut level = None;
+        super::super::stddev::for_each_mean_stddev(&s.bands, bb, |_, mid, std| {
+            level = Some(super::level(mid, std * s.nb_dev, center, s.tr / kc as f64, bb + kc, s.factors));
+        });
+        if s.bands.len() == 2 * bb {
+            s.bands.drain(..bb);
+        }
+        s.tr = crate::utils::drop_term(s.tr, s.ranges.pop_front().unwrap(), || s.ranges.iter().copied());
+        (momentum.filter(|x| !x.is_nan()), level)
+    }
+);
 
 #[cfg(test)]
 mod tests {

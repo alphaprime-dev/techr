@@ -67,3 +67,20 @@ mod tests {
         );
     }
 }
+
+composite_stream!(
+    Rvir,
+    use super::super::rvi::stream::Rvi;
+    (high, low),
+    (period: usize = 14 => DEFAULT_PERIOD,
+     stddev_period: usize = 10 => DEFAULT_STDDEV_PERIOD), 1,
+    {
+        a: Rvi = Rvi::new(period, stddev_period),
+        b: Rvi = Rvi::new(period, stddev_period),
+    },
+    |s| {
+        let a = s.a.commit(high);
+        let b = s.b.commit(low);
+        Some((a? + b?) / 2.)
+    }
+);

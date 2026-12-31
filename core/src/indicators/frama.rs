@@ -41,21 +41,7 @@ impl FinitePrices<'_> {
                     if i < period {
                         return;
                     }
-                    // The ratio is unchanged by a common scale, even when
-                    // the sum of the two half-window ranges exceeds f64::MAX.
-                    let ranges =
-                        |h: f64, l: f64, ph: f64, pl: f64| (h - l, ph - pl, h.max(ph) - l.min(pl));
-                    let (a, b, r) = ranges(h, l, ph, pl);
-                    let (a, b, r) = if (a + b).is_finite() {
-                        (a, b, r)
-                    } else {
-                        ranges(h * 0.125, l * 0.125, ph * 0.125, pl * 0.125)
-                    };
-                    dst[i - period] = if a > 0. && b > 0. && a + b > r {
-                        (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp()
-                    } else {
-                        1.
-                    };
+                    dst[i - period] = alpha(h, l, ph, pl);
                 },
             );
         };
@@ -85,6 +71,67 @@ impl FinitePrices<'_> {
         Some(([out], period))
     }
 }
+
+fn alpha(h: f64, l: f64, ph: f64, pl: f64) -> f64 {
+    // The ratio is unchanged by a common scale, even when
+    // the sum of the two half-window ranges exceeds f64::MAX.
+    let ranges = |h: f64, l: f64, ph: f64, pl: f64| (h - l, ph - pl, h.max(ph) - l.min(pl));
+    let (a, b, r) = ranges(h, l, ph, pl);
+    let (a, b, r) = if (a + b).is_finite() {
+        (a, b, r)
+    } else {
+        ranges(h * 0.125, l * 0.125, ph * 0.125, pl * 0.125)
+    };
+    if a > 0. && b > 0. && a + b > r {
+        (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp()
+    } else {
+        1.
+    }
+}
+
+composite_stream!(
+    Frama,
+    use super::midpoint;
+    (high, low),
+    (period: usize = 16 => DEFAULT_PERIOD), 1,
+    { bars: std::collections::VecDeque<(f64, f64)> = Default::default(), avg: f64 = 0. },
+    |s| {
+        if !s.period.is_multiple_of(2) || !(2..=100000).contains(&s.period) {
+            return None;
+        }
+        let Some((h, l)) = high
+            .zip(low)
+            .filter(|(h, l)| h.is_finite() && l.is_finite())
+        else {
+            s.bars.clear();
+            return None;
+        };
+        s.bars.push_back((h, l));
+        let price = midpoint(h, l);
+        if s.bars.len() <= s.period {
+            s.avg = price;
+            return None;
+        }
+        s.bars.pop_front();
+        let half = s.period / 2;
+        let range = |start| {
+            s.bars
+                .range(start..start + half)
+                .copied()
+                .reduce(|(x, y), (a, b)| (x.max(a), y.min(b)))
+                .unwrap()
+        };
+        let (h, l) = range(half);
+        let (ph, pl) = range(0);
+        let alpha = super::alpha(h, l, ph, pl);
+        s.avg = if alpha == 1. {
+            price
+        } else {
+            (1. - alpha).mul_add(s.avg, alpha * price)
+        };
+        Some(s.avg)
+    }
+);
 
 #[cfg(test)]
 mod tests {

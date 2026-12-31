@@ -35,7 +35,7 @@ macro_rules! point {
 
 macro_rules! bind {
     ($batch:ident, $state:ident, ($($input:ident),+ $(; $optional:ident)?),
-     ($($key:ident: $ty:ty => $default:ident),*), ($($index:tt),+)) => {
+     ($($key:ident: $ty:ty),*), ($($arg:expr),*), ($($index:tt),+)) => {
         #[wasm_bindgen]
         #[derive(Default)]
         pub struct $state(stream::$state);
@@ -44,14 +44,14 @@ macro_rules! bind {
         impl $state {
             #[wasm_bindgen(constructor)]
             pub fn create($($key:Option<$ty>),*) -> Self {
-                Self(stream::$state::new($($key.unwrap_or(stream::$state::$default)),*))
+                Self(stream::$state::new($($arg),*))
             }
 
             pub fn batch($($input:&[f64],)+ $($optional:Option<Vec<f64>>,)? $($key:Option<$ty>),*) -> JsValue {
                 let result = techr_core::$batch(
                     $(&series($input),)+
                     $($optional.as_deref().map(series).as_deref(),)?
-                    $($key.unwrap_or(stream::$state::$default).into()),*
+                    $($arg.into()),*
                 );
                 columns!(result, $($index),+)
             }

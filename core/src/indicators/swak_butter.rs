@@ -1,4 +1,7 @@
-use super::{study::Line, swak::two_pole};
+use super::{
+    study::Line,
+    swak::{filter, Filter},
+};
 use crate::utils::WindowValue;
 
 /// Two-pole Butterworth smoother.
@@ -7,10 +10,18 @@ pub fn swak_butter(data: &[Option<f64>], period: usize) -> Line {
 }
 
 fn filter_butter<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
-    two_pole(data, period, true, |a, v, p, q| {
-        a * a / 4. * (v + 2. * p + q)
-    })
+    filter(data, Filter::two_pole(period, true), input)
 }
+
+fn input(a: f64, v: f64, p: f64, q: f64) -> f64 {
+    a * a / 4. * (v + 2. * p + q)
+}
+
+composite_stream!(
+    SwakButter, (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { filter: Option<super::Filter> = super::Filter::two_pole(period, true) },
+    |s| { s.filter.as_mut()?.update(data, super::input) }
+);
 
 impl super::FinitePrices<'_> {
     /// Compute [`swak_butter`] on a gap-free price series.

@@ -11,6 +11,21 @@ pub fn ht_sine(data: &[Option<f64>]) -> (Line, Line) {
     (a, b)
 }
 
+composite_stream!(
+    HtSine, (data), (), 2,
+    { state: super::super::ht_cycle::State = Default::default() },
+    |s| {
+        super::super::ht_cycle::next::<true, false>(&mut s.state, data)
+            .map(|(angle, _, _)| {
+                (
+                    Some(angle.to_radians().sin()),
+                    Some((angle + 45.).to_radians().sin()),
+                )
+            })
+            .unwrap_or_default()
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -97,6 +97,8 @@ fn remaining_moves(ring: &[(f64, f64, f64)], index: usize) -> (f64, f64, f64) {
         })
 }
 
+window_stream!(Vortex, vortex, (high,low,close), (period: usize = 14 => DEFAULT_PERIOD), period, 2);
+
 #[cfg(test)]
 mod tests {
     use super::*;

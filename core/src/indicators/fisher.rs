@@ -79,3 +79,40 @@ mod tests {
     )
     .1);
 }
+
+composite_stream!(
+    Fisher,
+    use super::super::momentum::RangeWindow;
+    (high, low),
+    (period: usize = 10 => DEFAULT_PERIOD), 2,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        smoothed: f64 = 0.,
+        prev: f64 = 0.,
+    },
+    |s| {
+        let (Some(high), Some(low)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None);
+        };
+        if !(2..=100_000).contains(&s.period) {
+            return (None, None);
+        }
+
+        let x = (high + low) * 0.5;
+        let Some((hi, lo)) = s.window.update(x, x, s.period) else {
+            return (None, None);
+        };
+        let ratio = if hi == lo { 0.5 } else { (x - lo) / (hi - lo) };
+        s.smoothed = 0.67_f64.mul_add(s.smoothed, 0.66 * (ratio - 0.5));
+        if s.smoothed.abs() > 0.99 {
+            s.smoothed = 0.999_f64.copysign(s.smoothed);
+        }
+        let trigger = s.prev;
+        s.prev = 0.5 * ((1. + s.smoothed) / (1. - s.smoothed)).ln() + 0.5 * trigger;
+        (Some(s.prev), Some(trigger))
+    }
+);

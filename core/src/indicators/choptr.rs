@@ -55,6 +55,8 @@ fn choptr_impl<T: Copy + Into<Option<f64>>>(
     result
 }
 
+window_stream!(Choptr, choptr, (high,low,close), (period: usize = 14 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

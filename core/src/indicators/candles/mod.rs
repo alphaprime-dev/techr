@@ -1,5 +1,5 @@
 macro_rules! patterns {
-    ($($(#[doc = $doc:literal])+ $name:ident => $variant:ident $(($arg:ident: $ty:ty))?,)+) => {
+    ($($(#[doc = $doc:literal])+ $name:ident => $variant:ident $(($arg:ident: $ty:ty = $default:literal))?,)+) => {
         /// Candlestick patterns scored on aligned open, high, low and close columns.
         #[derive(Clone, Copy)]
         pub enum CandlePattern { $( $(#[doc = $doc])+ $variant $(($ty))?,)+ }
@@ -25,8 +25,8 @@ macro_rules! patterns {
                 close[30] = None;
                 $(
                     assert_eq!(
-                        stream::$variant::new().initialize(&open, &high, &low, &close),
-                        $name(&open, &high, &low, &close),
+                        stream::$variant::default().initialize(&open, &high, &low, &close),
+                        $name(&open, &high, &low, &close $(, $default)?),
                         "{} on {symbol}", stringify!($name),
                     );
                 )+
@@ -36,15 +36,29 @@ macro_rules! patterns {
         pub mod stream {
             use super::{CandlePattern, CandleState};
 
+            pub type Hikkake = super::hikkake::HikkakeState<false>;
+            pub type HikkakeMod = super::hikkake::HikkakeState<true>;
+
             $(
                 $(#[doc = $doc])+
-                #[derive(Clone, Default)]
-                pub struct $variant(CandleState);
+                #[derive(Clone)]
+                pub struct $variant {
+                    state: CandleState,
+                    $($arg: $ty,)?
+                }
+
+                impl Default for $variant {
+                    fn default() -> Self { Self::new($($default)?) }
+                }
 
                 impl $variant {
-                    pub fn new() -> Self { Self::default() }
+                    $(pub const DEFAULT_PENETRATION: $ty = $default;)?
 
-                    pub fn initialize(&mut self, open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i8>> {
+                    pub fn new($($arg: $ty)?) -> Self {
+                        Self { state: CandleState::default(), $($arg,)? }
+                    }
+
+                    pub fn initialize(&mut self, open: &[Option<f64>], high: &[Option<f64>], low: &[Option<f64>], close: &[Option<f64>]) -> Vec<Option<i16>> {
                         self.reset();
                         if [high, low, close].iter().any(|s| s.len() != open.len()) {
                             return vec![None; open.len()];
@@ -52,15 +66,15 @@ macro_rules! patterns {
                         (0..open.len()).map(|i| self.commit(open[i], high[i], low[i], close[i])).collect()
                     }
 
-                    pub fn preview(&self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i8> {
+                    pub fn preview(&self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i16> {
                         self.clone().commit(open, high, low, close)
                     }
 
-                    pub fn commit(&mut self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i8> {
-                        self.0.commit(CandlePattern::$variant, [open.into(),high.into(),low.into(),close.into()])
+                    pub fn commit(&mut self, open: impl Into<Option<f64>>, high: impl Into<Option<f64>>, low: impl Into<Option<f64>>, close: impl Into<Option<f64>>) -> Option<i16> {
+                        self.state.commit(CandlePattern::$variant$((self.$arg))?, [open.into(),high.into(),low.into(),close.into()])
                     }
 
-                    pub fn reset(&mut self) { *self = Self::new(); }
+                    pub fn reset(&mut self) { self.state = CandleState::default(); }
                 }
             )+
         }
@@ -123,7 +137,7 @@ patterns! {
     /// Score three advancing bullish candles with short upper shadows (+100).
     cdl3whitesoldiers => ThreeWhiteSoldiers,
     /// Score an isolated doji between opposing candles using the required body penetration (±100).
-    cdlabandonedbaby => AbandonedBaby(penetration: f64),
+    cdlabandonedbaby => AbandonedBaby(penetration: f64 = 0.3),
     /// Score a weakening three-candle advance (−100).
     cdladvanceblock => AdvanceBlock,
     /// Score a five-bar reversal closing inside the initial gap (±100).
@@ -133,11 +147,11 @@ patterns! {
     /// Score two long opposing bodies closing at nearly the same price (±100).
     cdlcounterattack => Counterattack,
     /// Score a bearish gap reversal penetrating a long bullish body (−100).
-    cdldarkcloudcover => DarkCloudCover(penetration: f64),
+    cdldarkcloudcover => DarkCloudCover(penetration: f64 = 0.5),
     /// Score a gapped doji followed by a bearish reversal (−100).
-    cdleveningdojistar => EveningDojiStar(penetration: f64),
+    cdleveningdojistar => EveningDojiStar(penetration: f64 = 0.3),
     /// Score a gapped short body followed by a bearish reversal (−100).
-    cdleveningstar => EveningStar(penetration: f64),
+    cdleveningstar => EveningStar(penetration: f64 = 0.3),
     /// Score two similar bullish candles after a gap in the gap direction (±100).
     cdlgapsidesidewhite => GapSideSideWhite,
     /// Score three declining bearish bodies opening near preceding closes (−100).
@@ -149,11 +163,11 @@ patterns! {
     /// Score a bullish breakout after four bearish candles (+100).
     cdlladderbottom => LadderBottom,
     /// Score a bullish continuation after a three-candle pullback (+100).
-    cdlmathold => MatHold(penetration: f64),
+    cdlmathold => MatHold(penetration: f64 = 0.5),
     /// Score a gapped doji followed by a bullish reversal (+100).
-    cdlmorningdojistar => MorningDojiStar(penetration: f64),
+    cdlmorningdojistar => MorningDojiStar(penetration: f64 = 0.3),
     /// Score a gapped short body followed by a bullish reversal (+100).
-    cdlmorningstar => MorningStar(penetration: f64),
+    cdlmorningstar => MorningStar(penetration: f64 = 0.3),
     /// Score a long candle resuming the first candle's trend after three short bodies (±100).
     cdlrisefall3methods => RiseFallThreeMethods,
     /// Score opposite-colored candles with nearly equal opens in the second candle's direction (±100).
@@ -313,10 +327,10 @@ impl Score for Option<i16> {
 // Re-seeding from a trailing window would change strict threshold comparisons.
 #[derive(Clone, Default)]
 struct CandleState {
-    bars: [Bar; 12], // longest measure is ten bars with up to two bars of lag
-    sums: [f64; 3],
+    bars: [Bar; 14], // ten-bar measure with up to four bars of lag
+    sums: [f64; 6],
     count: usize,
-    score: Option<i8>,
+    score: Option<i16>,
 }
 
 impl Score for CandleState {
@@ -326,8 +340,8 @@ impl Score for CandleState {
     }
 }
 
-impl From<i8> for CandleState {
-    fn from(score: i8) -> Self {
+impl From<i16> for CandleState {
+    fn from(score: i16) -> Self {
         Self {
             score: Some(score),
             ..Self::default()
@@ -336,7 +350,7 @@ impl From<i8> for CandleState {
 }
 
 impl CandleState {
-    fn commit(&mut self, pattern: CandlePattern, values: [Option<f64>; 4]) -> Option<i8> {
+    fn commit(&mut self, pattern: CandlePattern, values: [Option<f64>; 4]) -> Option<i16> {
         let [o, h, l, c] = values.map(|v| v.unwrap_or(f64::NAN));
         let bar = Bar { o, h, l, c };
         if !bar.is_finite() {
@@ -352,18 +366,28 @@ impl CandleState {
         bar: Bar,
         lookback: usize,
         measures: [Measure; N],
-        classify: impl Fn(Bar, Bar, Bar, [f64; N]) -> i8,
+        classify: impl Fn([Bar; 5], [f64; N]) -> i16,
     ) {
         let size = self.bars.len();
         let prior = |lag: usize| self.bars[(self.count % size + size - lag) % size];
         if self.count >= lookback {
             let averages = std::array::from_fn(|i| self.sums[i] / measures[i].period() as f64);
-            self.score = Some(classify(bar, prior(1), prior(2), averages));
+            self.score = Some(classify(
+                [bar, prior(1), prior(2), prior(3), prior(4)],
+                averages,
+            ));
         }
         for (i, m) in measures.into_iter().enumerate() {
-            let current = m.value(if m.lag() == 0 { bar } else { prior(m.lag()) });
+            let value = |lag| m.value(if lag == 0 { bar } else { prior(lag) });
+            let current = value(m.lag());
             if self.count >= lookback {
-                self.sums[i] += current - m.value(prior(m.period() + m.lag()));
+                let expired = value(m.period() + m.lag());
+                let sum = &mut self.sums[i];
+                *sum += current - expired;
+                if crate::utils::needs_rebuild(*sum, expired) {
+                    let fresh = (0..m.period()).rev().map(|k| value(k + m.lag())).sum();
+                    *sum = recover_threshold(*sum, fresh);
+                }
             } else if self.count >= lookback - m.period() {
                 self.sums[i] += current;
             }
@@ -697,7 +721,9 @@ fn fixed_window<O: Score>(
     classify: impl Fn(Bar, Bar, Bar) -> i16 + Sync,
 ) -> Option<usize> {
     if let Some(state) = out.first_mut().and_then(Score::stream) {
-        state.advance(read(0), lookback, [], |b, p, q, _| classify(b, p, q));
+        state.advance(read(0), lookback, [], |[b, p, q, _, _], _| {
+            classify(b, p, q)
+        });
         return None;
     }
     if out.len() <= lookback {

@@ -8,6 +8,9 @@ macro_rules! output {
     (3, $t:ty) => {
         ($t, $t, $t)
     };
+    (4, $t:ty) => {
+        ($t, $t, $t, $t)
+    };
 }
 macro_rules! latest {
     (1, $x:ident) => {
@@ -86,7 +89,7 @@ macro_rules! window_stream {
 
 // Composite indicators own their recurrence. Preview runs it on a snapshot.
 macro_rules! composite_stream {
-    ($name:ident, $(use $path:path;)* ($first:ident $(,$input:ident)*),
+    ($name:ident, $(batch $batch:ident;)? $(use $path:path;)* ($first:ident $(,$input:ident)*),
      ($($key:ident : $ty:ty = $value:expr => $constant:ident),*), $count:tt,
      { $($field:ident: $state:ty = $initial:expr),* $(,)? },
      |$this:ident| $step:block) => {
@@ -112,7 +115,8 @@ macro_rules! composite_stream {
                     $(if $input.len() != len {
                         return (0..len).map(|_| <output!($count, Option<f64>)>::default()).collect();
                     })*
-                    (0..len).map(|i| self.commit($first[i],$($input[i]),*)).collect()
+                    composite_stream!(@history self, len, ($first $(,$input)*), ($($key),*), $($batch)?)
+
                 }
                 pub fn preview(&self, $first:impl Into<Option<f64>>, $($input:impl Into<Option<f64>>),*) -> output!($count, Option<f64>) {
                     self.clone().commit($first,$($input),*)
@@ -127,4 +131,15 @@ macro_rules! composite_stream {
             }
         }
     };
+
+    (@history $state:ident, $len:ident, ($($col:ident),+), ($($key:ident),*), ) => {
+        (0..$len).map(|i| $state.commit($($col[i]),+)).collect()
+    };
+    // Some averages recalculate their early outputs when the input grows.
+    (@history $state:ident, $len:ident, ($($col:ident),+), ($($key:ident),*), $batch:ident) => {{
+        for i in 0..$len {
+            $state.commit($($col[i]),+);
+        }
+        super::$batch($($col,)+ $($state.$key),*)
+    }};
 }

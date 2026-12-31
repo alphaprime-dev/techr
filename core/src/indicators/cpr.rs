@@ -41,6 +41,8 @@ fn cpr_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T]) -> (Vec<T>, Vec<T>, Vec<T
     (upper, mid, lower)
 }
 
+window_stream!(Cpr, cpr, (high, low, close), (), 1, 3);
+
 #[cfg(test)]
 mod tests {
     use super::*;

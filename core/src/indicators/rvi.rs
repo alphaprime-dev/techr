@@ -155,3 +155,51 @@ mod tests {
         assert_eq!(rvi(&[Some(2.); 3], 2, 2), [None, None, Some(50.)]);
     }
 }
+
+composite_stream!(
+    Rvi,
+    use super::super::momentum::Average;
+    (close),
+    (period: usize = 14 => DEFAULT_PERIOD,
+     stddev_period: usize = 10 => DEFAULT_STDDEV_PERIOD), 1,
+    {
+        prices: Series = vec![],
+        up: Average = Average::new(period),
+        down: Average = Average::new(period),
+    },
+    |s| {
+        if !((1..=100_000).contains(&s.period) && (2..=100_000).contains(&s.stddev_period)) {
+            return None;
+        }
+
+        s.prices.push(close);
+        if s.prices.len() < s.stddev_period {
+            return None;
+        }
+        let prev = s.prices[s.prices.len() - 2];
+        let dev = super::rvi_deviations(&s.prices, s.stddev_period)
+            .pop()
+            .flatten();
+        if s.prices.len() + 1 == 2 * s.stddev_period {
+            s.prices.drain(..s.stddev_period);
+        }
+        let Some(dev) = dev else {
+            s.up = Average::new(s.period);
+            s.down = Average::new(s.period);
+            return None;
+        };
+        let beta = (s.period - 1) as f64 / s.period as f64;
+        let delta = close? - prev?;
+        let u =
+            s.up.update_with_beta(if delta > 0. { dev } else { 0. }, beta);
+        let d = s
+            .down
+            .update_with_beta(if delta < 0. { dev } else { 0. }, beta);
+        let (u, d) = u.zip(d)?;
+        Some(if u + d == 0. {
+            50.
+        } else {
+            100. * (u / (u + d))
+        })
+    }
+);

@@ -69,3 +69,50 @@ mod tests {
         |x| { crsi(&x, 2, 2, 3) }
     );
 }
+
+composite_stream!(
+    Crsi,
+    use super::super::momentum::Strength;
+    use crate::stream::Percentrank;
+    (close),
+    (period: usize = 3 => DEFAULT_PERIOD,
+     streak_period: usize = 2 => DEFAULT_STREAK_PERIOD,
+     rank_period: usize = 100 => DEFAULT_RANK_PERIOD), 1,
+    {
+        last: Option<f64> = None,
+        streak: Option<f64> = None,
+        price: Strength = Strength::new(period),
+        trend: Strength = Strength::new(streak_period),
+        rank: Percentrank = Percentrank::new(rank_period),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        if !((2..=100_000).contains(&s.period)
+            && (2..=100_000).contains(&s.streak_period)
+            && (2..=10_000).contains(&s.rank_period))
+        {
+            return None;
+        }
+
+        let prev = s.last.replace(close)?;
+        let diff = close - prev;
+        let streak = s.streak.unwrap_or_default();
+        let next = if diff > 0. {
+            streak.max(0.) + 1.
+        } else if diff < 0. {
+            streak.min(0.) - 1.
+        } else {
+            0.
+        };
+        let a = s.price.update(diff);
+        let b = s
+            .streak
+            .replace(next)
+            .and_then(|prior| s.trend.update(next - prior));
+        let c = s.rank.commit(crate::calc_rocp([close, prev]));
+        Some((a? + b? + c?) / 3.)
+    }
+);

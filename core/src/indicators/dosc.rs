@@ -103,3 +103,40 @@ mod tests {
         dosc(&x, 2, 2, 2, 2)
     });
 }
+
+composite_stream!(
+    Dosc,
+    use super::super::momentum::Strength;
+    use super::super::momentum::Average;
+    use super::super::momentum::Mean;
+    (close),
+    (period: usize = 14 => DEFAULT_PERIOD,
+     first_period: usize = 5 => DEFAULT_FIRST_PERIOD,
+     second_period: usize = 3 => DEFAULT_SECOND_PERIOD,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 1,
+    {
+        last: Option<f64> = None,
+        price: Strength = Strength::new(period),
+        first: Average = Average::new(first_period),
+        second: Average = Average::new(second_period),
+        signal: Mean = Mean::default(),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        if !([s.period, s.first_period, s.second_period, s.signal_period]
+            .iter()
+            .all(|n| (2..=100_000).contains(n)))
+        {
+            return None;
+        }
+
+        let diff = close - s.last.replace(close)?;
+        let value = s.price.update(diff)?;
+        let value = s.first.update(value)?;
+        let value = s.second.update(value)?;
+        Some(value - s.signal.update(value, s.signal_period)?)
+    }
+);

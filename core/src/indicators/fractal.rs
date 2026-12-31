@@ -78,6 +78,8 @@ fn fractal_impl<T: WindowValue>(h: &[T], l: &[T], left: usize, right: usize) -> 
     (high, low)
 }
 
+window_stream!(Fractal, fractal, (high,low), (left_bars: usize = 2 => DEFAULT_LEFT_BARS, right_bars: usize = 2 => DEFAULT_RIGHT_BARS), left_bars.saturating_add(right_bars).saturating_add(1), 2);
+
 #[cfg(test)]
 mod tests {
     use super::*;

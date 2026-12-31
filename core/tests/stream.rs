@@ -82,3 +82,45 @@ fn vwap_uses_typical_price_only_when_trading_value_is_missing() {
     assert_eq!(state.preview(16., 10., 13., 2., None), Some(11.5));
     assert_eq!(state.commit(16., 10., 13., 2., 30.), Some(12.5));
 }
+
+#[test]
+fn regression_recovers_when_a_dominant_price_expires() {
+    let prices = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    assert_eq!(
+        stream::Linearreg::new(3).initialize(&prices),
+        techr_core::linearreg(&prices, 3)
+    );
+    let pair = [f64::MAX, -f64::MAX].map(Some);
+    assert_eq!(stream::Linearreg::new(2).initialize(&pair)[1], pair[1]);
+    assert_eq!(
+        stream::LinearregIntercept::new(2).initialize(&pair)[1],
+        pair[0]
+    );
+}
+
+#[test]
+fn squeeze_momentum_preserves_the_regression_origin_after_an_outlier() {
+    let mut prices: Vec<_> = (0..340).map(|i| Some(10. + (i % 7) as f64)).collect();
+    prices[54] = Some(1e20);
+    prices[91] = None;
+    let expected = techr_core::sqzmom(&prices, &prices, &prices, 20, 2., 20, [2., 1.5, 1.]);
+    let mut state = stream::Sqzmom::default();
+    for (i, &x) in prices.iter().enumerate() {
+        assert_eq!(
+            state.commit(x, x, x),
+            (expected.0[i], expected.1[i]),
+            "row {i}"
+        );
+    }
+}
+
+#[test]
+fn weighted_macd_waits_for_both_legs_before_starting_the_signal() {
+    use techr_core::MaType::Wma;
+    let mut state = stream::Macdext::new(2, Wma, 3, Wma, 2, Wma);
+    let prices = [1., 2., 3., 5., 6.].map(Some);
+    for (i, &price) in prices.iter().enumerate() {
+        let (line, signal, hist) = techr_core::macdext(&prices[..=i], 2, Wma, 3, Wma, 2, Wma);
+        assert_eq!(state.commit(price), (line[i], signal[i], hist[i]));
+    }
+}

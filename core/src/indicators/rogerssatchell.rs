@@ -77,6 +77,8 @@ fn rogers_impl<T: WindowValue>(
     })
 }
 
+window_stream!(Rogerssatchell, rogerssatchell, (open,high,low,close), (period: usize = 10 => DEFAULT_PERIOD, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;

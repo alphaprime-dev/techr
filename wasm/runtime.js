@@ -33,6 +33,9 @@ function parameters(keys, options = {}) {
     if (!float && (!Number.isInteger(value) || value < 0 || value > 1_000_000)) {
       throw new RangeError(name + ' must be an integer between 0 and 1000000')
     }
+    if ((name === 'maType' || name.endsWith('MaType')) && value > 16) {
+      throw new RangeError(name + ' must be between 0 and 16')
+    }
     return value
   })
 }

@@ -14,8 +14,10 @@ const index = { open: 1, high: 2, low: 3, close: 4, volume: 5, tradingValue: 6, 
 
 function fixture(symbol) {
   const rows = JSON.parse(read(`../data/${symbol}.json`))
-  return Object.fromEntries(Object.entries(index).map(([name, i]) =>
+  const columns = Object.fromEntries(Object.entries(index).map(([name, i]) =>
     [name, Float64Array.from(rows, row => row[i])]))
+  columns.periods = Float64Array.from(rows, (_, i) => 2 + i % 29)
+  return columns
 }
 
 const tsla = fixture('TSLA')
@@ -108,6 +110,19 @@ test('indicator defaults match Polars when options are omitted', () => {
   // Override one lag because swapping the two default lags leaves their sum unchanged.
   assert.deepEqual(api.coppock(close, { roc1Period: 7 }), api.coppock(close, { roc1Period: 7, roc2Period: 14 }))
   assert.deepEqual(api.coppock(close, { roc2Period: 7 }), api.coppock(close, { roc1Period: 11, roc2Period: 7 }))
+})
+
+test('moving average selectors and grouped options preserve explicit overrides', t => {
+  const { close, high, low } = tsla
+  assert.deepEqual(api.ma(close, { period: 5, maType: 1 }), api.ema(close, { period: 5 }))
+  assert.throws(() => api.ma(close, { maType: 17 }), RangeError)
+  assert.throws(() => new api.stream.MACDEXT({ slowMaType: 256 }), RangeError)
+  const state = new api.stream.ALLIGATOR({ jawPeriod: 5 })
+  t.after(() => state.free())
+  const history = state.initialize({ high, low })
+  assert.deepEqual(history, api.alligator({ high, low }, { jawPeriod: 5, teethPeriod: 8, lipsPeriod: 5 }))
+  assert.equal(history.jaw.findIndex(Number.isFinite), 7)
+  assert.deepEqual(history.jaw, history.lips)
 })
 
 test('EMA keeps valid zeros and resumes after non-finite prices', t => {

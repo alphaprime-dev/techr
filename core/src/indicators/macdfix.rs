@@ -74,3 +74,46 @@ mod tests {
         |x| { macdfix(&x, 3).1 }
     );
 }
+
+composite_stream!(
+    Macdfix,
+    use super::super::momentum::Average;
+    (close),
+    (signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 3,
+    {
+        count: usize = 0,
+        fast: f64 = 0.,
+        slow: f64 = 0.,
+        signal: Average = Average::new(signal_period),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return (None, None, None);
+        };
+        if !(1..=100_000).contains(&s.signal_period) {
+            return (None, None, None);
+        }
+
+        if s.count < 26 {
+            s.count += 1;
+            s.slow += close;
+            if s.count > 14 {
+                s.fast += close;
+            }
+            if s.count < 26 {
+                return (None, None, None);
+            }
+            s.fast /= 12.;
+            s.slow /= 26.;
+        } else {
+            s.fast = 0.85_f64.mul_add(s.fast, (1. - 0.85) * close);
+            s.slow = 0.925_f64.mul_add(s.slow, (1. - 0.925) * close);
+        }
+        let line = s.fast - s.slow;
+        let Some(signal) = s.signal.update(line) else {
+            return (None, None, None);
+        };
+        (Some(line), Some(signal), Some(line - signal))
+    }
+);

@@ -32,3 +32,20 @@ first_signal_after_gap!(
     [21, 28, 21, 28],
     [30, 31, 21, 23]
 );
+
+#[test]
+fn reset_keeps_the_custom_penetration_threshold() {
+    let mut custom = stream::DarkCloudCover::new(0.8);
+    let mut standard = stream::DarkCloudCover::default();
+    for state in [&mut custom, &mut standard] {
+        state.commit(12., 13., 8., 10.);
+        state.reset();
+        for _ in 0..10 {
+            state.commit(8., 15., 5., 12.);
+        }
+        state.commit(21., 28., 21., 28.);
+    }
+    assert_eq!(standard.preview(30., 31., 21., 23.), Some(-100));
+    assert_eq!(custom.preview(30., 31., 21., 23.), Some(0));
+    assert_eq!(custom.commit(30., 31., 21., 22.), Some(-100));
+}

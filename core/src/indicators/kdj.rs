@@ -147,3 +147,81 @@ mod tests {
     )
     .2);
 }
+
+#[derive(Clone)]
+enum Leg {
+    Wilder(Average),
+    Selected(super::momentum::Smoother),
+}
+impl Leg {
+    fn new(period: usize, kind: MaType, other: MaType) -> Self {
+        let normalize = |k| if k == MaType::Default { MaType::Rma } else { k };
+        if normalize(kind) == MaType::Rma && normalize(other) == MaType::Rma {
+            Self::Wilder(Average::wilder(period))
+        } else {
+            Self::Selected(super::momentum::Smoother::new(normalize(kind), period))
+        }
+    }
+    fn update(&mut self, x: f64) -> Option<f64> {
+        match self {
+            Self::Wilder(a) => a.update(x),
+            Self::Selected(a) => a.update(Some(x)),
+        }
+    }
+}
+
+composite_stream!(
+    Kdj, batch kdj;
+    use super::super::momentum::RangeWindow;
+    use crate::MaType;
+    (high, low, close),
+    (fastk_period: usize = 9 => DEFAULT_FASTK_PERIOD,
+     slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD,
+     slowk_ma_type: MaType = MaType::Rma => DEFAULT_SLOWK_MA_TYPE,
+     slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD,
+     slowd_ma_type: MaType = MaType::Rma => DEFAULT_SLOWD_MA_TYPE), 3,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        count: usize = 0,
+        k: super::Leg = super::Leg::new(slowk_period, slowk_ma_type, slowd_ma_type),
+        d: super::Leg = super::Leg::new(slowd_period, slowd_ma_type, slowk_ma_type),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None, None);
+        };
+        if !((1..=100_000).contains(&s.fastk_period)
+            && (1..=10000).contains(&s.slowk_period)
+            && (1..=10000).contains(&s.slowd_period))
+        {
+            return (None, None, None);
+        }
+
+        let Some((hi, lo)) = s.window.update(high, low, s.fastk_period) else {
+            return (None, None, None);
+        };
+        let value = if hi == lo {
+            0.
+        } else {
+            (close - lo) / (hi - lo) * 100.
+        };
+        s.count += 1;
+        let Some(k) = s.k.update(value) else {
+            return (None, None, None);
+        };
+        // WMA caps its period to the available inputs. Until the full K
+        // window arrives, only the most recent K enters the D smoother.
+        if s.slowk_ma_type == MaType::Wma && s.count <= s.slowk_period {
+            s.d = super::Leg::new(s.slowd_period, s.slowd_ma_type, s.slowk_ma_type);
+        }
+        let Some(d) = s.d.update(k) else {
+            return (None, None, None);
+        };
+        (Some(k), Some(d), Some(3. * k - 2. * d))
+    }
+);

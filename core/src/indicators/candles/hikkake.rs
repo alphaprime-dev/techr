@@ -63,83 +63,134 @@ fn hikkake_chunk<const MODIFIED: bool, T: Copy + Into<Option<f64>>, O: From<i16>
 ) -> Option<bool> {
     let warmup = if MODIFIED { 10 } else { 5 };
     let len = rows.len() + warmup;
-    let mut start = 0;
-    let mut direction = 0i16;
-    let mut expires = 0;
-    let mut level = 0.;
-    let mut history = [Bar::default(); 2];
-    let mut ring = [Bar::default(); 8];
-    let mut inside_prev = false;
-    let mut spans = [0.; 8];
-    let mut ranges = 0.0_f64;
+    let mut state = HikkakeState::<MODIFIED>::new();
     for i in 0..len {
-        let [o, h, l, c] = columns.map(|v| v[offset + i].into().unwrap_or(f64::NAN));
-        let x = Bar { o, h, l, c };
-        if !x.is_finite() {
-            start = i + 1;
-            direction = 0;
-            ranges = 0.;
-            continue;
-        }
-        let (p, a) = if MODIFIED {
-            spans[i % 8] = h - l;
-            let [p, a] = history;
-            history = [x, p];
-            (p, a)
-        } else {
-            ring[i % 8] = x;
-            (ring[(i + 7) % 8], ring[(i + 6) % 8])
-        };
-        let mut inside = (p.h < a.h) & (p.l > a.l);
-        if MODIFIED {
-            let previous = inside_prev;
-            inside_prev = inside;
-            inside &= previous;
-        }
-        let age = i - start;
-        // Search three bars before the first score so an earlier setup can be confirmed.
-        if age < warmup - 3 {
-            if MODIFIED && age < 5 {
-                ranges += h - l;
-            }
-            continue;
-        }
-        // The next chunk searches for setups three bars before its first output.
-        // Confirm its five-bar range seed matches the serial sum at that point.
-        if MODIFIED && verify && i == len - 3 {
-            let mut seed = 0.0_f64;
-            for j in i - 7..i - 2 {
-                seed += spans[j % 8];
-            }
-            if seed.to_bits() != ranges.to_bits() {
+        let [o, h, l, c] = columns.map(|v| v[offset + i].into());
+        let value = state.commit(o, h, l, c);
+        // A parallel chunk searches three bars before its first output. Its
+        // initial range sum must have the same rounding as the serial one.
+        if MODIFIED && verify && i == len - 4 && state.count >= 7 {
+            let seed = state.range_seed();
+            if seed.to_bits() != state.ranges.to_bits() {
                 return None;
             }
+        }
+        if let Some(score) = value {
+            rows[i - warmup] = O::from(score);
+        }
+    }
+    Some(state.count == len)
+}
+
+#[derive(Clone, Default)]
+pub struct HikkakeState<const MODIFIED: bool> {
+    count: usize,
+    direction: i16,
+    expires: usize,
+    level: f64,
+    history: [Bar; 2],
+    inside_prev: bool,
+    spans: [f64; 8],
+    ranges: f64,
+}
+
+impl<const MODIFIED: bool> HikkakeState<MODIFIED> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn initialize(
+        &mut self,
+        open: &[Option<f64>],
+        high: &[Option<f64>],
+        low: &[Option<f64>],
+        close: &[Option<f64>],
+    ) -> Vec<Option<i16>> {
+        self.reset();
+        if [high, low, close].iter().any(|s| s.len() != open.len()) {
+            return vec![None; open.len()];
+        }
+        (0..open.len())
+            .map(|i| self.commit(open[i], high[i], low[i], close[i]))
+            .collect()
+    }
+
+    pub fn preview(
+        &self,
+        open: impl Into<Option<f64>>,
+        high: impl Into<Option<f64>>,
+        low: impl Into<Option<f64>>,
+        close: impl Into<Option<f64>>,
+    ) -> Option<i16> {
+        self.clone().commit(open, high, low, close)
+    }
+
+    #[inline]
+    pub fn commit(
+        &mut self,
+        open: impl Into<Option<f64>>,
+        high: impl Into<Option<f64>>,
+        low: impl Into<Option<f64>>,
+        close: impl Into<Option<f64>>,
+    ) -> Option<i16> {
+        let [o, h, l, c] =
+            [open.into(), high.into(), low.into(), close.into()].map(|v| v.unwrap_or(f64::NAN));
+        let x = Bar { o, h, l, c };
+        if !x.is_finite() {
+            self.reset();
+            return None;
+        }
+        let warmup = if MODIFIED { 10 } else { 5 };
+        let i = self.count;
+        self.count += 1;
+        let [p, a] = self.history;
+        self.history = [x, p];
+        let mut inside = (p.h < a.h) & (p.l > a.l);
+        if MODIFIED {
+            self.spans[i % 8] = h - l;
+            inside &= std::mem::replace(&mut self.inside_prev, inside);
+        }
+        // Search three bars before the first score so an earlier setup can be confirmed.
+        if i < warmup - 3 {
+            if MODIFIED && i < 5 {
+                self.ranges += h - l;
+            }
+            return None;
         }
         let mut down = (h < p.h) & (l < p.l);
         let mut up = (h > p.h) & (l > p.l);
         if MODIFIED {
-            let near = 0.2 * (ranges / 5.);
+            let near = 0.2 * (self.ranges / 5.);
             down &= a.c <= a.l + near;
             up &= a.c >= a.h - near;
-            let expired = spans[(i - 7) % 8];
-            ranges += (a.h - a.l) - expired;
-            if crate::utils::needs_rebuild(ranges, expired) {
-                ranges = recover_threshold(ranges, (i - 6..=i - 2).map(|k| spans[k % 8]).sum());
+            let expired = self.spans[(i - 7) % 8];
+            self.ranges += (a.h - a.l) - expired;
+            if crate::utils::needs_rebuild(self.ranges, expired) {
+                self.ranges = recover_threshold(self.ranges, self.range_seed());
             }
         }
         let value = if inside & (down | up) {
-            direction = if down { 100 } else { -100 };
-            level = if down { p.h } else { p.l };
-            expires = i + 3;
-            direction
-        } else if i <= expires && ((direction > 0 && c > level) || (direction < 0 && c < level)) {
-            std::mem::take(&mut direction) * 2
+            self.direction = if down { 100 } else { -100 };
+            self.level = if down { p.h } else { p.l };
+            self.expires = i + 3;
+            self.direction
+        } else if i <= self.expires
+            && ((self.direction > 0 && c > self.level) || (self.direction < 0 && c < self.level))
+        {
+            std::mem::take(&mut self.direction) * 2
         } else {
             0
         };
-        if age >= warmup {
-            rows[i - warmup] = O::from(value);
-        }
+        (i >= warmup).then_some(value)
     }
-    Some(start == 0)
+
+    fn range_seed(&self) -> f64 {
+        (self.count - 7..self.count - 2)
+            .map(|k| self.spans[k % 8])
+            .sum()
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }

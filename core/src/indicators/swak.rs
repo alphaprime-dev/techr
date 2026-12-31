@@ -1,55 +1,77 @@
 use crate::utils::WindowValue;
 use std::f64::consts::PI;
 
-pub(super) fn two_pole<T: WindowValue>(
-    data: &[T],
-    period: usize,
+#[derive(Clone)]
+pub(super) struct Filter {
     low: bool,
-    input: impl Fn(f64, f64, f64, f64) -> f64,
-) -> Vec<T> {
-    if !(2..=10000).contains(&period) {
-        return vec![T::default(); data.len()];
+    a: f64,
+    b: f64,
+    gain: f64,
+    history: Option<[f64; 4]>,
+}
+
+impl Filter {
+    pub(super) fn new(low: bool, a: f64, b: f64, gain: f64) -> Self {
+        Self {
+            low,
+            a,
+            b,
+            gain,
+            history: None,
+        }
     }
-    let s = (PI / period as f64).sin();
-    let b = 2.415 * (2. * s * s);
-    let a = (b * b + 2. * b).sqrt() - b;
-    filter(data, low, 2. * (1. - a), -(1. - a).powi(2), |v, p, q| {
-        input(a, v, p, q)
-    })
+
+    pub(super) fn two_pole(period: usize, low: bool) -> Option<Self> {
+        if !(2..=10000).contains(&period) {
+            return None;
+        }
+        let s = (PI / period as f64).sin();
+        let b = 2.415 * (2. * s * s);
+        let a = (b * b + 2. * b).sqrt() - b;
+        Some(Self::new(low, 2. * (1. - a), -(1. - a).powi(2), a))
+    }
+
+    pub(super) fn update(
+        &mut self,
+        price: Option<f64>,
+        input: impl Fn(f64, f64, f64, f64) -> f64,
+    ) -> Option<f64> {
+        let Some(v) = price.finite() else {
+            self.history = None;
+            return None;
+        };
+        // Leave room for the four weighted prices in a two-pole filter.
+        let v = v * 0.125;
+        let init = if self.low { v } else { 0. };
+        let [p, q, y, z] = self.history.unwrap_or([v, v, init, init]);
+        let next = self
+            .a
+            .mul_add(y, self.b.mul_add(z, input(self.gain, v, p, q)));
+        self.history = Some([v, p, next, y]);
+        let value = next * 8.;
+        // Low-pass outputs cannot exceed the input range except by rounding.
+        Some(if self.low {
+            value.clamp(f64::MIN, f64::MAX)
+        } else {
+            value
+        })
+    }
 }
 
 pub(super) fn filter<T: WindowValue>(
     data: &[T],
-    low: bool,
-    a: f64,
-    b: f64,
-    input: impl Fn(f64, f64, f64) -> f64,
+    filter: Option<Filter>,
+    input: impl Fn(f64, f64, f64, f64) -> f64,
 ) -> Vec<T> {
-    let mut out = Vec::with_capacity(data.len());
-    for (index, run) in data.split(|v| v.finite().is_none()).enumerate() {
-        if index > 0 {
-            out.push(T::default());
-        }
-        let Some(first) = run.first() else {
-            continue;
-        };
-
-        // Leave room for the four weighted prices in a two-pole filter.
-        let v = (*first).into().unwrap() * 0.125;
-        let init = if low { v } else { 0. };
-        let (mut p, mut q, mut y, mut z) = (v, v, init, init);
-        for &v in run {
-            let v = v.into().unwrap() * 0.125;
-            let next = a.mul_add(y, b.mul_add(z, input(v, p, q)));
-            (p, q, y, z) = (v, p, next, y);
-            let value = next * 8.;
-            // Low-pass outputs cannot exceed the input range except by rounding.
-            out.push(T::from(if low {
-                value.clamp(f64::MIN, f64::MAX)
-            } else {
-                value
-            }));
-        }
-    }
-    out
+    let Some(mut filter) = filter else {
+        return vec![T::default(); data.len()];
+    };
+    data.iter()
+        .map(|&v| {
+            filter
+                .update(v.into(), &input)
+                .map(T::from)
+                .unwrap_or_default()
+        })
+        .collect()
 }

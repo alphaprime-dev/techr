@@ -1,4 +1,7 @@
-use super::{study::Line, swak::two_pole};
+use super::{
+    study::Line,
+    swak::{filter, Filter},
+};
 use crate::utils::WindowValue;
 
 /// Two-pole high-pass filter.
@@ -7,10 +10,18 @@ pub fn swak_2php(data: &[Option<f64>], period: usize) -> Line {
 }
 
 fn filter_2php<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
-    two_pole(data, period, false, |a, v, p, q| {
-        (1. - a / 2.).powi(2) * (v - 2. * p + q)
-    })
+    filter(data, Filter::two_pole(period, false), input)
 }
+
+fn input(a: f64, v: f64, p: f64, q: f64) -> f64 {
+    (1. - a / 2.).powi(2) * (v - 2. * p + q)
+}
+
+composite_stream!(
+    Swak2php, (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { filter: Option<super::Filter> = super::Filter::two_pole(period, false) },
+    |s| { s.filter.as_mut()?.update(data, super::input) }
+);
 
 impl super::FinitePrices<'_> {
     /// Compute [`swak_2php`] on a gap-free price series.

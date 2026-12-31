@@ -34,15 +34,7 @@ impl FinitePrices<'_> {
         {
             return None;
         }
-        let [j, t, l] = shifts;
-        let back = [
-            j.saturating_sub(t),
-            t.saturating_sub(j),
-            t.saturating_sub(l),
-            l.saturating_sub(t),
-        ];
-        let [a, b, c] = periods;
-        let ps = [a, b, b, c];
+        let (ps, back) = distances(periods, shifts);
         let len = ps.iter().zip(back).map(|(p, b)| p + b).max().unwrap();
         let len_rows = high.len();
         if len_rows < len {
@@ -59,6 +51,38 @@ impl FinitePrices<'_> {
         Some(([top, bottom], len - 1))
     }
 }
+
+fn distances(periods: [usize; 3], shifts: [usize; 3]) -> ([usize; 4], [usize; 4]) {
+    let [j, t, l] = shifts;
+    let back = [
+        j.saturating_sub(t),
+        t.saturating_sub(j),
+        t.saturating_sub(l),
+        l.saturating_sub(t),
+    ];
+    let [a, b, c] = periods;
+    let ps = [a, b, b, c];
+    (ps, back)
+}
+
+composite_stream!(
+    Gator,
+    use super::super::alligator::Jaws;
+    (high, low),
+    (periods: [usize; 3] = [13, 8, 5] => DEFAULT_PERIODS,
+     shifts: [usize; 3] = [8, 5, 3] => DEFAULT_SHIFTS), 2,
+    { jaws: Jaws<4> = Jaws::default() },
+    |s| {
+        if s.shifts.iter().any(|v| *v > 100000) {
+            return (None, None);
+        }
+        let (ps, back) = super::distances(s.periods, s.shifts);
+        s.jaws
+            .next(high, low, ps, back)
+            .map(|[u, v, w, z]| (Some((u - v).abs()), Some(-(w - z).abs())))
+            .unwrap_or_default()
+    }
+);
 
 #[cfg(test)]
 mod tests {

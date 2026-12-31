@@ -10,6 +10,8 @@ pub fn kurtosis_dense(data: &[f64], period: usize) -> Vec<Option<f64>> {
     shape::<true, _>(data, period)
 }
 
+window_stream!(Kurtosis, kurtosis, (close), (period: usize = 30 => DEFAULT_PERIOD), period, 1);
+
 #[cfg(test)]
 mod tests {
     use super::*;
