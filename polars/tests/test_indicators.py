@@ -77,6 +77,73 @@ CASE_TOLERANCES = {
     "stochrsi_percent_k": 1e-4,
 }
 
+CANDLE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+    (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
+    for fn in (
+        ta.cdl2crows,
+        ta.cdl3blackcrows,
+        ta.cdl3inside,
+        ta.cdl3linestrike,
+        ta.cdl3starsinsouth,
+        ta.cdl3whitesoldiers,
+        ta.cdlabandonedbaby,
+        ta.cdladvanceblock,
+        ta.cdlbreakaway,
+        ta.cdlconcealbabyswall,
+        ta.cdlcounterattack,
+        ta.cdldarkcloudcover,
+        ta.cdleveningdojistar,
+        ta.cdleveningstar,
+        ta.cdlgapsidesidewhite,
+        ta.cdlhikkake,
+        ta.cdlhikkakemod,
+        ta.cdlidentical3crows,
+        ta.cdlkicking,
+        ta.cdlkickingbylength,
+        ta.cdlladderbottom,
+        ta.cdlmathold,
+        ta.cdlmorningdojistar,
+        ta.cdlmorningstar,
+        ta.cdlrisefall3methods,
+        ta.cdlseparatinglines,
+        ta.cdlstalledpattern,
+        ta.cdltasukigap,
+        ta.cdltristar,
+        ta.cdlunique3river,
+        ta.cdlupsidegap2crows,
+        ta.cdldoji,
+        ta.cdldragonflydoji,
+        ta.cdlgravestonedoji,
+        ta.cdllongleggeddoji,
+        ta.cdlrickshawman,
+        ta.cdltakuri,
+        ta.cdlspinningtop,
+        ta.cdlhighwave,
+        ta.cdllongline,
+        ta.cdlshortline,
+        ta.cdlmarubozu,
+        ta.cdlclosingmarubozu,
+        ta.cdlbelthold,
+        ta.cdlhammer,
+        ta.cdlhangingman,
+        ta.cdlinvertedhammer,
+        ta.cdlshootingstar,
+        ta.cdlengulfing,
+        ta.cdlharami,
+        ta.cdlharamicross,
+        ta.cdldojistar,
+        ta.cdlhomingpigeon,
+        ta.cdlmatchinglow,
+        ta.cdlsticksandwich,
+        ta.cdlpiercing,
+        ta.cdlonneck,
+        ta.cdlinneck,
+        ta.cdlthrusting,
+        ta.cdl3outside,
+        ta.cdlxsidegap3methods,
+    )
+]
+
 REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("ao", lambda: ta.ao("high", "low"), "ao"),
     ("ac", lambda: ta.ac("high", "low"), "ac"),
@@ -102,72 +169,6 @@ REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "linearreg_intercept",
     ),
     ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
-    *(
-        (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
-        for fn in (
-            ta.cdl2crows,
-            ta.cdl3blackcrows,
-            ta.cdl3inside,
-            ta.cdl3linestrike,
-            ta.cdl3starsinsouth,
-            ta.cdl3whitesoldiers,
-            ta.cdlabandonedbaby,
-            ta.cdladvanceblock,
-            ta.cdlbreakaway,
-            ta.cdlconcealbabyswall,
-            ta.cdlcounterattack,
-            ta.cdldarkcloudcover,
-            ta.cdleveningdojistar,
-            ta.cdleveningstar,
-            ta.cdlgapsidesidewhite,
-            ta.cdlhikkake,
-            ta.cdlhikkakemod,
-            ta.cdlidentical3crows,
-            ta.cdlkicking,
-            ta.cdlkickingbylength,
-            ta.cdlladderbottom,
-            ta.cdlmathold,
-            ta.cdlmorningdojistar,
-            ta.cdlmorningstar,
-            ta.cdlrisefall3methods,
-            ta.cdlseparatinglines,
-            ta.cdlstalledpattern,
-            ta.cdltasukigap,
-            ta.cdltristar,
-            ta.cdlunique3river,
-            ta.cdlupsidegap2crows,
-            ta.cdldoji,
-            ta.cdldragonflydoji,
-            ta.cdlgravestonedoji,
-            ta.cdllongleggeddoji,
-            ta.cdlrickshawman,
-            ta.cdltakuri,
-            ta.cdlspinningtop,
-            ta.cdlhighwave,
-            ta.cdllongline,
-            ta.cdlshortline,
-            ta.cdlmarubozu,
-            ta.cdlclosingmarubozu,
-            ta.cdlbelthold,
-            ta.cdlhammer,
-            ta.cdlhangingman,
-            ta.cdlinvertedhammer,
-            ta.cdlshootingstar,
-            ta.cdlengulfing,
-            ta.cdlharami,
-            ta.cdlharamicross,
-            ta.cdldojistar,
-            ta.cdlhomingpigeon,
-            ta.cdlmatchinglow,
-            ta.cdlsticksandwich,
-            ta.cdlpiercing,
-            ta.cdlonneck,
-            ta.cdlinneck,
-            ta.cdlthrusting,
-            ta.cdl3outside,
-            ta.cdlxsidegap3methods,
-        )
-    ),
     ("avgprice", lambda: ta.avgprice("open", "high", "low", "close"), "avgprice"),
     ("medprice", lambda: ta.medprice("high", "low"), "medprice"),
     ("typprice", lambda: ta.typprice("high", "low", "close"), "typprice"),
@@ -214,6 +215,7 @@ REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 # Indicators whose expected fixture length matches the input row count.
 CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     *REFERENCE_CASES,
+    *CANDLE_CASES,
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -746,6 +748,20 @@ TRUNCATED_CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 ]
 
 
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), CANDLE_CASES)
+def test_candle_scores_restart_after_a_missing_chunk(
+    name: str, expr_builder: SeriesExprBuilder, expected_name: str
+) -> None:
+    df = load_ohlcv("TSLA")
+    expected = load_expected(expected_name, "TSLA")
+    prices = pl.concat([df, df.clear(1), df], rechunk=False)
+
+    scores = prices.select(expr_builder().alias(name)).to_series()
+
+    assert scores.dtype == pl.Int16
+    assert scores.to_list() == [*expected, None, *expected]
+
+
 @pytest.mark.parametrize(("name", "expr_builder", "expected_name"), REFERENCE_CASES)
 def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     name: str, expr_builder: SeriesExprBuilder, expected_name: str
@@ -753,15 +769,12 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     df = load_ohlcv("TSLA")
     expected = load_expected(expected_name, "TSLA")
     first = next(i for i, value in enumerate(expected) if value is not None)
-    gap = pl.DataFrame({column: [None] for column in df.columns}, schema=df.schema)
+    gap = df.clear(1)
     prices = pl.concat([df.head(first + 1), gap, df], rechunk=False)
 
     scores = prices.select(expr_builder().alias(name)).to_series()
 
     assert len(scores) == prices.height
-    if name.startswith("cdl"):
-        assert scores.dtype == pl.Int16
-        assert scores.slice(first + 2).to_list() == expected
     assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
     assert scores[first + 1] is None
     assert scores[-1] is not None
@@ -820,10 +833,13 @@ def test_indicator_matches_truncated_core_expected(
     assert_values_close(result.to_list(), expected)
 
 
-def test_single_input_integer_columns_are_cast_to_float() -> None:
+@pytest.mark.parametrize("dtype", [pl.Int8, pl.Int16, pl.Int64])
+def test_single_input_integer_columns_are_cast_to_float(
+    dtype: type[pl.DataType],
+) -> None:
     """Cast integer single-input columns to float before indicator evaluation."""
     # given
-    df = pl.DataFrame({"close": [1, 2, 3, 4, 5]})
+    df = pl.DataFrame({"close": [1, 2, 3, 4, 5]}, schema={"close": dtype})
 
     # when
     result = df.select(ta.sma(pl.col("close"), period=2).alias("sma")).get_column("sma")
@@ -1224,7 +1240,9 @@ def test_candles_distinguish_warmup_gaps_and_neutral_scores(gap: float | None) -
 
 
 def test_engulfing_preserves_signed_int16_scores_in_lazy_queries() -> None:
-    df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]})
+    df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]}).cast(
+        pl.Int8
+    )
     expr = ta.cdlengulfing("o", pl.lit(8), pl.lit(1), "c").alias("score")
     query = df.lazy().select(expr)
     assert query.collect_schema()["score"] == pl.Int16
@@ -1263,19 +1281,19 @@ def test_candle_patterns_sum_preserves_overlapping_signals() -> None:
     assert total[-1] == 300
 
 
-def test_cdlmorningstar_normalizes_real_option() -> None:
+def test_morning_star_uses_custom_penetration_from_a_float_subclass() -> None:
     class Scalar(float):
         pass
 
-    frame = pl.DataFrame({"price": [float(i) for i in range(1, 41)]})
-    with pytest.raises(ValueError):
-        ta.cdlmorningstar("price", "price", "price", "price", penetration=True)
-    expr = ta.cdlmorningstar(
-        "price", "price", "price", "price", penetration=Scalar(0.3)
+    bars = [(8, 15, 5, 12)] * 10 + [(20, 21, 9, 10), (7, 8, 6, 7), (9, 16, 8, 15)]
+    frame = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    result = frame.select(
+        ta.cdlmorningstar("o", "h", "l", "c").alias("default"),
+        ta.cdlmorningstar("o", "h", "l", "c", penetration=Scalar(0.8)).alias("deep"),
     )
-    assert frame.select(expr).equals(
-        frame.select(ta.cdlmorningstar("price", "price", "price", "price"))
-    )
+    assert result.row(-1) == (100, 0)
+    with pytest.raises(ValueError, match="penetration"):
+        ta.cdlmorningstar("o", "h", "l", "c", penetration=True)
 
 
 def test_dark_cloud_cover_requires_the_selected_body_penetration() -> None:
