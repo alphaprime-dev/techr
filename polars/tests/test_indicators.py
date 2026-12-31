@@ -1254,7 +1254,9 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
 
 
 def test_candle_patterns_sum_preserves_overlapping_signals() -> None:
-    frame = pl.DataFrame({"o": [5.0] * 20, "h": [10.0] * 20, "l": [0.0] * 20, "c": [5.0] * 20})
+    frame = pl.DataFrame(
+        {"o": [5.0] * 20, "h": [10.0] * 20, "l": [0.0] * 20, "c": [5.0] * 20}
+    )
     scores = frame.select(ta.candle_patterns("o", "h", "l", "c"))
     total = scores.select(pl.sum_horizontal(pl.all(), ignore_nulls=False)).to_series()
     assert total[0] is None
