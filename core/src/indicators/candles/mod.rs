@@ -803,14 +803,16 @@ fn scan_five<const N: usize, O: Score>(
     scan_chunk(rows, read, lookback, measures(), classify, false)?.then_some(lookback)
 }
 
+// A few ulps of drift can decide strict candle comparisons. Keep the
+// serial order for close ties, but replace a materially damaged sum.
 #[cold]
-fn rebuild_measure<const N: usize, const SIZE: usize>(
-    values: &[[f64; N]; SIZE],
-    j: usize,
-    end: usize,
-    period: usize,
-) -> f64 {
-    (end + 1 - period..=end).map(|k| values[k % SIZE][j]).sum()
+fn recover_threshold(sum: f64, window: impl Iterator<Item = f64>) -> f64 {
+    let fresh = window.sum::<f64>();
+    if (sum - fresh).abs() <= fresh.abs() * 1e-12 {
+        sum
+    } else {
+        fresh
+    }
 }
 
 // Some reports whether every score was written. None requests a serial replay.
@@ -861,8 +863,9 @@ fn scan_chunk<const N: usize, O: Score>(
                 values[(i - m.period()) % SIZE][j]
             };
             *sum += current[j] - expired;
-            if crate::utils::needs_rebuild(*sum, expired) {
-                *sum = rebuild_measure(&values, j, i, m.period());
+            if !(*sum >= expired && *sum <= f64::MAX) {
+                *sum =
+                    recover_threshold(*sum, (i + 1 - m.period()..=i).map(|k| values[k % SIZE][j]));
             }
         }
         rows[i - lookback] = O::from(classify(bars, averages));

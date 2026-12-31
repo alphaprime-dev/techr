@@ -36,3 +36,14 @@ first_signal_after_gap!(
     [13, 14, 3, 6],
     [10, 17, 8, 16]
 );
+
+#[test]
+fn strict_body_comparison_preserves_serial_rounding() {
+    // After 100 expires the serial range sum is just above 25. Replacing
+    // it with a fresh 25 would reject the one-point body difference.
+    let open = [0., 0., 0., 0., 0., 0., 20., 13., 10.].map(Some);
+    let high = [0., 100., 0.4, 0.4, 0.4, 15.8, 26., 14., 17.].map(Some);
+    let low = [0., 0., 0., 0., 0., 0., 18., 3., 8.].map(Some);
+    let close = [0., 0., 0., 0., 0., 0., 23., 6., 16.].map(Some);
+    assert_eq!(cdltasukigap(&open, &high, &low, &close)[8], Some(-100));
+}
