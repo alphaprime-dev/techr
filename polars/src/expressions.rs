@@ -2640,20 +2640,27 @@ fn vidya(inputs: &[Series], kwargs: VidyaKwargs) -> PolarsResult<Series> {
     )))
 }
 
-fn candle_scores(pattern: core::CandlePattern, cols: [&[f64]; 4]) -> Series {
-    // All valid signals are in -100..=100. Untouched slots become null.
-    const MISSING: i16 = i16::MIN;
-    let mut scores = vec![MISSING; cols[0].len()];
-    let validity = match pattern.write_dense(cols, &mut scores) {
-        Some(warmup) => warmup_mask(scores.len(), warmup),
-        None => Bitmap::from_trusted_len_iter(scores.iter().map(|&s| s != MISSING)),
-    };
-    Int16Chunked::from_vec_validity("".into(), scores, Some(validity)).into_series()
+fn candle_series(
+    inputs: &[Series],
+    compute: impl FnOnce([&[f64]; 4]) -> core::CandleScores,
+) -> PolarsResult<Series> {
+    with_candle_columns(inputs, |cols| {
+        let scores = compute(cols);
+        let validity = match scores.warmup() {
+            Some(warmup) => warmup_mask(cols[0].len(), warmup),
+            None => scores.validity().collect(),
+        };
+        Int16Chunked::from_vec_validity("".into(), scores.into_values(), Some(validity))
+            .into_series()
+    })
 }
 
-fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResult<Series> {
+fn with_candle_columns(
+    inputs: &[Series],
+    score: impl FnOnce([&[f64]; 4]) -> Series,
+) -> PolarsResult<Series> {
     if let Some(cols) = dense_columns(inputs) {
-        return Ok(candle_scores(pattern, cols));
+        return Ok(score(cols));
     }
     // The candle scanner treats null and non-finite bars as identical gaps.
     // Only materialize columns that cannot be borrowed as-is.
@@ -2685,17 +2692,72 @@ fn candle_series(pattern: core::CandlePattern, inputs: &[Series]) -> PolarsResul
         }
         *col = buffer;
     }
-    Ok(candle_scores(pattern, cols))
+    Ok(score(cols))
 }
 
 macro_rules! candle_expr {
     ($name:ident, $pattern:ident) => {
         #[polars_expr(output_type=Int16)]
         fn $name(inputs: &[Series]) -> PolarsResult<Series> {
-            candle_series(core::CandlePattern::$pattern, inputs)
+            candle_series(inputs, |cols| {
+                core::CandlePattern::$pattern.scores_dense(cols)
+            })
         }
     };
 }
+
+#[derive(Deserialize)]
+struct PenetrationKwargs {
+    penetration: f64,
+}
+
+macro_rules! penetration_candle {
+    ($name:ident,$pattern:ident) => {
+        #[polars_expr(output_type=Int16)]
+        fn $name(inputs: &[Series], kwargs: PenetrationKwargs) -> PolarsResult<Series> {
+            candle_series(inputs, |cols| {
+                core::CandlePattern::$pattern(kwargs.penetration).scores_dense(cols)
+            })
+        }
+    };
+}
+candle_expr!(cdl2crows, TwoCrows);
+candle_expr!(cdl3blackcrows, ThreeBlackCrows);
+candle_expr!(cdl3inside, ThreeInside);
+candle_expr!(cdl3linestrike, ThreeLineStrike);
+candle_expr!(cdl3starsinsouth, ThreeStarsInSouth);
+candle_expr!(cdl3whitesoldiers, ThreeWhiteSoldiers);
+penetration_candle!(cdlabandonedbaby, AbandonedBaby);
+candle_expr!(cdladvanceblock, AdvanceBlock);
+candle_expr!(cdlbreakaway, Breakaway);
+candle_expr!(cdlconcealbabyswall, ConcealBabySwallow);
+candle_expr!(cdlcounterattack, Counterattack);
+penetration_candle!(cdldarkcloudcover, DarkCloudCover);
+penetration_candle!(cdleveningdojistar, EveningDojiStar);
+penetration_candle!(cdleveningstar, EveningStar);
+candle_expr!(cdlgapsidesidewhite, GapSideSideWhite);
+#[polars_expr(output_type=Int16)]
+fn cdlhikkake(inputs: &[Series]) -> PolarsResult<Series> {
+    candle_series(inputs, core::hikkake_scores_dense::<false>)
+}
+#[polars_expr(output_type=Int16)]
+fn cdlhikkakemod(inputs: &[Series]) -> PolarsResult<Series> {
+    candle_series(inputs, core::hikkake_scores_dense::<true>)
+}
+candle_expr!(cdlidentical3crows, IdenticalThreeCrows);
+candle_expr!(cdlkicking, Kicking);
+candle_expr!(cdlkickingbylength, KickingByLength);
+candle_expr!(cdlladderbottom, LadderBottom);
+penetration_candle!(cdlmathold, MatHold);
+penetration_candle!(cdlmorningdojistar, MorningDojiStar);
+penetration_candle!(cdlmorningstar, MorningStar);
+candle_expr!(cdlrisefall3methods, RiseFallThreeMethods);
+candle_expr!(cdlseparatinglines, SeparatingLines);
+candle_expr!(cdlstalledpattern, StalledPattern);
+candle_expr!(cdltasukigap, TasukiGap);
+candle_expr!(cdltristar, Tristar);
+candle_expr!(cdlunique3river, UniqueThreeRiver);
+candle_expr!(cdlupsidegap2crows, UpsideGapTwoCrows);
 
 candle_expr!(cdldoji, Doji);
 candle_expr!(cdldragonflydoji, DragonflyDoji);

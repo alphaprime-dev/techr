@@ -80,6 +80,37 @@ CASE_TOLERANCES = {
 CANDLE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
     for fn in (
+        ta.cdl2crows,
+        ta.cdl3blackcrows,
+        ta.cdl3inside,
+        ta.cdl3linestrike,
+        ta.cdl3starsinsouth,
+        ta.cdl3whitesoldiers,
+        ta.cdlabandonedbaby,
+        ta.cdladvanceblock,
+        ta.cdlbreakaway,
+        ta.cdlconcealbabyswall,
+        ta.cdlcounterattack,
+        ta.cdldarkcloudcover,
+        ta.cdleveningdojistar,
+        ta.cdleveningstar,
+        ta.cdlgapsidesidewhite,
+        ta.cdlhikkake,
+        ta.cdlhikkakemod,
+        ta.cdlidentical3crows,
+        ta.cdlkicking,
+        ta.cdlkickingbylength,
+        ta.cdlladderbottom,
+        ta.cdlmathold,
+        ta.cdlmorningdojistar,
+        ta.cdlmorningstar,
+        ta.cdlrisefall3methods,
+        ta.cdlseparatinglines,
+        ta.cdlstalledpattern,
+        ta.cdltasukigap,
+        ta.cdltristar,
+        ta.cdlunique3river,
+        ta.cdlupsidegap2crows,
         ta.cdldoji,
         ta.cdldragonflydoji,
         ta.cdlgravestonedoji,
@@ -738,7 +769,7 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     df = load_ohlcv("TSLA")
     expected = load_expected(expected_name, "TSLA")
     first = next(i for i, value in enumerate(expected) if value is not None)
-    gap = pl.DataFrame({column: [None] for column in df.columns}, schema=df.schema)
+    gap = df.clear(1)
     prices = pl.concat([df.head(first + 1), gap, df], rechunk=False)
 
     scores = prices.select(expr_builder().alias(name)).to_series()
@@ -1209,7 +1240,9 @@ def test_candles_distinguish_warmup_gaps_and_neutral_scores(gap: float | None) -
 
 
 def test_engulfing_preserves_signed_int16_scores_in_lazy_queries() -> None:
-    df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]})
+    df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]}).cast(
+        pl.Int8
+    )
     expr = ta.cdlengulfing("o", pl.lit(8), pl.lit(1), "c").alias("score")
     query = df.lazy().select(expr)
     assert query.collect_schema()["score"] == pl.Int16
@@ -1233,7 +1266,7 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
     scores = load_ohlcv(symbol).select(
         ta.candle_patterns("open", "high", "low", "close")
     )
-    assert scores.dtypes == [pl.Int16] * 30
+    assert scores.dtypes == [pl.Int16] * 61
     for name in scores.columns:
         assert scores[name].to_list() == load_expected(name, symbol)
 
@@ -1248,6 +1281,48 @@ def test_candle_patterns_sum_preserves_overlapping_signals() -> None:
     assert total[-1] == 300
 
 
+def test_morning_star_uses_custom_penetration_from_a_float_subclass() -> None:
+    class Scalar(float):
+        pass
+
+    bars = [(8, 15, 5, 12)] * 10 + [(20, 21, 9, 10), (7, 8, 6, 7), (9, 16, 8, 15)]
+    frame = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    result = frame.select(
+        ta.cdlmorningstar("o", "h", "l", "c").alias("default"),
+        ta.cdlmorningstar("o", "h", "l", "c", penetration=Scalar(0.8)).alias("deep"),
+    )
+    assert result.row(-1) == (100, 0)
+    with pytest.raises(ValueError, match="penetration"):
+        ta.cdlmorningstar("o", "h", "l", "c", penetration=True)
+
+
+def test_dark_cloud_cover_requires_the_selected_body_penetration() -> None:
+    bars = [(8, 15, 5, 12)] * 10 + [(21, 28, 21, 28), (30, 31, 21, 23)]
+    df = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    result = df.select(
+        ta.cdldarkcloudcover("o", "h", "l", "c").alias("default"),
+        ta.cdldarkcloudcover("o", "h", "l", "c", penetration=0.8).alias("deep"),
+    )
+    assert result.row(-1) == (-100, 0)
+    with pytest.raises(ValueError, match="penetration"):
+        ta.cdldarkcloudcover("o", "h", "l", "c", penetration=-0.1)
+
+
+def test_hikkake_preserves_the_first_confirmation_score_in_lazy_queries() -> None:
+    bars = [
+        (8, 15, 5, 12),
+        (15, 19, 8, 10),
+        (16, 16, 13, 13),
+        (28, 31, 19, 21),
+        (18, 22, 17, 17),
+        (15, 19, 8, 10),
+    ]
+    df = pl.DataFrame(bars, schema=["o", "h", "l", "c"], orient="row")
+    scores = select_expr(df, ta.cdlhikkake("o", "h", "l", "c"), "score", lazy=True)
+    assert scores.dtype == pl.Int16
+    assert scores.to_list() == [None] * 5 + [-200]
+
+
 def test_candle_patterns_keeps_selections_independent() -> None:
     patterns = ta.candle_patterns("o", "h", "l", "c")
     patterns.pop()
@@ -1255,7 +1330,7 @@ def test_candle_patterns_keeps_selections_independent() -> None:
         {"o": [5.0] * 11, "h": [8.0] * 11, "l": [1.0] * 11, "c": [5.0] * 11}
     )
     scores = df.select(ta.candle_patterns("o", "h", "l", "c"))
-    assert scores.width == 30
+    assert scores.width == 61
     assert scores["cdldoji"][-1] == 100
     shifted = df.select(ta.candle_patterns("o", "h", "l", pl.col("c") + 2))
     assert shifted["cdldoji"][-1] == 0
