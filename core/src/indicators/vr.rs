@@ -45,7 +45,11 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
             sums[outgoing] = if last_nonzero[outgoing] <= start {
                 0.
             } else {
-                sums[outgoing] - volume
+                crate::utils::drop_term(sums[outgoing], volume, || {
+                    (start + 1..=i)
+                        .filter_map(classify)
+                        .filter_map(|(k, v)| (k == outgoing).then_some(v))
+                })
             };
         }
     }
@@ -58,6 +62,13 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [1., 2., 3., 2., 3.].map(Some);
+        let v = [1., 1e20, 2., 3., 4.].map(Some);
+        assert_eq!(vr(&x, &v, 3)[4], Some(200.));
+    }
 
     #[test]
     fn test_vr() {
@@ -125,11 +136,14 @@ mod tests {
     }
 
     #[test]
-    fn test_vr_matches_frontend_when_the_rolling_denominator_rounds_to_zero() {
+    fn vr_restores_small_down_volume_when_large_volume_expires() {
         let closes = [4.0, 3.0, 2.0, 3.0].map(Some);
         let volumes = [0.0, 2.0_f64.powi(54), 1.0, 2.0].map(Some);
 
-        assert_eq!(vr(&closes, &volumes, 2), [None, None, Some(0.0), None]);
+        assert_eq!(
+            vr(&closes, &volumes, 2),
+            [None, None, Some(0.0), Some(200.)]
+        );
     }
 
     #[test]

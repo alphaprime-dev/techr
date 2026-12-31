@@ -34,6 +34,17 @@ fn run(x: &[f64], period: usize, mut emit: impl FnMut(usize, f64)) {
         if i >= lag {
             emit(i, x[i - lag] - sum / period as f64);
         }
-        sum -= x[i + 1 - period];
+        sum = crate::utils::drop_term(sum, x[i + 1 - period], || {
+            x[i + 2 - period..=i].iter().copied()
+        });
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = dpo(&x, 3);
+    let x = &x[1..];
+    let fresh = dpo(x, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
 }

@@ -78,8 +78,12 @@ pub fn ultosc(
                     continue;
                 }
                 let (pressure, range) = history[(end - period) & history_mask];
-                window.pressure.remove(pressure);
-                window.range.remove(range);
+                window.pressure.remove(pressure, || {
+                    (end - period + 1..end).filter_map(|idx| history[idx & history_mask].0)
+                });
+                window.range.remove(range, || {
+                    (end - period + 1..end).filter_map(|idx| history[idx & history_mask].1)
+                });
             }
         }
     }
@@ -117,9 +121,13 @@ impl RangeSum {
         }
     }
 
-    fn remove(&mut self, outgoing: Option<f64>) {
+    fn remove<I: Iterator<Item = f64>>(
+        &mut self,
+        outgoing: Option<f64>,
+        remaining: impl FnOnce() -> I,
+    ) {
         if let Some(value) = outgoing {
-            self.sum -= value;
+            self.sum = crate::utils::drop_term(self.sum, value, remaining);
             self.count -= 1;
         }
     }
@@ -130,6 +138,14 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let high = [2., 1e20, 2., 2.].map(Some);
+        let low = [Some(0.); 4];
+        let x = [Some(1.); 4];
+        assert_eq!(ultosc(&high, &low, &x, 2, 2, 2)[3], Some(50.));
+    }
 
     #[test]
     fn test_ultosc() {

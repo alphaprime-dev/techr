@@ -597,7 +597,9 @@ pub(crate) fn for_each_rolling_mean_strict(
 
         if i >= period {
             if let Some(value) = data[i - period] {
-                sum -= value;
+                sum = drop_term(sum, value, || {
+                    data[i + 1 - period..=i].iter().flatten().copied()
+                });
                 valid_count -= 1;
             }
         }
@@ -641,7 +643,9 @@ pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64
 
         if i >= period {
             if let Some(value) = data[i - period] {
-                sum -= value;
+                sum = drop_term(sum, value, || {
+                    data[i + 1 - period..=i].iter().flatten().copied()
+                });
                 valid_count -= 1;
             }
         }
@@ -700,6 +704,15 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
 
         weighted_sum = weighted_sum - sum + entering * period as f64;
         sum += entering - leaving;
+        if needs_rebuild(sum, leaving) || !weighted_sum.is_finite() {
+            sum = 0.;
+            weighted_sum = 0.;
+            for (j, v) in data[end + 1 - period..=end].iter().enumerate() {
+                let value = v.unwrap_or(0.);
+                sum += value;
+                weighted_sum += value * (j + 1) as f64;
+            }
+        }
 
         if data[end].is_some() {
             valid_count += 1;
@@ -893,6 +906,28 @@ pub fn wilders_smoothing_aligned(data: &[Option<f64>], period: usize) -> Vec<Opt
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [
+            Some(1e20),
+            Some(1.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(1.),
+            Some(2.),
+            Some(3.),
+        ];
+        for i in [3, 7] {
+            assert_eq!(super::rolling_mean_strict(&x, 3)[i], Some(2.));
+            assert_eq!(super::rolling_sum_strict(&x, 3)[i], Some(6.));
+            assert_eq!(
+                super::rolling_weighted_mean_strict(&x, 3)[i],
+                Some(14. / 6.)
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

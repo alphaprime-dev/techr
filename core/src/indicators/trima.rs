@@ -55,19 +55,23 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
 
     // The triangular weights are the convolution of two box windows.
     for start in (0..=x.len() - period).step_by(block_size) {
-        let base = x[start];
-        let mut weighted = 0.0;
-        let mut first = 0.0;
-        let mut last = 0.0;
-        for (j, &v) in x[start..start + period].iter().enumerate() {
-            weighted += (v - base) * (j + 1).min(period - j) as f64;
-            if j < left {
-                first += v - base;
+        let seed = |start: usize| {
+            let base = x[start];
+            let mut weighted = 0.0;
+            let mut first = 0.0;
+            let mut last = 0.0;
+            for (j, &v) in x[start..start + period].iter().enumerate() {
+                weighted += (v - base) * (j + 1).min(period - j) as f64;
+                if j < left {
+                    first += v - base;
+                }
+                if j >= right {
+                    last += v - base;
+                }
             }
-            if j >= right {
-                last += v - base;
-            }
-        }
+            (base, weighted, first, last)
+        };
+        let (mut base, mut weighted, mut first, mut last) = seed(start);
         let end = start + period - 1;
         out[start] = O::from(base + weighted * scale);
         for i in end + 1..x.len().min(end + block_size) {
@@ -75,6 +79,11 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
             weighted += last - first;
             first += x[i - right + 1] - x[i - period];
             last -= x[i - left + 1] - base;
+            if crate::utils::needs_rebuild(base + weighted * scale, x[i - period])
+                && (x[i].abs() < x[i - period].abs() || !weighted.is_finite())
+            {
+                (base, weighted, first, last) = seed(i + 1 - period);
+            }
             out[i + 1 - period] = O::from(base + weighted * scale);
         }
     }
@@ -97,4 +106,13 @@ mod tests {
 
         assert_eq!(trima(&prices, 257), serial);
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = trima(&x, 3);
+    let x = &x[1..];
+    let fresh = trima(x, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
 }

@@ -109,15 +109,20 @@ fn scan(
             (fast, slow, count) = (0., 0., 0);
             continue;
         };
+        let drop_old = |sum, period: usize| {
+            crate::utils::drop_term(sum, expired(i - period), || {
+                (i + 1 - period..i).map(&expired)
+            })
+        };
         if count >= longest {
-            fast -= expired(i - fast_period);
-            slow -= expired(i - slow_period);
+            fast = drop_old(fast, fast_period);
+            slow = drop_old(slow, slow_period);
         } else {
             if count >= fast_period {
-                fast -= expired(i - fast_period);
+                fast = drop_old(fast, fast_period);
             }
             if count >= slow_period {
-                slow -= expired(i - slow_period);
+                slow = drop_old(slow, slow_period);
             }
             count += 1;
         }
@@ -127,4 +132,13 @@ fn scan(
             emit(i, fast / fast_period as f64 - slow / slow_period as f64);
         }
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = ao(&x, &x, 2, 3);
+    let x = &x[1..];
+    let fresh = ao(x, x, 2, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
 }

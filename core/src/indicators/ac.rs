@@ -70,7 +70,18 @@ pub(super) fn accelerator<O: From<f64>>(
         run += 1;
         if run >= signal_period {
             out[i] = O::from(oscillator - sum / signal_period as f64);
-            sum -= window[slot];
+            sum = crate::utils::drop_term(sum, window[slot], || {
+                window[slot + 1..].iter().chain(&window[..slot]).copied()
+            });
         }
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = ac(&x, &x, 2, 3, 2);
+    let x = &x[1..];
+    let fresh = ac(x, x, 2, 3, 2);
+    assert_eq!(&values[4..], &fresh[3..]);
 }
