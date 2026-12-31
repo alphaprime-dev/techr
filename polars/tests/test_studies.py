@@ -64,6 +64,15 @@ def test_study_restarts_after_gap(
         assert line[len(rows) + 1 + warmup] is not None
 
 
+def test_sqzmom_flat_decimal_after_gap() -> None:
+    frame = pl.DataFrame({"x": [50000.1] * 45})
+    split = pl.concat([frame, frame.clear(1), frame], rechunk=False)
+    for df in (frame, split):
+        result = df.select(ta.sqzmom("x", "x", "x").struct.unnest())
+        assert result.tail(45).head(38).null_count().row(0) == (38, 38)
+        assert result.tail(7).rows() == [(0.0, 0.0)] * 7
+
+
 def test_sqzmom_overflow_keeps_prior_values() -> None:
     df = pl.DataFrame(
         {"x": [1.0, 1.0, 1.0, 1.7976931348623157e308, 1.7976931348623157e308]}

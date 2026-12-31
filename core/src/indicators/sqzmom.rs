@@ -59,16 +59,23 @@ impl FinitePrices<'_> {
         let mut a = vec![0.; len_rows];
         let mut b = vec![0.; len_rows];
         let stage = first + 1 - kc;
+        // Keep the Bollinger center and width in the output buffers until classification.
+        let offset = first + 1 - bb;
+        super::stddev::for_each_mean_stddev(&close[offset..], bb, |i, mid, std| {
+            a[offset + i] = mid;
+            b[offset + i] = std * dev;
+        });
         let mut diff = Vec::with_capacity(len_rows - stage);
-        let mut mean = (stage + 1 - kc..stage).map(|i| close[i]).sum::<f64>();
+        let initial = &close[stage + 1 - kc..stage];
+        let mut sum = initial.iter().sum::<f64>();
+        // A constant window has an exact center even if repeated addition rounded the sum.
+        let mut flat = initial
+            .iter()
+            .rev()
+            .take_while(|&&v| v == close[stage - 1])
+            .count();
         let mut tr = 0.;
-        let mut sum = 0.;
-        let mut squares = 0.;
         let range = |i: usize| high[i].max(close[i - 1]) - low[i].min(close[i - 1]);
-        for &v in &close[first + 1 - bb..first] {
-            sum += v;
-            squares += v * v;
-        }
         for_each_rolling_block(
             len_rows,
             kc,
@@ -78,26 +85,29 @@ impl FinitePrices<'_> {
                 if i < stage {
                     return;
                 }
-                let c = close[i];
-                mean += c;
                 tr += range(i);
-                let center = mean / kc as f64;
+                let c = close[i];
+                sum += c;
+                flat = if c == close[i - 1] { flat + 1 } else { 1 };
+                let center = if flat >= kc { c } else { sum / kc as f64 };
                 diff.push(c - ((h + l) / 2. + center) / 2.);
-                mean = crate::utils::drop_term(mean, close[i + 1 - kc], || {
+                sum = crate::utils::drop_term(sum, close[i + 1 - kc], || {
                     close[i + 2 - kc..=i].iter().copied()
                 });
                 if i < first {
                     return;
                 }
-                sum += c;
-                squares += c * c;
-                let mid = sum / bb as f64;
-                let var = squares / bb as f64 - mid * mid;
-                let width = if var >= 1e-14 { var.sqrt() * dev } else { 0. };
+                let mid = a[i];
+                let width = b[i];
                 let band = tr / kc as f64;
                 let inside =
                     |k: f64| mid - width > center - k * band && mid + width < center + k * band;
-                b[i] = if inside(factors[2]) {
+                // An overflowing channel cannot establish a squeeze or release.
+                b[i] = if !(center.abs() + factors[0] * band).is_finite()
+                    || !(mid.abs() + width).is_finite()
+                {
+                    0.
+                } else if inside(factors[2]) {
                     3.
                 } else if inside(factors[1]) {
                     2.
@@ -110,11 +120,6 @@ impl FinitePrices<'_> {
                 } else {
                     0.
                 };
-                let old = close[i + 1 - bb];
-                sum = crate::utils::drop_term(sum, old, || close[i + 2 - bb..=i].iter().copied());
-                squares = crate::utils::drop_term(squares, old * old, || {
-                    close[i + 2 - bb..=i].iter().map(|v| v * v)
-                });
                 tr = crate::utils::drop_term(tr, range(i + 1 - kc), || (i + 2 - kc..=i).map(range));
             },
         );
@@ -175,9 +180,37 @@ mod tests {
 
     #[test]
     fn neutral_on_zero_range() {
-        let x = [Some(0.); 68];
-        let (a, b) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
-        assert_eq!((a[38], b[38]), (Some(0.), Some(0.)));
+        for price in [0., 50000.1] {
+            let x = [Some(price); 45];
+            let (a, b) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
+            assert_eq!(&a[38..], &[Some(0.); 7]);
+            assert_eq!(&b[38..], &[Some(0.); 7]);
+        }
+    }
+
+    #[test]
+    fn longer_bollinger_window_keeps_the_earlier_price() {
+        let x = [1., 3., 3., 3.].map(Some);
+        let (_, level) = sqzmom(&x, &x, &x, 4, 2., 2, [2., 1.5, 1.]);
+        assert_eq!(level, [None, None, None, Some(-1.)]);
+    }
+
+    #[test]
+    fn preserves_small_spreads() {
+        for (base, step) in [(50000.1, 0.0001), (1e-9, 1e-12)] {
+            let x: Vec<_> = (0..45)
+                .map(|i| Some(base + (i % 2) as f64 * step))
+                .collect();
+            let (_, level) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
+            assert_eq!(&level[38..], &[Some(2.); 7]);
+        }
+    }
+
+    #[test]
+    fn overflowing_bollinger_width_is_neutral() {
+        let x = [1., 1., 1e160].map(Some);
+        let (_, level) = sqzmom(&x, &x, &x, 2, 2., 2, [2., 1.5, 1.]);
+        assert_eq!(level[2], Some(0.));
     }
 
     #[test]
@@ -187,5 +220,6 @@ mod tests {
         assert_eq!(momentum[2], Some(0.));
         assert_eq!(momentum[4], None);
         assert_eq!(squeeze[2], Some(0.));
+        assert_eq!(squeeze[4], Some(0.));
     }
 }
