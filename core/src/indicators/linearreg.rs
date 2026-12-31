@@ -66,14 +66,15 @@ impl Regression {
             let start = block * block_size;
             let seed = |start: usize| {
                 let base = x[start];
-                let (mut sum, mut cov) = (0.0, 0.0);
+                let (mut sum, mut cov, mut magnitude) = (0.0, 0.0, 0.0);
                 for (j, &v) in x[start..start + period].iter().enumerate() {
+                    magnitude += v.abs();
                     sum += v - base;
                     cov += (j as f64 - mid) * (v - base);
                 }
-                (base, sum, cov)
+                (base, sum, cov, magnitude)
             };
-            let (mut base, mut sum, mut cov) = seed(start);
+            let (mut base, mut sum, mut cov, mut magnitude) = seed(start);
             let end = start + period - 1;
             rows[0] = O::from(project(base + sum / n, cov * scale, mid));
             for (j, row) in rows.iter_mut().enumerate().skip(1) {
@@ -82,10 +83,10 @@ impl Regression {
                 let new = x[i] - base;
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
-                if crate::utils::needs_rebuild(base * n + sum, x[i - period])
-                    && (x[i].abs() < x[i - period].abs() || !sum.is_finite())
-                {
-                    (base, sum, cov) = seed(i + 1 - period);
+                // Opposite signs can cancel on every bar without any dominant price.
+                magnitude += x[i].abs() - x[i - period].abs();
+                if crate::utils::needs_rebuild(magnitude, x[i - period]) || !sum.is_finite() {
+                    (base, sum, cov, magnitude) = seed(i + 1 - period);
                 }
                 *row = O::from(project(base + sum / n, cov * scale, mid));
             }
@@ -113,4 +114,18 @@ fn recovers_after_dominant_value_expires() {
     let x = &x[1..];
     let fresh = linearreg(x, 3);
     assert_eq!(&values[3..], &fresh[2..]);
+}
+
+#[test]
+fn falling_alternating_values_recover_after_a_pair_of_outliers() {
+    let mut prices = vec![Some(1e20), Some(-1e20)];
+    prices.extend(
+        (1..=3000)
+            .rev()
+            .map(|v| Some((-1.0_f64).powi(v) * v as f64)),
+    );
+    let values = linearreg(&prices, 1000);
+    let fresh = linearreg(&prices[2..], 1000);
+    assert_eq!(&values[1001..], &fresh[999..]);
+    assert!((values.last().unwrap().unwrap() + 1.).abs() < 1e-10);
 }

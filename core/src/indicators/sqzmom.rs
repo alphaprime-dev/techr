@@ -100,8 +100,13 @@ impl FinitePrices<'_> {
                 let mid = a[i];
                 let width = b[i];
                 let band = tr / kc as f64;
+                // Touching a channel does not count as crossing it. Scale rounding error
+                // by width and window lengths, without a fixed price cutoff.
+                let tolerance = (bb + kc) as f64 * f64::EPSILON * width;
+                let outer = width + tolerance;
+                let inner = width - tolerance;
                 let inside =
-                    |k: f64| mid - width > center - k * band && mid + width < center + k * band;
+                    |k: f64| mid - outer > center - k * band && mid + outer < center + k * band;
                 // An overflowing channel cannot establish a squeeze or release.
                 b[i] = if !(center.abs() + factors[0] * band).is_finite()
                     || !(mid.abs() + width).is_finite()
@@ -113,8 +118,8 @@ impl FinitePrices<'_> {
                     2.
                 } else if inside(factors[0]) {
                     1.
-                } else if mid - width < center - factors[0] * band
-                    && mid + width > center + factors[0] * band
+                } else if mid - inner < center - factors[0] * band
+                    && mid + inner > center + factors[0] * band
                 {
                     -1.
                 } else {
@@ -197,12 +202,28 @@ mod tests {
 
     #[test]
     fn preserves_small_spreads() {
-        for (base, step) in [(50000.1, 0.0001), (1e-9, 1e-12)] {
-            let x: Vec<_> = (0..45)
-                .map(|i| Some(base + (i % 2) as f64 * step))
-                .collect();
-            let (_, level) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
-            assert_eq!(&level[38..], &[Some(2.); 7]);
+        for (pair, period) in [
+            ([0.01, 0.02], 20),
+            ([0.2, 0.21], 80),
+            ([0.08, 0.09], 100),
+            ([50000.1, 50000.1001], 20),
+            ([1e-9, 1.001e-9], 20),
+        ] {
+            let x = pair.map(Some).repeat(3 * period);
+            let (_, level) = sqzmom(&x, &x, &x, period, 2., period, [2., 1.5, 1.]);
+            assert!(
+                level[2 * period - 2..].iter().all(|&v| v == Some(2.)),
+                "{pair:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn touching_the_wide_channel_is_neutral() {
+        let x = [Some(0.01), Some(0.02)].repeat(33);
+        for (deviation, expected) in [(3.999999, 1.), (4., 0.), (4.000001, -1.)] {
+            let (_, level) = sqzmom(&x, &x, &x, 20, deviation, 20, [2., 1.5, 1.]);
+            assert_eq!(&level[38..], &[Some(expected); 28]);
         }
     }
 

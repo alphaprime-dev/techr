@@ -41,7 +41,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_phase_on_flat_prices() {
+    fn estimates_the_period_on_flat_prices() {
         let x = [Some(0.); 64];
         assert!((ht_dcperiod(&x)[32].unwrap() - 5.888993599430639).abs() < 1e-9);
     }

@@ -22,7 +22,14 @@ mod tests {
     }
 
     #[test]
-    fn preserves_phase_on_flat_prices() {
+    fn reports_cycle_mode_after_prices_drop_and_level_off() {
+        let mut prices = [Some(10.); 80];
+        prices[50..].fill(Some(2.1));
+        assert_eq!(ht_trendmode(&prices)[79], Some(0.));
+    }
+
+    #[test]
+    fn reports_cycle_mode_on_zero_prices() {
         let x = [Some(0.); 64];
         assert_eq!(ht_trendmode(&x)[63], Some(0.));
     }

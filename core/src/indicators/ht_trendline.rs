@@ -22,7 +22,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_phase_on_flat_prices() {
+    fn returns_a_zero_trendline_on_zero_prices() {
         let x = [Some(0.); 64];
         assert_eq!(ht_trendline(&x)[63], Some(0.));
     }

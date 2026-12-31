@@ -42,7 +42,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_phase_on_flat_prices() {
+    fn returns_zero_components_on_zero_prices() {
         let x = [Some(0.); 64];
         let (real, imag) = ht_phasor(&x);
         assert_eq!((real[32], imag[32]), (Some(0.), Some(0.)));

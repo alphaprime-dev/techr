@@ -70,7 +70,10 @@ pub(super) fn hilbert(x: &[f64], start: usize, mut emit: impl FnMut(usize, f64, 
         sum += x[i];
         sum -= trailing;
         weighted += 4.0 * x[i];
-        if crate::utils::needs_rebuild(sum, trailing) || !weighted.is_finite() {
+        // Rebuild only when cancellation costs at least half the significand.
+        // Reordering ordinary sums can change the phase on a price plateau.
+        if crate::utils::needs_rebuild(sum, trailing * f64::EPSILON.sqrt()) || !weighted.is_finite()
+        {
             sum = x[i - 3] + x[i - 2] + x[i - 1] + x[i];
             weighted = x[i - 3] + 2. * x[i - 2] + 3. * x[i - 1] + 4. * x[i];
         }
