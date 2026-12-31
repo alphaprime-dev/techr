@@ -8,8 +8,9 @@ macro_rules! patterns {
             #[inline(always)]
             fn dispatch<O: Score>(self, out: &mut [O], bars: impl Fn(usize) -> Bar + Sync) -> Option<usize> {
                 match self {
-                    $(Self::$variant => {
-                        $name::write(out, bars)
+                    $(Self::$variant$(($arg))? => {
+                        $(if !(0.0..=3e37).contains(&$arg) { return None; })?
+                        $name::write(out, bars $(, $arg)?)
                     },)+
                 }
             }
@@ -27,7 +28,7 @@ macro_rules! patterns {
 
 #[cfg(test)]
 macro_rules! first_signal_after_gap {
-    ($name:ident, $lookback:literal, $score:expr, $($bar:expr),+) => {
+    ($name:ident $(($penetration:literal))?, $lookback:literal, $score:expr, $($bar:expr),+) => {
         #[test]
         fn first_signal_after_gap() {
             // A neutral window, one missing close, then the shortest window that can signal.
@@ -41,7 +42,7 @@ macro_rules! first_signal_after_gap {
             });
             close[WINDOW] = None;
 
-            let scores = super::$name(&open, &high, &low, &close);
+            let scores = super::$name(&open, &high, &low, &close $(, $penetration)?);
 
             let mut expected = [None; 2 * WINDOW + 1];
             expected[$lookback] = Some(0);
@@ -50,6 +51,14 @@ macro_rules! first_signal_after_gap {
         }
     };
 }
+
+mod cdlhikkake;
+mod cdlhikkakemod;
+mod hikkake;
+pub use cdlhikkake::cdlhikkake;
+pub use cdlhikkakemod::cdlhikkakemod;
+use hikkake::hikkake;
+pub use hikkake::{hikkake_scores_dense, write_hikkake_dense};
 
 patterns! {
     /// Score two bearish crows closing back into a long bullish body (−100).
@@ -550,8 +559,6 @@ fn parallel_chunks<O: Send>(
     size: usize,
     compute: impl Fn(usize, &mut [O]) -> Option<bool> + Sync,
 ) -> Option<bool> {
-    // Small candle windows make finer-grained work sharing inexpensive.
-    let size = size.div_ceil(2);
     let mut results = vec![None; rows.len().div_ceil(size)];
     rayon::in_place_scope(|scope| {
         let mut chunks = rows.chunks_mut(size).zip(&mut results);
@@ -602,9 +609,7 @@ fn fixed_window<O: Score>(
 }
 
 fn advancing(x: Bar, p: Bar, a: Bar, r: f64, s: f64) -> bool {
-    a.white()
-        && p.white()
-        && x.white()
+    a.white() & p.white() & x.white()
         && x.c > p.c
         && p.c > a.c
         && p.o > a.o
@@ -631,8 +636,7 @@ fn reversal_star<const MORNING: bool, const DOJI: bool, O: Score>(
         |x, p, a, [long, r, short]| {
             let limit = if DOJI { 0.1 * r } else { r };
             signal(
-                a.white() != MORNING
-                    && x.white() == MORNING
+                (a.white() != MORNING) & (x.white() == MORNING)
                     && a.body() > long
                     && p.body() <= limit
                     && x.body() > short
@@ -645,92 +649,6 @@ fn reversal_star<const MORNING: bool, const DOJI: bool, O: Score>(
             )
         },
     )
-}
-
-/// Score an inside-bar breakout (±100) and its first confirmation within three bars (±200).
-pub fn cdlhikkake<T: Copy + Into<Option<f64>>>(
-    open: &[T],
-    high: &[T],
-    low: &[T],
-    close: &[T],
-) -> Vec<Option<i16>> {
-    hikkake::<false, _>(open, high, low, close)
-}
-
-/// Score a nested inside-bar breakout (±100) and its first confirmation within three bars (±200).
-pub fn cdlhikkakemod<T: Copy + Into<Option<f64>>>(
-    open: &[T],
-    high: &[T],
-    low: &[T],
-    close: &[T],
-) -> Vec<Option<i16>> {
-    hikkake::<true, _>(open, high, low, close)
-}
-
-fn hikkake<const MODIFIED: bool, T: Copy + Into<Option<f64>>>(
-    open: &[T],
-    high: &[T],
-    low: &[T],
-    close: &[T],
-) -> Vec<Option<i16>> {
-    let mut out = vec![None; open.len()];
-    if [high, low, close].iter().any(|col| col.len() != out.len()) {
-        return out;
-    }
-    let warmup = if MODIFIED { 10 } else { 5 };
-    let mut start = 0;
-    let mut direction = 0i16;
-    let mut expires = 0;
-    let mut level = 0.;
-    let mut history = [Bar::default(); 8];
-    let mut ranges = 0.;
-    for (i, score) in out.iter_mut().enumerate() {
-        let [o, h, l, c] = [open, high, low, close].map(|v| v[i].into().unwrap_or(f64::NAN));
-        let x = Bar { o, h, l, c };
-        if !x.is_finite() {
-            start = i + 1;
-            direction = 0;
-            ranges = 0.;
-            continue;
-        }
-        history[i % 8] = x;
-        let age = i - start;
-        // Search three bars before the first score so an earlier setup can be confirmed.
-        if age < warmup - 3 {
-            if MODIFIED && age < 5 {
-                ranges += h - l;
-            }
-            continue;
-        }
-        let p = history[(i - 1) % 8];
-        let a = history[(i - 2) % 8];
-        let mut inside = p.h < a.h && p.l > a.l;
-        let mut down = h < p.h && l < p.l;
-        let mut up = h > p.h && l > p.l;
-        if MODIFIED {
-            let b = history[(i - 3) % 8];
-            inside &= a.h < b.h && a.l > b.l;
-            let near = 0.2 * (ranges / 5.);
-            down &= a.c <= a.l + near;
-            up &= a.c >= a.h - near;
-            let old = history[(i - 7) % 8];
-            ranges += (a.h - a.l) - (old.h - old.l);
-        }
-        let value = if inside && (down || up) {
-            direction = if down { 100 } else { -100 };
-            level = if down { p.h } else { p.l };
-            expires = i + 3;
-            direction
-        } else if i <= expires && ((direction > 0 && c > level) || (direction < 0 && c < level)) {
-            std::mem::take(&mut direction) * 2
-        } else {
-            0
-        };
-        if age >= warmup {
-            *score = Some(value);
-        }
-    }
-    out
 }
 
 #[inline(always)]
@@ -890,4 +808,38 @@ fn scan_chunk<const N: usize, O: Score>(
         }
     }
     Some(ready_at == lookback)
+}
+
+#[inline(always)]
+fn kicking<const BY_LENGTH: bool, O: Score>(
+    out: &mut [O],
+    bars: impl Fn(usize) -> Bar + Sync,
+) -> Option<usize> {
+    use Measure::*;
+    scan(
+        out,
+        bars,
+        11,
+        || [Body(1), Range(1), Body(0), Range(0)],
+        |x, p, _, [u, r, v, s]| {
+            let gap = if x.white() { x.l > p.h } else { x.h < p.l };
+            if !gap || x.white() == p.white() {
+                return 0;
+            }
+            let direction = if BY_LENGTH && p.body() >= x.body() {
+                p.sign()
+            } else {
+                x.sign()
+            };
+            signal(
+                p.body() > u
+                    && p.upper() < 0.1 * r
+                    && p.lower() < 0.1 * r
+                    && x.body() > v
+                    && x.upper() < 0.1 * s
+                    && x.lower() < 0.1 * s,
+                100 * direction,
+            )
+        },
+    )
 }

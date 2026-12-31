@@ -315,7 +315,7 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
 
 def _ma_type(value: int) -> int:
     if not _is_integer(value) or not 0 <= value <= 16:
-        raise ValueError("ma_type must be a TA-Lib moving average code from 0 to 16")
+        raise ValueError("ma_type must be a moving average code from 0 to 16")
     return value
 
 
