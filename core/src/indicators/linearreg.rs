@@ -49,6 +49,14 @@ impl Regression {
     }
 
     pub(super) fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
+        // Two points define the line exactly, even if their difference overflows.
+        if period == 2 && matches!(self, Self::Value | Self::Intercept) {
+            let offset = usize::from(matches!(self, Self::Value));
+            for (dst, &v) in out.iter_mut().zip(&x[offset..]) {
+                *dst = O::from(v);
+            }
+            return;
+        }
         let project = |mean: f64, slope: f64, mid: f64| match self {
             Self::Value => mean + slope * mid,
             Self::Slope => slope,
@@ -60,16 +68,23 @@ impl Regression {
         let mid = (n - 1.0) / 2.0;
         let scale = 12.0 / (n * (n * n - 1.0));
         let block_size = regression_block_size(period);
+        // Scale both sides of the dominance check by the same power of two.
+        let magnitude_scale = 0.5 / period.next_power_of_two() as f64;
 
         // Each block starts at the same recentering point as the serial scan.
         let compute_block = |(block, rows): (usize, &mut [O])| {
             let start = block * block_size;
-            let base = x[start];
-            let (mut sum, mut cov) = (0.0, 0.0);
-            for (j, &v) in x[start..start + period].iter().enumerate() {
-                sum += v - base;
-                cov += (j as f64 - mid) * (v - base);
-            }
+            let seed = |start: usize| {
+                let base = x[start];
+                let (mut sum, mut cov, mut magnitude) = (0.0, 0.0, 0.0);
+                for (j, &v) in x[start..start + period].iter().enumerate() {
+                    magnitude += v.abs() * magnitude_scale;
+                    sum += v - base;
+                    cov += (j as f64 - mid) * (v - base);
+                }
+                (base, sum, cov, magnitude)
+            };
+            let (mut base, mut sum, mut cov, mut magnitude) = seed(start);
             let end = start + period - 1;
             rows[0] = O::from(project(base + sum / n, cov * scale, mid));
             for (j, row) in rows.iter_mut().enumerate().skip(1) {
@@ -78,6 +93,12 @@ impl Regression {
                 let new = x[i] - base;
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
+                // Opposite signs can cancel on every bar without any dominant price.
+                let expired = x[i - period].abs() * magnitude_scale;
+                magnitude += x[i].abs() * magnitude_scale - expired;
+                if crate::utils::needs_rebuild(magnitude, expired) || !sum.is_finite() {
+                    (base, sum, cov, magnitude) = seed(i + 1 - period);
+                }
                 *row = O::from(project(base + sum / n, cov * scale, mid));
             }
         };
@@ -95,4 +116,27 @@ impl Regression {
             .enumerate()
             .for_each(compute_block);
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = linearreg(&x, 3);
+    let x = &x[1..];
+    let fresh = linearreg(x, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
+}
+
+#[test]
+fn falling_alternating_values_recover_after_a_pair_of_outliers() {
+    let mut prices = vec![Some(1e20), Some(-1e20)];
+    prices.extend(
+        (1..=3000)
+            .rev()
+            .map(|v| Some((-1.0_f64).powi(v) * v as f64)),
+    );
+    let values = linearreg(&prices, 1000);
+    let fresh = linearreg(&prices[2..], 1000);
+    assert_eq!(&values[1001..], &fresh[999..]);
+    assert!((values.last().unwrap().unwrap() + 1.).abs() < 1e-10);
 }

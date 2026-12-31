@@ -77,7 +77,43 @@ CASE_TOLERANCES = {
     "stochrsi_percent_k": 1e-4,
 }
 
-TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+CANDLE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
+    (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
+    for fn in (
+        ta.cdldoji,
+        ta.cdldragonflydoji,
+        ta.cdlgravestonedoji,
+        ta.cdllongleggeddoji,
+        ta.cdlrickshawman,
+        ta.cdltakuri,
+        ta.cdlspinningtop,
+        ta.cdlhighwave,
+        ta.cdllongline,
+        ta.cdlshortline,
+        ta.cdlmarubozu,
+        ta.cdlclosingmarubozu,
+        ta.cdlbelthold,
+        ta.cdlhammer,
+        ta.cdlhangingman,
+        ta.cdlinvertedhammer,
+        ta.cdlshootingstar,
+        ta.cdlengulfing,
+        ta.cdlharami,
+        ta.cdlharamicross,
+        ta.cdldojistar,
+        ta.cdlhomingpigeon,
+        ta.cdlmatchinglow,
+        ta.cdlsticksandwich,
+        ta.cdlpiercing,
+        ta.cdlonneck,
+        ta.cdlinneck,
+        ta.cdlthrusting,
+        ta.cdl3outside,
+        ta.cdlxsidegap3methods,
+    )
+]
+
+REFERENCE_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
     ("ao", lambda: ta.ao("high", "low"), "ao"),
     ("ac", lambda: ta.ac("high", "low"), "ac"),
     ("er", lambda: ta.er("close"), "er"),
@@ -102,41 +138,6 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "linearreg_intercept",
     ),
     ("marketfi", lambda: ta.marketfi("high", "low", "volume"), "marketfi"),
-    *(
-        (fn.__name__, partial(fn, "open", "high", "low", "close"), fn.__name__)
-        for fn in (
-            ta.cdldoji,
-            ta.cdldragonflydoji,
-            ta.cdlgravestonedoji,
-            ta.cdllongleggeddoji,
-            ta.cdlrickshawman,
-            ta.cdltakuri,
-            ta.cdlspinningtop,
-            ta.cdlhighwave,
-            ta.cdllongline,
-            ta.cdlshortline,
-            ta.cdlmarubozu,
-            ta.cdlclosingmarubozu,
-            ta.cdlbelthold,
-            ta.cdlhammer,
-            ta.cdlhangingman,
-            ta.cdlinvertedhammer,
-            ta.cdlshootingstar,
-            ta.cdlengulfing,
-            ta.cdlharami,
-            ta.cdlharamicross,
-            ta.cdldojistar,
-            ta.cdlhomingpigeon,
-            ta.cdlmatchinglow,
-            ta.cdlsticksandwich,
-            ta.cdlpiercing,
-            ta.cdlonneck,
-            ta.cdlinneck,
-            ta.cdlthrusting,
-            ta.cdl3outside,
-            ta.cdlxsidegap3methods,
-        )
-    ),
     ("avgprice", lambda: ta.avgprice("open", "high", "low", "close"), "avgprice"),
     ("medprice", lambda: ta.medprice("high", "low"), "medprice"),
     ("typprice", lambda: ta.typprice("high", "low", "close"), "typprice"),
@@ -182,7 +183,8 @@ TALIB_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 
 # Indicators whose expected fixture length matches the input row count.
 CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
-    *TALIB_CASES,
+    *REFERENCE_CASES,
+    *CANDLE_CASES,
     (
         "ad",
         lambda: ta.ad(pl.col("high"), pl.col("low"), pl.col("close"), pl.col("volume")),
@@ -232,7 +234,7 @@ CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
         "atr",
     ),
     ("sma", lambda: ta.sma(pl.col("close"), period=20), "sma"),
-    # TA-Lib v0.8.4, period 20. NATR, KC and Supertrend use Techr's earlier
+    # Reference period: 20. NATR, KC and Supertrend use Techr's earlier
     # ATR seed. KC uses the full typical-price EMA history.
     ("hma", lambda: ta.hma(pl.col("close"), period=20), "hma"),
     ("vwma", lambda: ta.vwma(pl.col("close"), pl.col("volume"), period=20), "vwma"),
@@ -715,7 +717,21 @@ TRUNCATED_CORE_EXPECTED_CASES: list[tuple[str, SeriesExprBuilder, str]] = [
 ]
 
 
-@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), TALIB_CASES)
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), CANDLE_CASES)
+def test_candle_scores_restart_after_a_missing_chunk(
+    name: str, expr_builder: SeriesExprBuilder, expected_name: str
+) -> None:
+    df = load_ohlcv("TSLA")
+    expected = load_expected(expected_name, "TSLA")
+    prices = pl.concat([df, df.clear(1), df], rechunk=False)
+
+    scores = prices.select(expr_builder().alias(name)).to_series()
+
+    assert scores.dtype == pl.Int16
+    assert scores.to_list() == [*expected, None, *expected]
+
+
+@pytest.mark.parametrize(("name", "expr_builder", "expected_name"), REFERENCE_CASES)
 def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     name: str, expr_builder: SeriesExprBuilder, expected_name: str
 ) -> None:
@@ -728,9 +744,6 @@ def test_indicator_keeps_warmup_and_recovers_after_a_missing_chunk(
     scores = prices.select(expr_builder().alias(name)).to_series()
 
     assert len(scores) == prices.height
-    if name.startswith("cdl"):
-        assert scores.dtype == pl.Int8
-        assert scores.slice(first + 2).to_list() == expected
     assert_values_close(scores.head(first + 1).to_list(), expected[: first + 1])
     assert scores[first + 1] is None
     assert scores[-1] is not None
@@ -789,10 +802,13 @@ def test_indicator_matches_truncated_core_expected(
     assert_values_close(result.to_list(), expected)
 
 
-def test_single_input_integer_columns_are_cast_to_float() -> None:
+@pytest.mark.parametrize("dtype", [pl.Int8, pl.Int16, pl.Int64])
+def test_single_input_integer_columns_are_cast_to_float(
+    dtype: type[pl.DataType],
+) -> None:
     """Cast integer single-input columns to float before indicator evaluation."""
     # given
-    df = pl.DataFrame({"close": [1, 2, 3, 4, 5]})
+    df = pl.DataFrame({"close": [1, 2, 3, 4, 5]}, schema={"close": dtype})
 
     # when
     result = df.select(ta.sma(pl.col("close"), period=2).alias("sma")).get_column("sma")
@@ -1186,19 +1202,19 @@ def test_candles_distinguish_warmup_gaps_and_neutral_scores(gap: float | None) -
     close[26] = 7.0
     df = pl.DataFrame({"o": [5.0] * n, "h": [10.0] * n, "l": [0.0] * n, "c": close})
     result = df.select(ta.cdldoji("o", "h", "l", "c")).to_series()
-    assert result.dtype == pl.Int8
+    assert result.dtype == pl.Int16
     assert result.to_list() == (
         [None] * 10 + [100] * 5 + [None] * 11 + [0] + [100] * 13
     )
 
 
-def test_engulfing_preserves_signed_int8_scores_in_lazy_queries() -> None:
+def test_engulfing_preserves_signed_int16_scores_in_lazy_queries() -> None:
     df = pl.DataFrame({"o": [4, 5, 4, 6, 2, 8, 1], "c": [4, 4, 6, 3, 7, 1, 8]})
     expr = ta.cdlengulfing("o", pl.lit(8), pl.lit(1), "c").alias("score")
     query = df.lazy().select(expr)
-    assert query.collect_schema()["score"] == pl.Int8
+    assert query.collect_schema()["score"] == pl.Int16
     scores = cast(pl.DataFrame, query.collect())["score"]
-    assert scores.dtype == pl.Int8
+    assert scores.dtype == pl.Int16
     assert scores.to_list() == [None, None, 80, -80, 100, -100, 0]
 
 
@@ -1217,9 +1233,19 @@ def test_candle_patterns_selects_all_named_scores(symbol: str) -> None:
     scores = load_ohlcv(symbol).select(
         ta.candle_patterns("open", "high", "low", "close")
     )
-    assert scores.dtypes == [pl.Int8] * 30
+    assert scores.dtypes == [pl.Int16] * 30
     for name in scores.columns:
         assert scores[name].to_list() == load_expected(name, symbol)
+
+
+def test_candle_patterns_sum_preserves_overlapping_signals() -> None:
+    frame = pl.DataFrame(
+        {"o": [5.0] * 20, "h": [10.0] * 20, "l": [0.0] * 20, "c": [5.0] * 20}
+    )
+    scores = frame.select(ta.candle_patterns("o", "h", "l", "c"))
+    total = scores.select(pl.sum_horizontal(pl.all(), ignore_nulls=False)).to_series()
+    assert total[0] is None
+    assert total[-1] == 300
 
 
 def test_candle_patterns_keeps_selections_independent() -> None:
