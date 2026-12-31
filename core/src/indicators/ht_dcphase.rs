@@ -3,7 +3,7 @@ use super::{ht_cycle::cycle, study::Line};
 /// Dominant cycle phase in degrees.
 pub fn ht_dcphase(data: &[Option<f64>]) -> Line {
     let mut out = vec![None; data.len()];
-    cycle(data, true, false, |i, angle, _, _| out[i] = Some(angle));
+    cycle::<true, false>(data, |i, angle, _, _| out[i] = Some(angle));
     out
 }
 

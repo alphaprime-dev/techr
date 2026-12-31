@@ -3,7 +3,7 @@ use super::{ht_cycle::cycle, study::Line};
 /// Instantaneous trendline over the dominant cycle.
 pub fn ht_trendline(data: &[Option<f64>]) -> Line {
     let mut out = vec![None; data.len()];
-    cycle(data, false, true, |i, _, line, _| out[i] = Some(line));
+    cycle::<false, true>(data, |i, _, line, _| out[i] = Some(line));
     out
 }
 

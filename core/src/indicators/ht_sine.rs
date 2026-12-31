@@ -4,7 +4,7 @@ use super::{ht_cycle::cycle, study::Line};
 pub fn ht_sine(data: &[Option<f64>]) -> (Line, Line) {
     let mut a = vec![None; data.len()];
     let mut b = a.clone();
-    cycle(data, true, false, |i, angle, _, _| {
+    cycle::<true, false>(data, |i, angle, _, _| {
         a[i] = Some(angle.to_radians().sin());
         b[i] = Some((angle + 45.).to_radians().sin());
     });

@@ -3,7 +3,7 @@ use super::{ht_cycle::cycle, study::Line};
 /// One in trending markets and zero during cyclic movement.
 pub fn ht_trendmode(data: &[Option<f64>]) -> Line {
     let mut out = vec![None; data.len()];
-    cycle(data, true, true, |i, _, _, mode| out[i] = Some(mode));
+    cycle::<true, true>(data, |i, _, _, mode| out[i] = Some(mode));
     out
 }
 

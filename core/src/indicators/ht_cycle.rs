@@ -2,15 +2,13 @@ use super::mama::hilbert;
 use crate::utils::for_each_finite_run;
 use std::f64::consts::TAU;
 
-#[inline]
-pub(super) fn cycle(
+#[inline(always)]
+pub(super) fn cycle<const PHASE: bool, const TREND: bool>(
     data: &[Option<f64>],
-    phase: bool,
-    trend: bool,
     mut emit: impl FnMut(usize, f64, f64, f64),
 ) {
     for_each_finite_run(data, 64, |start, x| {
-        let waves = phase.then(harmonics);
+        let waves = PHASE.then(harmonics);
         let mut prices = [0.; 100];
         let mut lines = [0.; 3];
         let (mut angle, mut length, mut days, mut delta) = (0., 0., 0., 0.);
@@ -43,7 +41,7 @@ pub(super) fn cycle(
                 }
             }
             let mut line = 0.;
-            if trend {
+            if TREND {
                 let avg = if n == 0 {
                     0.
                 } else {
@@ -53,7 +51,7 @@ pub(super) fn cycle(
                 lines = [avg, lines[0], lines[1]];
             }
             let mut mode = 0.;
-            if trend && phase {
+            if TREND && PHASE {
                 let diff = angle.to_radians().sin() - (angle + 45.).to_radians().sin();
                 let cross = (diff > 0. && delta <= 0.) || (diff < 0. && delta >= 0.);
                 delta = diff;
