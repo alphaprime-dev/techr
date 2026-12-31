@@ -1,3 +1,4 @@
+use super::Series;
 use crate::indicators::ema::ema;
 
 pub fn ppo(
@@ -5,7 +6,7 @@ pub fn ppo(
     fast_period: usize,
     slow_period: usize,
     signal_period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     let ppo_line = ppo_line(data, fast_period, slow_period);
     let signal_line = ema(&ppo_line, signal_period);
     let histogram = ppo_line

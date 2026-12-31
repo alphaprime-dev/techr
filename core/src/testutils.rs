@@ -26,7 +26,8 @@ pub fn load_data_nullable(path: &str, field: &str) -> Vec<Option<f64>> {
 pub fn load_expected<T: serde::de::DeserializeOwned>(path: &str) -> Vec<T> {
     use std::fs;
 
-    let data = fs::read_to_string(path).expect(&format!("Unable to read test data file: {}", path));
+    let data = fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("Unable to read test data file {path}: {err}"));
     let res: Vec<T> = serde_json::from_str(&data).expect("Unable to parse test data");
     res
 }

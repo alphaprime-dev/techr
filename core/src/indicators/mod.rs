@@ -1,3 +1,5 @@
+type Series = Vec<Option<f64>>;
+
 mod ac;
 mod accbands;
 mod ad;
