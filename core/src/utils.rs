@@ -142,7 +142,7 @@ pub(crate) fn drop_term<I: Iterator<Item = f64>>(
     }
 }
 
-#[cold]
+#[inline]
 fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce() -> I) -> f64 {
     if !rest.is_finite() {
         return remaining().sum();

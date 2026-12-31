@@ -82,7 +82,7 @@ impl Regression {
                 let new = x[i] - base;
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
-                if crate::utils::needs_rebuild(base + sum / n, x[i - period])
+                if crate::utils::needs_rebuild(base * n + sum, x[i - period])
                     && (x[i].abs() < x[i - period].abs() || !sum.is_finite())
                 {
                     (base, sum, cov) = seed(i + 1 - period);
