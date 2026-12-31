@@ -146,6 +146,15 @@ mod tests {
     }
 
     #[test]
+    fn successive_drops_do_not_amplify_residuals() {
+        let x = [1e20, 1e16, 1e12, 1e8, 1e4, 1., 1., 1., 1.];
+        let (lines, _) = macdext_dense(&x, 2, MaType::Sma, 3, MaType::Sma, 2, MaType::Sma).unwrap();
+        for line in lines {
+            assert_eq!(line[8], 0.);
+        }
+    }
+
+    #[test]
     fn dense_swaps_periods_and_falls_back_on_missing_values() {
         let x = [1e20, 1., 1., 1., 1.];
         let dense = |x: &[f64]| macdext_dense(x, 3, MaType::Sma, 2, MaType::Sma, 1, MaType::Sma);

@@ -73,15 +73,13 @@ pub(crate) fn verified_chunks(
     Some(out)
 }
 
-// Recompute only when subtraction loses at least 16 bits of precision,
-// or when a previous overflow would otherwise poison subsequent windows.
+// Repeated drops can amplify even small errors. When the outgoing term
+// outweighs the remainder, recover from the window before the next drop.
 #[inline]
 pub(crate) fn needs_rebuild(rest: f64, old: f64) -> bool {
-    !(rest.abs() >= old.abs() * (1. / 65_536.) && rest.abs() <= f64::MAX)
+    (rest.abs() < old.abs()) | !rest.is_finite()
 }
 
-// Removing a dominant term can amplify rounding errors over successive drops.
-// Rebuild from the remaining terms when the outgoing value outweighs them.
 #[inline]
 pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
     sum: f64,
@@ -92,11 +90,7 @@ pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
     if empty {
         return 0.;
     }
-    let rest = sum - old;
-    if rest.abs() < old.abs() || !rest.is_finite() {
-        return recover(rest, old, remaining);
-    }
-    rest
+    drop_term(sum, old, remaining)
 }
 
 #[inline]
@@ -113,7 +107,7 @@ pub(crate) fn drop_term<I: Iterator<Item = f64>>(
     }
 }
 
-#[cold]
+#[inline]
 fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce() -> I) -> f64 {
     if !rest.is_finite() {
         return remaining().sum();
