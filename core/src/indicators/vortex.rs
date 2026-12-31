@@ -76,15 +76,50 @@ fn vortex_impl<T: WindowValue>(h: &[T], l: &[T], c: &[T], period: usize) -> (Vec
             tr -= t;
             pos -= p;
             neg -= n;
+            if crate::utils::needs_rebuild(tr, t)
+                | crate::utils::needs_rebuild(pos, p)
+                | crate::utils::needs_rebuild(neg, n)
+            {
+                (tr, pos, neg) = remaining_moves(&ring, index);
+            }
         }
     }
     (plus, minus)
+}
+
+#[cold]
+fn remaining_moves(ring: &[(f64, f64, f64)], index: usize) -> (f64, f64, f64) {
+    ring[index + 1..]
+        .iter()
+        .chain(&ring[..index])
+        .fold((0., 0., 0.), |(tr, pos, neg), &(t, p, n)| {
+            (tr + t, pos + p, neg + n)
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let h = [1., 1e20, 3., 4., 5., 6.];
+        let x = [1., 2., 3., 4., 5., 6.];
+        let ([plus, minus], _) = vortex_dense(&h, &x, &x, 2).unwrap();
+        assert_eq!(minus[3], 5e19);
+        assert_eq!(&minus[4..], &[1., 1.]);
+        assert_eq!(&plus[3..], &[1., 1., 1.]);
+        let (p, m) = vortex(&h.map(Some), &x.map(Some), &x.map(Some), 2);
+        assert_eq!(
+            &p[2..],
+            &plus[2..].iter().copied().map(Some).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            &m[2..],
+            &minus[2..].iter().copied().map(Some).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn matches_talib_on_daily_prices() {

@@ -2579,13 +2579,15 @@ struct MacdextKwargs {
     signal_ma_type: u8,
 }
 
-result_fields!(macdext_schema, macdext_series, macd, macdsignal, macdhist);
+result_fields!(macdext_schema, macdext_series,macdext_dense_series; macd, macdsignal, macdhist);
 
 #[polars_expr(output_type_func=macdext_schema)]
 fn macdext(inputs: &[Series], kwargs: MacdextKwargs) -> PolarsResult<Series> {
-    let column = broadcast_columns(inputs);
-    let result = core::macdext(
-        &column(&inputs[0])?,
+    let result = borrowed_indicator!(
+        inputs,
+        [close],
+        (core::macdext_dense, macdext_dense_series),
+        macdext,
         kwargs.fast_period as usize,
         core::MaType::from_code(kwargs.fast_ma_type)
             .ok_or_else(|| polars_err!(ComputeError: "invalid ma_type"))?,

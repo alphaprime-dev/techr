@@ -73,6 +73,13 @@ pub(crate) fn verified_chunks(
     Some(out)
 }
 
+// Recompute only when subtraction loses at least 16 bits of precision,
+// or when a previous overflow would otherwise poison subsequent windows.
+#[inline]
+pub(crate) fn needs_rebuild(rest: f64, old: f64) -> bool {
+    !(rest.abs() >= old.abs() * (1. / 65_536.) && rest.abs() <= f64::MAX)
+}
+
 // Removing a dominant term can amplify rounding errors over successive drops.
 // Rebuild from the remaining terms when the outgoing value outweighs them.
 #[inline]
@@ -86,22 +93,45 @@ pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
         return 0.;
     }
     let rest = sum - old;
-    let threshold = old.abs();
-    if rest.abs() < threshold {
-        let mut rebuilt = 0.;
-        let mut magnitude = 0.;
-        for value in remaining() {
-            // Opposing signed values can cancel on every bar (e.g. Qstick).
-            // Stop as soon as the outgoing value no longer dominates.
-            magnitude += value.abs();
-            if magnitude >= threshold {
-                return rest;
-            }
-            rebuilt += value;
-        }
-        return rebuilt;
+    if rest.abs() < old.abs() || !rest.is_finite() {
+        return recover(rest, old, remaining);
     }
     rest
+}
+
+#[inline]
+pub(crate) fn drop_term<I: Iterator<Item = f64>>(
+    sum: f64,
+    old: f64,
+    remaining: impl FnOnce() -> I,
+) -> f64 {
+    let rest = sum - old;
+    if needs_rebuild(rest, old) {
+        recover(rest, old, remaining)
+    } else {
+        rest
+    }
+}
+
+#[cold]
+fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce() -> I) -> f64 {
+    if !rest.is_finite() {
+        return remaining().sum();
+    }
+    let threshold = old.abs();
+
+    let mut rebuilt = 0.;
+    let mut magnitude = 0.;
+    for value in remaining() {
+        // Opposing signed values can cancel on every bar (e.g. Qstick).
+        // Stop as soon as the outgoing value no longer dominates.
+        magnitude += value.abs();
+        if magnitude >= threshold {
+            return rest;
+        }
+        rebuilt += value;
+    }
+    rebuilt
 }
 
 pub(crate) fn remaining_movement<T: Copy + Into<Option<f64>>>(

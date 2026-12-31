@@ -76,7 +76,9 @@ fn dosc_impl<T: WindowValue>(
             count += 1;
             if count >= signal {
                 result[i] = T::from(value - sum / signal as f64);
-                sum -= ring[pos];
+                sum = crate::utils::drop_term(sum, ring[pos], || {
+                    ring[pos + 1..].iter().chain(&ring[..pos]).copied()
+                });
             }
         }
     });

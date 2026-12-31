@@ -1,5 +1,18 @@
 use super::momentum::{runs, write_macd};
 use super::MaType;
+use crate::utils::{finite_window, WindowValue};
+
+type Lines<T> = (Vec<T>, Vec<T>, Vec<T>);
+
+fn simple(types: [MaType; 3]) -> bool {
+    types
+        .iter()
+        .all(|t| matches!(t, MaType::Sma | MaType::Default))
+}
+
+fn valid(fast: usize, slow: usize, signal: usize) -> bool {
+    fast.min(slow) >= 2 && signal != 0 && fast.max(slow).max(signal) <= 10000
+}
 
 /// MACD with independently selectable moving averages for both legs and signal.
 pub fn macdext(
@@ -10,9 +23,9 @@ pub fn macdext(
     slow_type: MaType,
     signal: usize,
     signal_type: MaType,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> Lines<Option<f64>> {
     let mut out = blank(c.len());
-    if fast.min(slow) < 2 || signal == 0 || fast.max(slow).max(signal) > 10000 {
+    if !valid(fast, slow, signal) {
         return out;
     }
     let (a, ma, b, mb) = if fast > slow {
@@ -22,10 +35,7 @@ pub fn macdext(
     };
     runs([c], |r| {
         let data = &c[r.clone()];
-        if [ma, mb, signal_type]
-            .iter()
-            .all(|t| matches!(t, MaType::Sma | MaType::Default))
-        {
+        if simple([ma, mb, signal_type]) {
             simple_macd(data, a, b, signal, &mut out, r.start);
             return;
         }
@@ -49,42 +59,72 @@ pub fn macdext(
     out
 }
 
-fn simple_macd(
-    data: &[Option<f64>],
+/// Return the three MACD lines and warm-up length for finite SMA inputs.
+/// Other smoothing modes and gaps use the nullable implementation.
+pub fn macdext_dense(
+    c: &[f64],
+    fast: usize,
+    fast_type: MaType,
+    slow: usize,
+    slow_type: MaType,
+    signal: usize,
+    signal_type: MaType,
+) -> Option<([Vec<f64>; 3], usize)> {
+    if !valid(fast, slow, signal) || !simple([fast_type, slow_type, signal_type]) {
+        return None;
+    }
+    let warmup = fast.max(slow) + signal - 2;
+    if !finite_window(&[c], warmup + 1) {
+        return None;
+    }
+    let mut out = (vec![0.; c.len()], vec![0.; c.len()], vec![0.; c.len()]);
+    simple_macd(c, fast.min(slow), fast.max(slow), signal, &mut out, 0);
+    Some(([out.0, out.1, out.2], warmup))
+}
+
+fn simple_macd<T: WindowValue>(
+    data: &[T],
     fast: usize,
     slow: usize,
     signal: usize,
-    out: &mut (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>),
+    out: &mut Lines<T>,
     offset: usize,
 ) {
     let warmup = slow + signal - 2;
     if data.len() <= warmup {
         return;
     }
-    let mut short = data[slow - fast..slow - 1].iter().flatten().sum::<f64>();
-    let mut long = data[..slow - 1].iter().flatten().sum::<f64>();
+    let price = |v: &T| (*v).into().unwrap();
+    let mut short = data[slow - fast..slow - 1].iter().map(price).sum::<f64>();
+    let mut long = data[..slow - 1].iter().map(price).sum::<f64>();
     let mut total = 0.;
     for i in slow - 1..data.len() {
-        let price = data[i].unwrap();
-        short += price;
-        long += price;
+        let current = price(&data[i]);
+        short += current;
+        long += current;
         let line = short / fast as f64 - long / slow as f64;
-        short -= data[i + 1 - fast].unwrap();
-        long -= data[i + 1 - slow].unwrap();
+        short = crate::utils::drop_term(short, data[i + 1 - fast].into().unwrap(), || {
+            data[i + 2 - fast..=i].iter().map(price)
+        });
+        long = crate::utils::drop_term(long, data[i + 1 - slow].into().unwrap(), || {
+            data[i + 2 - slow..=i].iter().map(price)
+        });
         total += line;
         let j = offset + i;
-        out.0[j] = Some(line);
+        out.0[j] = T::from(line);
         if i >= warmup {
             let avg = total / signal as f64;
-            out.1[j] = Some(avg);
-            out.2[j] = Some(line - avg);
-            total -= out.0[j + 1 - signal].unwrap();
+            out.1[j] = T::from(avg);
+            out.2[j] = T::from(line - avg);
+            total = crate::utils::drop_term(total, out.0[j + 1 - signal].into().unwrap(), || {
+                out.0[j + 2 - signal..=j].iter().map(price)
+            });
         }
     }
-    out.0[offset + slow - 1..offset + warmup].fill(None);
+    out.0[offset + slow - 1..offset + warmup].fill(T::default());
 }
 
-fn blank(n: usize) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+fn blank(n: usize) -> Lines<Option<f64>> {
     (vec![None; n], vec![None; n], vec![None; n])
 }
 
@@ -92,6 +132,30 @@ fn blank(n: usize) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [1e20, 1., 1., 1., 1., 1.].map(Some);
+        for signal in [1, 2] {
+            let (line, avg, hist) =
+                macdext(&x, 2, MaType::Sma, 3, MaType::Sma, signal, MaType::Sma);
+            for values in [line, avg, hist] {
+                assert!(values[2 + signal..].iter().all(|&v| v == Some(0.)));
+            }
+        }
+    }
+
+    #[test]
+    fn dense_swaps_periods_and_falls_back_on_missing_values() {
+        let x = [1e20, 1., 1., 1., 1.];
+        let dense = |x: &[f64]| macdext_dense(x, 3, MaType::Sma, 2, MaType::Sma, 1, MaType::Sma);
+        let (lines, warmup) = dense(&x).unwrap();
+        assert_eq!(warmup, 2);
+        for line in lines {
+            assert_eq!(line[3..], [0., 0.]);
+        }
+        assert!(dense(&[1., 2., f64::NAN]).is_none());
+    }
 
     #[test]
     fn matches_talib_on_daily_prices() {

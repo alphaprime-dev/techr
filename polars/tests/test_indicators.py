@@ -1423,3 +1423,19 @@ def test_sharpe_normalizes_numeric_options() -> None:
         ta.sharpe("price", annualization=True)
     expr = ta.sharpe("price", period=Count(20), annualization=Scalar(252.0))
     assert frame.select(expr).equals(frame.select(ta.sharpe("price")))
+
+
+def test_macdext_recovers_when_the_large_close_expires() -> None:
+    frame = pl.DataFrame({"c": [1e20, 1.0, 1.0, 1.0, 1.0]})
+    result = frame.select(
+        ta.macdext("c", fast_period=2, slow_period=3, signal_period=1).struct.unnest()
+    )
+    assert result.tail(2).rows() == [(0.0, 0.0, 0.0)] * 2
+
+
+def test_vortex_recovers_when_the_large_range_expires() -> None:
+    frame = pl.DataFrame(
+        {"h": [1.0, 1e20, 3.0, 4.0, 5.0, 6.0], "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}
+    )
+    result = frame.select(ta.vortex("h", "x", "x", period=2).struct.unnest())
+    assert result["minusvi"].tail(3).to_list() == [5e19, 1.0, 1.0]
