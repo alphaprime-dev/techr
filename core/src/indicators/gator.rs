@@ -26,8 +26,7 @@ impl FinitePrices<'_> {
         shifts: [usize; 3],
     ) -> Option<([Vec<f64>; 2], usize)> {
         let high = self.0;
-        let low = low.0;
-        if low.len() != high.len() {
+        if low.0.len() != high.len() {
             return None;
         }
         if !(periods.iter().all(|p| (1..=100000).contains(p))
@@ -51,7 +50,7 @@ impl FinitePrices<'_> {
         }
         let mut top = vec![0.; len_rows];
         let mut bottom = vec![0.; len_rows];
-        let [a, b, c, d] = averages(high, low, len - 1, ps, back);
+        let [a, b, c, d] = averages(self, low, len - 1, ps, back);
         for (j, ((u, v), (w, z))) in a.zip(b).zip(c.zip(d)).enumerate() {
             let i = len - 1 + j;
             top[i] = (u - v).abs();
@@ -80,8 +79,11 @@ mod tests {
 
     #[test]
     fn flat_midpoints() {
-        let x = [Some(3.); 17];
-        let (u, d) = gator(&x, &x, [13, 8, 5], [8, 5, 3]);
-        assert_eq!((u[15], d[15]), (Some(0.), Some(0.)));
+        for price in [3., 1e308] {
+            let x = [Some(price); 40];
+            let (u, d) = gator(&x, &x, [13, 8, 5], [8, 5, 3]);
+            assert_eq!(&u[15..], &[Some(0.); 25]);
+            assert_eq!(&d[15..], &[Some(0.); 25]);
+        }
     }
 }

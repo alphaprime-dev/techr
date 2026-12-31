@@ -1,5 +1,5 @@
 use super::{
-    study::{studies, Line},
+    study::{midpoint, studies, Line},
     FinitePrices,
 };
 use crate::utils::for_each_rolling_block;
@@ -67,7 +67,10 @@ impl FinitePrices<'_> {
         });
         let mut diff = Vec::with_capacity(len_rows - stage);
         let initial = &close[stage + 1 - kc..stage];
-        let mut sum = initial.iter().sum::<f64>();
+        // A power of two leaves room for the entire window without rounding normal prices.
+        let scale = 2. * kc.next_power_of_two() as f64;
+        let scaled = |v: &f64| *v * scale.recip();
+        let mut sum = initial.iter().map(scaled).sum::<f64>();
         // A constant window has an exact center even if repeated addition rounded the sum.
         let mut flat = initial
             .iter()
@@ -87,12 +90,16 @@ impl FinitePrices<'_> {
                 }
                 tr += range(i);
                 let c = close[i];
-                sum += c;
+                sum += scaled(&c);
                 flat = if c == close[i - 1] { flat + 1 } else { 1 };
-                let center = if flat >= kc { c } else { sum / kc as f64 };
-                diff.push(c - ((h + l) / 2. + center) / 2.);
-                sum = crate::utils::drop_term(sum, close[i + 1 - kc], || {
-                    close[i + 2 - kc..=i].iter().copied()
+                let center = if flat >= kc {
+                    c
+                } else {
+                    sum / kc as f64 * scale
+                };
+                diff.push(c - midpoint(midpoint(h, l), center));
+                sum = crate::utils::drop_term(sum, scaled(&close[i + 1 - kc]), || {
+                    close[i + 2 - kc..=i].iter().map(scaled)
                 });
                 if i < first {
                     return;
@@ -235,12 +242,27 @@ mod tests {
     }
 
     #[test]
+    fn large_flat_prices_have_zero_momentum() {
+        let x = [Some(1e308); 40];
+        let (momentum, _) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);
+        assert_eq!(momentum[39], Some(0.));
+    }
+
+    #[test]
+    fn two_bar_momentum_survives_extreme_price_reversals() {
+        let x = [1., 1., 1., -f64::MAX, f64::MAX, 1.].map(Some);
+        let (momentum, _) = sqzmom(&x, &x, &x, 2, 2., 2, [2., 1.5, 1.]);
+        assert_eq!(momentum[4], Some(f64::MAX));
+        assert_eq!(momentum[5], Some(-f64::MAX / 2.));
+    }
+
+    #[test]
     fn sqzmom_overflow_preserves_prior_momentum_and_squeeze_level() {
-        let x = [1., 1., 1., f64::MAX, f64::MAX].map(Some);
-        let (momentum, squeeze) = sqzmom(&x, &x, &x, 2, 2., 2, [2., 1.5, 1.]);
-        assert_eq!(momentum[2], Some(0.));
-        assert_eq!(momentum[4], None);
-        assert_eq!(squeeze[2], Some(0.));
+        let x = [1., 1., 1., 1., 1., -f64::MAX, -f64::MAX, f64::MAX].map(Some);
+        let (momentum, squeeze) = sqzmom(&x, &x, &x, 2, 2., 3, [2., 1.5, 1.]);
+        assert_eq!(momentum[4], Some(0.));
+        assert_eq!(momentum[7], None);
         assert_eq!(squeeze[4], Some(0.));
+        assert_eq!(squeeze[7], Some(0.));
     }
 }

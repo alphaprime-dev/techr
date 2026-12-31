@@ -25,6 +25,13 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn large_constant_prices_keep_the_filter_stable() {
+        for value in swak_butter(&[Some(f64::MAX); 64], 20) {
+            assert!((value.unwrap() / f64::MAX - 1.).abs() < 1e-14);
+        }
+    }
+
+    #[test]
     fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {
             let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");

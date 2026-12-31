@@ -13,6 +13,14 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn large_flat_prices_keep_a_finite_trendline() {
+        let prices = [Some(1e308); 80];
+        for value in &ht_trendline(&prices)[63..] {
+            assert!((value.unwrap() / 1e308 - 1.).abs() < 1e-14);
+        }
+    }
+
+    #[test]
     fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {
             let c = load_data_nullable(&format!("../data/{symbol}.json"), "c");

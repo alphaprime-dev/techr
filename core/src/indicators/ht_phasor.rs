@@ -1,5 +1,5 @@
 use super::{
-    mama::hilbert,
+    mama::{hilbert, with_hilbert_prices},
     study::{studies, Line},
     FinitePrices,
 };
@@ -18,9 +18,13 @@ impl FinitePrices<'_> {
         }
         let mut inphase = vec![0.; self.0.len()];
         let mut quadrature = vec![0.; self.0.len()];
-        hilbert(self.0, 12, |i, _, u, v, _| {
-            inphase[i] = u;
-            quadrature[i] = v;
+        with_hilbert_prices(self, 32, |x, first, scale| {
+            hilbert(x, 12, |i, _, u, v, _| {
+                if i >= first {
+                    inphase[i] = u * scale;
+                    quadrature[i] = v * scale;
+                }
+            });
         });
         Some(([inphase, quadrature], 32))
     }
@@ -30,6 +34,17 @@ impl FinitePrices<'_> {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn large_prices_preserve_the_cycle() {
+        let x: [_; 80] = std::array::from_fn(|i| Some(0.7 + (i as f64 * 0.6).sin() * 0.2));
+        let scale = 2_f64.powi(1023);
+        let large = x.map(|v| v.map(|price| price * scale));
+        let (a, b) = ht_phasor(&x);
+        let (u, v) = ht_phasor(&large);
+        assert_eq!(u[79], a[79].map(|price| price * scale));
+        assert_eq!(v[79], b[79].map(|price| price * scale));
+    }
 
     #[test]
     fn matches_expected_market_values() {

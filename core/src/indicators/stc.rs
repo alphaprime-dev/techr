@@ -34,14 +34,16 @@ impl FinitePrices<'_> {
             return None;
         }
         let mut out = vec![0.; len_rows];
-        let x = data;
-        let mut a = x[slow - fast..slow].iter().sum::<f64>() / fast as f64;
-        let mut b = x[..slow].iter().sum::<f64>() / slow as f64;
+        // The stochastic ratios are invariant under a common power-of-two scale.
+        let scale = 0.25 / slow.next_power_of_two() as f64;
+        let scaled = |v: &f64| v * scale;
+        let mut a = data[slow - fast..slow].iter().map(scaled).sum::<f64>() / fast as f64;
+        let mut b = data[..slow].iter().map(scaled).sum::<f64>() / slow as f64;
         let mut line = Vec::with_capacity(len_rows - slow + 1);
         line.push(a - b);
         let f = decay(fast);
         let s = decay(slow);
-        for &v in &x[slow..] {
+        for v in data[slow..].iter().map(scaled) {
             a = f.mul_add(a, (1. - f) * v);
             b = s.mul_add(b, (1. - s) * v);
             line.push(a - b);
@@ -82,6 +84,13 @@ fn stochastic(data: &[f64], cycle: usize) -> Vec<f64> {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn changing_price_units_preserves_the_oscillator() {
+        let x: [_; 80] = std::array::from_fn(|i| Some(0.7 + (i as f64 * 0.6).sin() * 0.2));
+        let large = x.map(|v| v.map(|price| price * 2_f64.powi(1023)));
+        assert_eq!(stc(&large, 23, 50, 10), stc(&x, 23, 50, 10));
+    }
 
     #[test]
     fn matches_expected_market_values() {

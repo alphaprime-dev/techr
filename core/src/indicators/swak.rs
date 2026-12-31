@@ -34,14 +34,21 @@ pub(super) fn filter<T: WindowValue>(
             continue;
         };
 
-        let v = (*first).into().unwrap();
+        // Leave room for the four weighted prices in a two-pole filter.
+        let v = (*first).into().unwrap() * 0.125;
         let init = if low { v } else { 0. };
         let (mut p, mut q, mut y, mut z) = (v, v, init, init);
         for &v in run {
-            let v = v.into().unwrap();
+            let v = v.into().unwrap() * 0.125;
             let next = a.mul_add(y, b.mul_add(z, input(v, p, q)));
             (p, q, y, z) = (v, p, next, y);
-            out.push(T::from(next));
+            let value = next * 8.;
+            // Low-pass outputs cannot exceed the input range except by rounding.
+            out.push(T::from(if low {
+                value.clamp(f64::MIN, f64::MAX)
+            } else {
+                value
+            }));
         }
     }
     out

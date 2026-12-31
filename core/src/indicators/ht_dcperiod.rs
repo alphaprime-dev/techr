@@ -1,5 +1,5 @@
 use super::{
-    mama::hilbert,
+    mama::{hilbert, with_hilbert_prices},
     study::{studies, Line},
     FinitePrices,
 };
@@ -17,10 +17,14 @@ impl FinitePrices<'_> {
             return None;
         }
         let mut out = vec![0.; self.0.len()];
-        let mut length = 0.;
-        hilbert(self.0, 12, |i, _, _, _, p| {
-            length = 0.67_f64.mul_add(length, 0.33 * p);
-            out[i] = length;
+        with_hilbert_prices(self, 32, |x, first, _| {
+            let mut length = 0.;
+            hilbert(x, 12, |i, _, _, _, p| {
+                length = 0.67_f64.mul_add(length, 0.33 * p);
+                if i >= first {
+                    out[i] = length;
+                }
+            });
         });
         Some(([out], 32))
     }
@@ -30,6 +34,14 @@ impl FinitePrices<'_> {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn large_prices_preserve_the_cycle() {
+        let x: [_; 80] = std::array::from_fn(|i| Some(0.7 + (i as f64 * 0.6).sin() * 0.2));
+        let scale = 2_f64.powi(1023);
+        let large = x.map(|v| v.map(|price| price * scale));
+        assert_eq!(ht_dcperiod(&large), ht_dcperiod(&x));
+    }
 
     #[test]
     fn matches_expected_market_values() {

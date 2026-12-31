@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 import polars as pl
 import pytest
@@ -75,20 +76,16 @@ def test_sqzmom_flat_decimal_after_gap() -> None:
 
 
 def test_sqzmom_overflow_keeps_prior_values() -> None:
-    df = pl.DataFrame(
-        {"x": [1.0, 1.0, 1.0, 1.7976931348623157e308, 1.7976931348623157e308]}
-    )
-    result = df.select(
-        ta.sqzmom("x", "x", "x", bb_period=2, kc_period=2).struct.unnest()
-    )
-    assert result["momentum"][2] == 0.0
-    assert result["momentum"][4] is None
-    assert result["squeeze"][2] == 0.0
+    limit = sys.float_info.max
+    df = pl.DataFrame({"x": [1.0] * 5 + [-limit, -limit, limit]})
+    expr = ta.sqzmom("x", "x", "x", bb_period=2, kc_period=3).struct.unnest()
+    result = df.select(expr)
+    assert result["momentum"][4] == 0.0
+    assert result["momentum"][7] is None
     assert result["squeeze"][4] == 0.0
+    assert result["squeeze"][7] == 0.0
     split = pl.concat([df, df.clear(1), df], rechunk=False)
-    recovered = split.select(
-        ta.sqzmom("x", "x", "x", bb_period=2, kc_period=2).struct.unnest()
-    )
+    recovered = split.select(expr)
     assert recovered.tail(df.height).equals(result)
 
 
@@ -136,10 +133,12 @@ def test_zigzag_normalizes_numeric_options() -> None:
     class Scalar(float):
         pass
 
-    frame = pl.DataFrame({"price": [float(i) for i in range(1, 41)]})
+    frame = pl.DataFrame({"price": [100.0, 110.0, 108.0, 113.0]})
     with pytest.raises(ValueError):
         ta.zigzag("price", "price", sensitivity=True)
     expr = ta.zigzag(
-        "price", "price", sensitivity=Scalar(5.0), min_trend_length=Count(1)
+        "price", "price", sensitivity=Scalar(12.0), min_trend_length=Count(2)
     )
-    assert frame.select(expr).equals(frame.select(ta.zigzag("price", "price")))
+    result = frame.select(expr.struct.unnest())
+    assert result.row(1) == (None, None, None)
+    assert result.row(2) == (100.0, -1.0, 0.0)

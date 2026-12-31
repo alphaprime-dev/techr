@@ -51,7 +51,8 @@ pub(super) fn studies<const N: usize, const M: usize>(
             }
         }
         if i > start {
-            if let Some((values, warmup)) = compute(start, cols.each_ref().map(|x| FinitePrices(x)))
+            if let Some((values, warmup)) =
+                compute(start, cols.each_ref().map(|x| FinitePrices::from_finite(x)))
             {
                 for (dst, src) in out.iter_mut().zip(values) {
                     dst.resize(start + warmup, None);
@@ -68,6 +69,18 @@ pub(super) fn studies<const N: usize, const M: usize>(
         col.resize(len, None);
     }
     out
+}
+
+// Both prices are finite. Halve first only when the sum would overflow,
+// preserving subnormal prices on the common path.
+#[inline]
+pub(super) fn midpoint(a: f64, b: f64) -> f64 {
+    let sum = a + b;
+    if sum.abs() <= f64::MAX {
+        sum * 0.5
+    } else {
+        a * 0.5 + b * 0.5
+    }
 }
 
 pub(super) fn decay(n: usize) -> f64 {

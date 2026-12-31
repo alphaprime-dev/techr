@@ -1,5 +1,5 @@
 use super::{
-    study::{studies, Line},
+    study::{midpoint, studies, Line},
     FinitePrices,
 };
 use crate::utils::for_each_rolling_block;
@@ -41,7 +41,16 @@ impl FinitePrices<'_> {
                     if i < period {
                         return;
                     }
-                    let (a, b, r) = (h - l, ph - pl, h.max(ph) - l.min(pl));
+                    // The ratio is unchanged by a common scale, even when
+                    // the sum of the two half-window ranges exceeds f64::MAX.
+                    let ranges =
+                        |h: f64, l: f64, ph: f64, pl: f64| (h - l, ph - pl, h.max(ph) - l.min(pl));
+                    let (a, b, r) = ranges(h, l, ph, pl);
+                    let (a, b, r) = if (a + b).is_finite() {
+                        (a, b, r)
+                    } else {
+                        ranges(h * 0.125, l * 0.125, ph * 0.125, pl * 0.125)
+                    };
                     dst[i - period] = if a > 0. && b > 0. && a + b > r {
                         (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp()
                     } else {
@@ -62,10 +71,10 @@ impl FinitePrices<'_> {
         }
         #[cfg(not(feature = "parallel"))]
         coefficients(0, &mut out[period..]);
-        let mut avg = (high[period - 1] + low[period - 1]) / 2.;
+        let mut avg = midpoint(high[period - 1], low[period - 1]);
         for i in period..len_rows {
             let alpha = out[i];
-            let price = (high[i] + low[i]) / 2.;
+            let price = midpoint(high[i], low[i]);
             avg = if alpha == 1. {
                 price
             } else {
@@ -94,9 +103,18 @@ mod tests {
     }
 
     #[test]
+    fn large_half_window_ranges_preserve_smoothing() {
+        let high = [1., 1.2, 1.5].map(Some);
+        let large = high.map(|v| v.map(|price| price * 1e308));
+        let low = [Some(0.); 3];
+        let expected = frama(&high, &low, 2)[2].unwrap();
+        assert!((frama(&large, &low, 2)[2].unwrap() / 1e308 - expected).abs() < 1e-14);
+    }
+
+    #[test]
     fn flat_midpoints() {
-        let x = [Some(3.); 17];
-        assert_eq!(frama(&x, &x, 16)[16], Some(3.));
+        let x = [Some(1e308); 17];
+        assert_eq!(frama(&x, &x, 16)[16], Some(1e308));
         assert_eq!(frama(&x, &x, 3), [None; 17]);
     }
 

@@ -49,6 +49,14 @@ impl Regression {
     }
 
     pub(super) fn compute<O: From<f64> + Send>(self, x: &[f64], period: usize, out: &mut [O]) {
+        // Two points define the line exactly, even if their difference overflows.
+        if period == 2 && matches!(self, Self::Value | Self::Intercept) {
+            let offset = usize::from(matches!(self, Self::Value));
+            for (dst, &v) in out.iter_mut().zip(&x[offset..]) {
+                *dst = O::from(v);
+            }
+            return;
+        }
         let project = |mean: f64, slope: f64, mid: f64| match self {
             Self::Value => mean + slope * mid,
             Self::Slope => slope,
@@ -60,6 +68,8 @@ impl Regression {
         let mid = (n - 1.0) / 2.0;
         let scale = 12.0 / (n * (n * n - 1.0));
         let block_size = regression_block_size(period);
+        // Scale both sides of the dominance check by the same power of two.
+        let magnitude_scale = 0.5 / period.next_power_of_two() as f64;
 
         // Each block starts at the same recentering point as the serial scan.
         let compute_block = |(block, rows): (usize, &mut [O])| {
@@ -68,7 +78,7 @@ impl Regression {
                 let base = x[start];
                 let (mut sum, mut cov, mut magnitude) = (0.0, 0.0, 0.0);
                 for (j, &v) in x[start..start + period].iter().enumerate() {
-                    magnitude += v.abs();
+                    magnitude += v.abs() * magnitude_scale;
                     sum += v - base;
                     cov += (j as f64 - mid) * (v - base);
                 }
@@ -84,8 +94,9 @@ impl Regression {
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
                 // Opposite signs can cancel on every bar without any dominant price.
-                magnitude += x[i].abs() - x[i - period].abs();
-                if crate::utils::needs_rebuild(magnitude, x[i - period]) || !sum.is_finite() {
+                let expired = x[i - period].abs() * magnitude_scale;
+                magnitude += x[i].abs() * magnitude_scale - expired;
+                if crate::utils::needs_rebuild(magnitude, expired) || !sum.is_finite() {
                     (base, sum, cov, magnitude) = seed(i + 1 - period);
                 }
                 *row = O::from(project(base + sum / n, cov * scale, mid));

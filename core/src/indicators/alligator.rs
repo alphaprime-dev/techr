@@ -1,5 +1,5 @@
 use super::{
-    study::{studies, Line},
+    study::{midpoint, studies, Line},
     FinitePrices,
 };
 
@@ -17,8 +17,7 @@ impl FinitePrices<'_> {
     /// Return the dense outputs and common warm-up length for [`alligator`].
     pub fn alligator(&self, low: &Self, periods: [usize; 3]) -> Option<([Vec<f64>; 3], usize)> {
         let high = self.0;
-        let low = low.0;
-        if low.len() != high.len() {
+        if low.0.len() != high.len() {
             return None;
         }
         if !(periods.iter().all(|p| (1..=100000).contains(p))) {
@@ -32,7 +31,7 @@ impl FinitePrices<'_> {
         let mut jaw = vec![0.; len_rows];
         let mut teeth = vec![0.; len_rows];
         let mut lips = vec![0.; len_rows];
-        let [a, b, c] = averages(high, low, len - 1, periods, [0; 3]);
+        let [a, b, c] = averages(self, low, len - 1, periods, [0; 3]);
         for (j, ((u, v), w)) in a.zip(b).zip(c).enumerate() {
             let i = len - 1 + j;
             jaw[i] = u;
@@ -44,22 +43,29 @@ impl FinitePrices<'_> {
 }
 
 pub(super) fn averages<'a, const N: usize>(
-    high: &'a [f64],
-    low: &'a [f64],
+    high: &FinitePrices<'a>,
+    low: &FinitePrices<'a>,
     first: usize,
     periods: [usize; N],
     lags: [usize; N],
 ) -> [impl Iterator<Item = f64> + 'a; N] {
+    let large = high.has_large_prices() || low.has_large_prices();
+    let (high, low) = (high.0, low.0);
     std::array::from_fn(|k| {
         let n = periods[k];
         let i = first - lags[k];
-        let mid = move |i: usize| (high[i] + low[i]) * 0.5;
-        let mut avg = (i + 1 - n..=i).map(mid).sum::<f64>() / n as f64;
+        let seed = (i + 1 - n..=i).map(|j| midpoint(high[j], low[j]));
+        let mut avg = seed.clone().sum::<f64>() / n as f64;
+        if !avg.is_finite() {
+            let scale = seed.clone().map(f64::abs).fold(0., f64::max);
+            avg = seed.map(|v| v / scale).sum::<f64>() / n as f64 * scale;
+        }
         let beta = (n - 1) as f64 / n as f64;
         let end = high.len() - lags[k];
         std::iter::once(avg).chain(high[i + 1..end].iter().zip(&low[i + 1..end]).map(
             move |(&h, &l)| {
-                avg = beta.mul_add(avg, (1. - beta) * ((h + l) * 0.5));
+                let price = if large { midpoint(h, l) } else { (h + l) * 0.5 };
+                avg = beta.mul_add(avg, (1. - beta) * price);
                 avg
             },
         ))
@@ -70,6 +76,15 @@ pub(super) fn averages<'a, const N: usize>(
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn a_large_midpoint_does_not_poison_later_bars() {
+        let x = [1e308, 1., f64::from_bits(1), 3.].map(Some);
+        let (jaw, teeth, lips) = alligator(&x, &x, [1; 3]);
+        for line in [jaw, teeth, lips] {
+            assert_eq!(line, x);
+        }
+    }
 
     #[test]
     fn matches_expected_market_values() {

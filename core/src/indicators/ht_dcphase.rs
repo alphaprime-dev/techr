@@ -12,6 +12,13 @@ mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn decimal_plateau_uses_the_paired_harmonics() {
+        let prices = [Some(50000.1); 69];
+        assert!((ht_dcphase(&prices)[68].unwrap() - 275.46544851437005).abs() < 1e-9);
+    }
+
     #[test]
     fn matches_expected_market_values() {
         for symbol in ["TSLA", "005930"] {

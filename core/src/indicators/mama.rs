@@ -13,10 +13,15 @@ pub fn mama(
         return (main, following);
     }
     for_each_finite_run(data, 33, |offset, x| {
-        run(x, fast_limit, slow_limit, |i, m, f| {
-            main[offset + i] = Some(m);
-            following[offset + i] = Some(f);
-        });
+        run(
+            &super::FinitePrices::from_finite(x),
+            fast_limit,
+            slow_limit,
+            |i, m, f| {
+                main[offset + i] = Some(m);
+                following[offset + i] = Some(f);
+            },
+        );
     });
     (main, following)
 }
@@ -28,37 +33,66 @@ impl super::FinitePrices<'_> {
             return None;
         }
         let mut out = vec![0.; self.0.len()];
-        run(self.0, fast, slow, |i, m, f| {
+        run(self, fast, slow, |i, m, f| {
             out[i] = if following { f } else { m }
         });
         Some((out, 32))
     }
 }
 
-fn run(x: &[f64], fast_limit: f64, slow_limit: f64, mut emit: impl FnMut(usize, f64, f64)) {
-    let (mut phase, mut mama, mut fama) = (0.0, 0.0, 0.0);
-    hilbert(x, 12, |i, _, in_phase, quadrature, _| {
-        let angle = if in_phase == 0.0 {
-            0.0
-        } else {
-            (quadrature / in_phase).atan().to_degrees()
-        };
-        let delta = (phase - angle).max(1.0);
-        phase = angle;
-        let alpha = if delta == 1.0 {
-            fast_limit
-        } else {
-            (fast_limit / delta).max(slow_limit)
-        };
-        mama = alpha.mul_add(x[i], (1.0 - alpha) * mama);
-        fama = (0.5 * alpha).mul_add(mama, (1.0 - 0.5 * alpha) * fama);
-        if i >= 32 {
-            emit(i, mama, fama);
-        }
+fn run(
+    x: &super::FinitePrices,
+    fast_limit: f64,
+    slow_limit: f64,
+    mut emit: impl FnMut(usize, f64, f64),
+) {
+    with_hilbert_prices(x, 32, |x, first, scale| {
+        let (mut phase, mut mama, mut fama) = (0.0, 0.0, 0.0);
+        hilbert(x, 12, |i, _, in_phase, quadrature, _| {
+            let angle = if in_phase == 0.0 {
+                0.0
+            } else {
+                (quadrature / in_phase).atan().to_degrees()
+            };
+            let delta = (phase - angle).max(1.0);
+            phase = angle;
+            let alpha = if delta == 1.0 {
+                fast_limit
+            } else {
+                (fast_limit / delta).max(slow_limit)
+            };
+            mama = alpha.mul_add(x[i], (1.0 - alpha) * mama);
+            fama = (0.5 * alpha).mul_add(mama, (1.0 - 0.5 * alpha) * fama);
+            if i >= first {
+                emit(i, mama * scale, fama * scale);
+            }
+        });
     });
 }
 
-#[inline]
+// Large prices can overflow Hilbert products. Keep the unscaled prefix so a
+// future spike cannot change earlier signals through underflow.
+#[inline(always)]
+pub(super) fn with_hilbert_prices(
+    prices: &super::FinitePrices,
+    warmup: usize,
+    mut scan: impl FnMut(&[f64], usize, f64),
+) {
+    let x = prices.0;
+    if prices.has_large_prices() {
+        let i = x.iter().position(|v| v.abs() > super::LARGE_PRICE).unwrap();
+        if i > warmup {
+            scan(&x[..i], warmup, 1.);
+        }
+        let scale = 2_f64.powi(544);
+        let scaled: Vec<_> = x.iter().map(|v| v / scale).collect();
+        scan(&scaled, i.max(warmup), scale);
+    } else {
+        scan(x, warmup, 1.);
+    }
+}
+
+#[inline(always)]
 pub(super) fn hilbert(x: &[f64], start: usize, mut emit: impl FnMut(usize, f64, f64, f64, f64)) {
     let mut sum = x[0] + x[1] + x[2];
     let mut weighted = x[0] + 2.0 * x[1] + 3.0 * x[2];

@@ -51,12 +51,15 @@ impl FinitePrices<'_> {
         if len_rows < first + signal {
             return None;
         }
+        // Scale before summing the three prices and seeding the channel.
+        // The common factor cancels in the channel index.
+        let scale = 0.25 / channel.next_power_of_two() as f64;
         let mut a = vec![0.; len_rows];
         let mut b = vec![0.; len_rows];
         let (mut esa, mut dev, mut wave, mut sum, mut prev) = (0., 0., 0., 0., 0.);
         for i in 0..len_rows {
             let (h, l, c) = (high[i], low[i], close[i]);
-            let price = (h + l + c) / 3.;
+            let price = (h * scale + l * scale + c * scale) / 3.;
             let last = esa;
             if i < channel - 1 {
                 esa += price;
@@ -115,6 +118,16 @@ impl FinitePrices<'_> {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn changing_price_units_preserves_the_oscillator() {
+        let x: [_; 80] = std::array::from_fn(|i| Some(0.7 + (i as f64 * 0.6).sin() * 0.2));
+        let large = x.map(|v| v.map(|price| price * 2_f64.powi(1023)));
+        assert_eq!(
+            wavetrend(&large, &large, &large, 10, 21, 4),
+            wavetrend(&x, &x, &x, 10, 21, 4)
+        );
+    }
 
     #[test]
     fn matches_expected_market_values() {

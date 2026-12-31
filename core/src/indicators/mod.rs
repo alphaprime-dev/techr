@@ -347,14 +347,36 @@ pub use zigzag::*;
 pub use zlema::*;
 
 /// A gap-free price slice. Filter methods return values and the number of leading slots to mask.
-pub struct FinitePrices<'a>(&'a [f64]);
+pub struct FinitePrices<'a>(&'a [f64], bool);
+
+// Leave room for sums and products in filters without another pass over normal inputs.
+const LARGE_PRICE: f64 = 1e150;
 
 impl<'a> FinitePrices<'a> {
     /// Borrow a price series only when every value is finite.
     pub fn new(data: &'a [f64]) -> Option<Self> {
-        data.iter()
-            .fold(true, |ok, x| ok & x.is_finite())
-            .then_some(Self(data))
+        if data
+            .iter()
+            .fold(true, |ok, x| ok & (x.abs() <= LARGE_PRICE))
+        {
+            Some(Self(data, false))
+        } else {
+            data.iter()
+                .all(|x| x.is_finite())
+                .then_some(Self(data, true))
+        }
+    }
+
+    fn from_finite(data: &'a [f64]) -> Self {
+        Self(
+            data,
+            data.iter()
+                .fold(false, |any, v| any | (v.abs() > LARGE_PRICE)),
+        )
+    }
+
+    fn has_large_prices(&self) -> bool {
+        self.1
     }
 }
 
