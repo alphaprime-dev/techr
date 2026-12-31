@@ -17,40 +17,41 @@ pub fn vr(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec
         };
         Some((category, volume))
     };
-    let mut sums = [0.0; 3];
+    let empty = crate::utils::RollingSum::new(period);
+    let mut sums = [empty; 3];
     let mut last_nonzero = [0; 3];
     let mut run = 0;
 
     for (i, value) in result.iter_mut().enumerate().skip(1) {
         let Some((category, volume)) = classify(i) else {
-            sums = [0.0; 3];
+            sums = [empty; 3];
             last_nonzero = [0; 3];
             run = 0;
             continue;
         };
-        sums[category] += volume;
+        sums[category].add(volume);
         if volume != 0.0 {
             last_nonzero[category] = i;
         }
         run += 1;
 
         if run >= period {
-            let half_flat = sums[2] * 0.5;
-            let denominator = sums[1] + half_flat;
+            let half_flat = sums[2].total() * 0.5;
+            let denominator = sums[1].total() + half_flat;
             if denominator != 0.0 {
-                *value = Some(((sums[0] + half_flat) / denominator) * 100.0);
+                *value = Some(((sums[0].total() + half_flat) / denominator) * 100.0);
             }
             let start = i + 1 - period;
             let (outgoing, volume) = classify(start).unwrap();
-            sums[outgoing] = if last_nonzero[outgoing] <= start {
-                0.
+            if last_nonzero[outgoing] <= start {
+                sums[outgoing] = empty;
             } else {
-                crate::utils::drop_term(sums[outgoing], volume, || {
+                sums[outgoing].remove(volume, || {
                     (start + 1..=i)
                         .filter_map(classify)
                         .filter_map(|(k, v)| (k == outgoing).then_some(v))
-                })
-            };
+                });
+            }
         }
     }
 

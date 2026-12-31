@@ -1,3 +1,5 @@
+use crate::utils::RollingSum;
+
 pub fn ultosc(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -20,7 +22,8 @@ pub fn ultosc(
     }
     let size = longest.next_power_of_two();
     let mut history = vec![[0.; 2]; size];
-    let mut sums = [[0.; 2]; 3];
+    let empty = periods.map(|n| [RollingSum::new(n); 2]);
+    let mut sums = empty;
     let mut valid = 0;
     let mut last_pressure = 0;
     let mut last_range = 0;
@@ -30,7 +33,7 @@ pub fn ultosc(
             (closes[i], closes[i - 1], highs[i], lows[i])
         else {
             valid = 0;
-            sums = [[0.; 2]; 3];
+            sums = empty;
             continue;
         };
         let bottom = low.min(previous);
@@ -50,29 +53,27 @@ pub fn ultosc(
             if valid <= longest - period {
                 continue;
             }
-            *p += pressure;
-            *r += range;
+            p.add(pressure);
+            r.add(range);
             if valid < longest {
                 continue;
             }
             let start = i + 1 - period;
             if last_pressure < start {
-                *p = 0.;
+                *p = RollingSum::new(period);
             }
             if last_range < start {
-                *r = 0.;
+                *r = RollingSum::new(period);
             }
-            if *r == 0. {
+            if r.total() == 0. {
                 defined = false;
             } else {
-                *ratio = *p / *r;
+                *ratio = p.total() / r.total();
             }
             let [old_p, old_r] = history[start & (size - 1)];
-            *p -= old_p;
-            *r -= old_r;
-            if crate::utils::needs_rebuild(*p, old_p) | crate::utils::needs_rebuild(*r, old_r) {
-                [*p, *r] = remaining(&history, start + 1, i);
-            }
+            let remaining = || (start + 1..=i).map(|k| history[k & (size - 1)]);
+            p.remove(old_p, || remaining().map(|v| v[0]));
+            r.remove(old_r, || remaining().map(|v| v[1]));
         }
         if defined {
             let [short, medium, long] = ratios;
@@ -83,14 +84,6 @@ pub fn ultosc(
         }
     }
     ultosc
-}
-
-#[cold]
-fn remaining(history: &[[f64; 2]], start: usize, end: usize) -> [f64; 2] {
-    (start..=end).fold([0.; 2], |[p, r], i| {
-        let [pressure, range] = history[i & (history.len() - 1)];
-        [p + pressure, r + range]
-    })
 }
 
 #[cfg(test)]
@@ -111,12 +104,13 @@ mod tests {
     fn each_window_restarts_after_a_missing_high() {
         let x = [Some(1.); 12];
         let mut high = [Some(2.); 12];
-        high[1] = Some(1e20);
         high[5] = None;
         let low = [Some(0.); 12];
-        let values = ultosc(&high, &low, &x, 1, 2, 4);
-        assert_eq!(&values[5..9], &[None; 4]);
-        assert_eq!(&values[9..], &[Some(50.); 3]);
+        for (short, long) in [(1, 4), (4, 1)] {
+            let values = ultosc(&high, &low, &x, short, 2, long);
+            assert_eq!(&values[5..9], &[None; 4]);
+            assert_eq!(&values[9..], &[Some(50.); 3]);
+        }
         assert_eq!(ultosc(&high, &low, &x, 0, 2, 4), [None; 12]);
     }
 

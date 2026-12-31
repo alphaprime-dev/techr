@@ -349,8 +349,7 @@ pub use zlema::*;
 /// A gap-free price slice. Filter methods return values and the number of leading slots to mask.
 pub struct FinitePrices<'a>(&'a [f64], bool);
 
-// Leave room for sums and products in filters without another pass over normal inputs.
-const LARGE_PRICE: f64 = 1e150;
+use crate::utils::LARGE_PRICE;
 
 impl<'a> FinitePrices<'a> {
     /// Borrow a price series only when every value is finite.
