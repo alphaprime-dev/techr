@@ -6,6 +6,7 @@ mod ad;
 mod adr;
 mod adx;
 mod adxr;
+mod alligator;
 mod alma;
 mod ao;
 mod apo;
@@ -56,14 +57,25 @@ mod erbull;
 mod fisher;
 mod fosc;
 mod fractal;
+mod frama;
+mod gator;
 mod ha;
 mod hma;
+mod ht_cycle;
+mod ht_dcperiod;
+mod ht_dcphase;
+mod ht_phasor;
+mod ht_sine;
+mod ht_trendline;
+mod ht_trendmode;
 mod ibs;
 mod ichimoku;
 mod imi;
 mod kama;
 mod kc;
 mod kdj;
+mod kst;
+mod kstext;
 mod kurtosis;
 mod kvo;
 mod linearreg;
@@ -116,6 +128,7 @@ mod rsi;
 mod rvi;
 mod rvir;
 mod rvol;
+mod sarext;
 mod sharpe;
 mod si;
 mod skew;
@@ -123,13 +136,22 @@ mod sma;
 mod smi;
 mod sonar;
 mod sortino;
+mod sqzmom;
 mod ssf;
 mod statistics;
+mod stc;
 mod stddev;
 mod stochf;
 mod stochrsi;
 mod stochs;
+mod study;
 mod supertrend;
+mod swak;
+mod swak_2php;
+mod swak_bp;
+mod swak_butter;
+mod swak_gauss;
+mod swak_hp;
 mod t3;
 mod tema;
 mod trange;
@@ -149,9 +171,11 @@ mod vr;
 mod vwap;
 mod vwma;
 mod wad;
+mod wavetrend;
 mod wclprice;
 mod willr;
 mod wma;
+mod zigzag;
 mod zlema;
 
 pub use ac::*;
@@ -160,6 +184,7 @@ pub use ad::*;
 pub use adr::*;
 pub use adx::*;
 pub use adxr::*;
+pub use alligator::*;
 pub use alma::*;
 pub use ao::*;
 pub use apo::*;
@@ -206,14 +231,24 @@ pub use erbull::*;
 pub use fisher::*;
 pub use fosc::*;
 pub use fractal::*;
+pub use frama::*;
+pub use gator::*;
 pub use ha::*;
 pub use hma::*;
+pub use ht_dcperiod::*;
+pub use ht_dcphase::*;
+pub use ht_phasor::*;
+pub use ht_sine::*;
+pub use ht_trendline::*;
+pub use ht_trendmode::*;
 pub use ibs::*;
 pub use ichimoku::*;
 pub use imi::*;
 pub use kama::*;
 pub use kc::*;
 pub use kdj::*;
+pub use kst::*;
+pub use kstext::*;
 pub use kurtosis::*;
 pub use kvo::*;
 pub use linearreg::*;
@@ -263,6 +298,7 @@ pub use rsi::*;
 pub use rvi::*;
 pub use rvir::*;
 pub use rvol::*;
+pub use sarext::*;
 pub use sharpe::*;
 pub use si::*;
 pub use skew::*;
@@ -270,12 +306,20 @@ pub use sma::*;
 pub use smi::*;
 pub use sonar::*;
 pub use sortino::*;
+pub use sqzmom::*;
 pub use ssf::*;
+pub use stc::*;
 pub use stddev::*;
 pub use stochf::*;
 pub use stochrsi::*;
 pub use stochs::*;
+pub use study::StudyColumn;
 pub use supertrend::*;
+pub use swak_2php::*;
+pub use swak_bp::*;
+pub use swak_butter::*;
+pub use swak_gauss::*;
+pub use swak_hp::*;
 pub use t3::*;
 pub use tema::*;
 pub use trange::*;
@@ -295,20 +339,44 @@ pub use vr::*;
 pub use vwap::*;
 pub use vwma::*;
 pub use wad::*;
+pub use wavetrend::*;
 pub use wclprice::*;
 pub use willr::*;
 pub use wma::*;
+pub use zigzag::*;
 pub use zlema::*;
 
 /// A gap-free price slice. Filter methods return values and the number of leading slots to mask.
-pub struct FinitePrices<'a>(&'a [f64]);
+pub struct FinitePrices<'a>(&'a [f64], bool);
+
+// Leave room for sums and products in filters without another pass over normal inputs.
+const LARGE_PRICE: f64 = 1e150;
 
 impl<'a> FinitePrices<'a> {
     /// Borrow a price series only when every value is finite.
     pub fn new(data: &'a [f64]) -> Option<Self> {
-        data.iter()
-            .fold(true, |ok, x| ok & x.is_finite())
-            .then_some(Self(data))
+        if data
+            .iter()
+            .fold(true, |ok, x| ok & (x.abs() <= LARGE_PRICE))
+        {
+            Some(Self(data, false))
+        } else {
+            data.iter()
+                .all(|x| x.is_finite())
+                .then_some(Self(data, true))
+        }
+    }
+
+    fn from_finite(data: &'a [f64]) -> Self {
+        Self(
+            data,
+            data.iter()
+                .fold(false, |any, v| any | (v.abs() > LARGE_PRICE)),
+        )
+    }
+
+    fn has_large_prices(&self) -> bool {
+        self.1
     }
 }
 
