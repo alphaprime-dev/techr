@@ -1,4 +1,4 @@
-use crate::utils::for_each_finite_run;
+use crate::utils::{for_each_finite_run, WindowMagnitude};
 
 /// Return the triangular moving average, giving the most weight to the center of each window.
 pub fn trima(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
@@ -55,27 +55,39 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
 
     // The triangular weights are the convolution of two box windows.
     for start in (0..=x.len() - period).step_by(block_size) {
-        let base = x[start];
-        let mut weighted = 0.0;
-        let mut first = 0.0;
-        let mut last = 0.0;
-        for (j, &v) in x[start..start + period].iter().enumerate() {
-            weighted += (v - base) * (j + 1).min(period - j) as f64;
-            if j < left {
-                first += v - base;
+        let seed = |start: usize| {
+            let window = &x[start..start + period];
+            let mut magnitude = WindowMagnitude::new(period);
+            let factor = magnitude.weighted_factor(window.iter().copied());
+            let base = x[start] * factor;
+            let mut weighted = 0.0;
+            let mut first = 0.0;
+            let mut last = 0.0;
+            for (j, &v) in window.iter().enumerate() {
+                magnitude.add(v);
+                let v = v * factor;
+                weighted += (v - base) * (j + 1).min(period - j) as f64;
+                if j < left {
+                    first += v - base;
+                }
+                if j >= right {
+                    last += v - base;
+                }
             }
-            if j >= right {
-                last += v - base;
-            }
-        }
+            (base, weighted, first, last, magnitude, factor)
+        };
+        let (mut base, mut weighted, mut first, mut last, mut magnitude, mut factor) = seed(start);
         let end = start + period - 1;
-        out[start] = O::from(base + weighted * scale);
+        out[start] = O::from((base + weighted * scale) / factor);
         for i in end + 1..x.len().min(end + block_size) {
-            last += x[i] - base;
+            last += x[i] * factor - base;
             weighted += last - first;
-            first += x[i - right + 1] - x[i - period];
-            last -= x[i - left + 1] - base;
-            out[i + 1 - period] = O::from(base + weighted * scale);
+            first += x[i - right + 1] * factor - x[i - period] * factor;
+            last -= x[i - left + 1] * factor - base;
+            if magnitude.slide_and_check(x[i - period], x[i]) || !weighted.is_finite() {
+                (base, weighted, first, last, magnitude, factor) = seed(i + 1 - period);
+            }
+            out[i + 1 - period] = O::from((base + weighted * scale) / factor);
         }
     }
 }
@@ -83,6 +95,23 @@ fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O])
 #[cfg(test)]
 mod tests {
     use super::trima;
+
+    #[test]
+    fn flat_window_recovers_after_a_series_of_falling_prices() {
+        let mut prices: Vec<_> = (0..43).map(|i| Some(1e20 * 0.5_f64.powi(i))).collect();
+        prices.extend([Some(1.); 30]);
+        assert_eq!(trima(&prices, 30).last(), Some(&Some(1.)));
+    }
+
+    #[test]
+    fn opposing_large_prices_preserve_a_zero_average() {
+        for prices in [
+            [0., 2., 8e307, -4e307, 0.],
+            [-3., -9.5, 6., -3., 0.].map(|v| v * 2f64.powi(1020)),
+        ] {
+            assert_eq!(trima(&prices.map(Some), 3)[4], Some(0.));
+        }
+    }
 
     #[test]
     fn trima_preserves_rounding_and_gap_recovery_across_chunks() {
@@ -96,5 +125,14 @@ mod tests {
         });
 
         assert_eq!(trima(&prices, 257), serial);
+    }
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+        let values = trima(&x, 3);
+        let x = &x[1..];
+        let fresh = trima(x, 3);
+        assert_eq!(&values[3..], &fresh[2..]);
     }
 }

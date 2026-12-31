@@ -573,89 +573,173 @@ pub(crate) fn for_each_rolling_mean_strict(
     period: usize,
     mut visit: impl FnMut(usize, f64),
 ) {
+    for_each_strict_sum(data, period, |i, _, mean| visit(i, mean));
+}
+
+pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    let mut sums = vec![None; data.len()];
+    for_each_strict_sum(data, period, |i, sum, _| sums[i] = Some(sum));
+    sums
+}
+
+fn for_each_strict_sum(
+    data: &[Option<f64>],
+    period: usize,
+    mut visit: impl FnMut(usize, f64, f64),
+) {
     let len = data.len();
     if len < period || period == 0 {
         return;
     }
 
-    let mut sum = 0.0;
+    let mut sum = RollingSum::new(period);
     let mut valid_count = 0usize;
-    let mut same_count = 0usize;
 
     for i in 0..len {
         if let Some(value) = data[i] {
-            sum += value;
+            sum.add(value);
             valid_count += 1;
-            same_count = if i > 0 && data[i - 1] == Some(value) {
-                same_count + 1
-            } else {
-                1
-            };
-        } else {
-            same_count = 0;
         }
 
         if i >= period {
             if let Some(value) = data[i - period] {
-                sum -= value;
+                sum.remove(value, || data[i + 1 - period..=i].iter().flatten().copied());
                 valid_count -= 1;
             }
         }
 
-        if i >= period - 1 && valid_count == period {
-            if same_count >= period {
-                let value = data[i].unwrap();
-                sum = value * period as f64;
-                visit(i, value);
-            } else {
-                visit(i, sum / period as f64);
+        if valid_count == period {
+            let mean = sum.mean(period);
+            visit(i, sum.total(), mean);
+        }
+    }
+}
+
+// Leave room for sums and products in filters without another pass over normal inputs.
+pub(crate) const LARGE_PRICE: f64 = 1e150;
+
+#[derive(Clone, Copy)]
+pub(crate) struct RollingSum {
+    last: f64,
+    same_count: usize,
+    factor: f64,
+    total: f64,
+    magnitude: WindowMagnitude,
+}
+
+impl RollingSum {
+    pub(crate) fn new(period: usize) -> Self {
+        Self {
+            total: 0.,
+            factor: 1.,
+            last: 0.,
+            same_count: 0,
+            magnitude: WindowMagnitude::new(period),
+        }
+    }
+
+    pub(crate) fn total(&self) -> f64 {
+        self.total / self.factor
+    }
+
+    pub(crate) fn mean(&mut self, period: usize) -> f64 {
+        if self.same_count >= period {
+            self.total = self.last * self.factor * period as f64;
+            self.last
+        } else {
+            (self.total / period as f64) / self.factor
+        }
+    }
+
+    pub(crate) fn add(&mut self, value: f64) {
+        self.same_count = if self.last == value {
+            self.same_count + 1
+        } else {
+            1
+        };
+        self.last = value;
+        if self.factor == 1. && value.abs() > LARGE_PRICE {
+            self.factor = self.magnitude.scale;
+            self.total *= self.factor;
+        }
+        self.total += value * self.factor;
+        self.magnitude.add(value);
+    }
+
+    pub(crate) fn remove<I: Iterator<Item = f64>>(
+        &mut self,
+        value: f64,
+        remaining: impl FnOnce() -> I,
+    ) {
+        self.total -= value * self.factor;
+        if self.magnitude.slide_and_check(value, 0.) {
+            self.same_count = 0;
+            self.factor = 1.;
+            self.total = 0.;
+            self.magnitude.clear();
+            for v in remaining() {
+                self.add(v);
             }
         }
     }
 }
 
-pub fn rolling_sum_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = data.len();
-    let mut sums = vec![None; len];
-
-    if len < period || period == 0 {
-        return sums;
-    }
-
-    let mut sum = 0.0;
-    let mut valid_count = 0usize;
-    let mut same_count = 0usize;
-
-    for i in 0..len {
-        if let Some(value) = data[i] {
-            sum += value;
-            valid_count += 1;
-            same_count = if i > 0 && data[i - 1] == Some(value) {
-                same_count + 1
-            } else {
-                1
-            };
-        } else {
-            same_count = 0;
-        }
-
-        if i >= period {
-            if let Some(value) = data[i - period] {
-                sum -= value;
-                valid_count -= 1;
-            }
-        }
-
-        if i >= period - 1 && valid_count == period {
-            if same_count >= period {
-                sum = data[i].unwrap() * period as f64;
-            }
-            sums[i] = Some(sum);
-        }
-    }
-
-    sums
+// Signed sums can cancel on every slide. Track the absolute mass instead,
+// including gradual declines where no single outgoing term dominates.
+#[derive(Clone, Copy)]
+pub(crate) struct WindowMagnitude {
+    scale: f64,
+    total: f64,
+    peak: f64,
+    nonfinite: usize,
 }
+
+impl WindowMagnitude {
+    pub(crate) fn new(period: usize) -> Self {
+        Self {
+            scale: 0.5 / period.next_power_of_two() as f64,
+            total: 0.,
+            peak: 0.,
+            nonfinite: 0,
+        }
+    }
+
+    pub(crate) fn add(&mut self, value: f64) {
+        if !value.is_finite() {
+            self.nonfinite += 1;
+            return;
+        }
+        self.total += value.abs() * self.scale;
+        self.peak = self.peak.max(self.total);
+    }
+
+    pub(crate) fn weighted_factor(&self, mut values: impl Iterator<Item = f64>) -> f64 {
+        if values.any(|v| v.abs() > LARGE_PRICE) {
+            self.scale.powi(2)
+        } else {
+            1.
+        }
+    }
+
+    fn clear(&mut self) {
+        self.total = 0.;
+        self.peak = 0.;
+        self.nonfinite = 0;
+    }
+
+    pub(crate) fn slide_and_check(&mut self, leaving: f64, entering: f64) -> bool {
+        // Replaying the same nonfinite term cannot recover the window.
+        if self.nonfinite != 0 || !entering.is_finite() {
+            self.nonfinite += usize::from(!entering.is_finite());
+            self.nonfinite -= usize::from(!leaving.is_finite());
+            return self.nonfinite == 0;
+        }
+        self.total += (entering.abs() - leaving.abs()) * self.scale;
+        self.peak = self.peak.max(self.total);
+        self.total < self.peak * 0.5
+    }
+}
+
 /// Computes a rolling weighted mean that only emits a value when the full window is valid.
 pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = data.len();
@@ -668,15 +752,19 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
     let weight_sum = (period * (period + 1)) as f64 / 2.0;
     let mut sum = 0.0;
     let mut weighted_sum = 0.0;
+    let mut magnitude = WindowMagnitude::new(period);
+    let mut factor = magnitude.weighted_factor(data[..period].iter().flatten().copied());
     let mut valid_count = 0usize;
     let mut same_count = 0usize;
 
     for i in 0..period {
         if let Some(value) = data[i] {
+            magnitude.add(value);
+            let value = value * factor;
             sum += value;
             weighted_sum += value * (i + 1) as f64;
             valid_count += 1;
-            same_count = if i > 0 && data[i - 1] == Some(value) {
+            same_count = if i > 0 && data[i - 1] == data[i] {
                 same_count + 1
             } else {
                 1
@@ -690,7 +778,7 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
         result[period - 1] = if same_count >= period {
             data[period - 1]
         } else {
-            Some(weighted_sum / weight_sum)
+            Some((weighted_sum / weight_sum) / factor)
         };
     }
 
@@ -698,8 +786,25 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
         let entering = data[end].unwrap_or(0.0);
         let leaving = data[end - period].unwrap_or(0.0);
 
-        weighted_sum = weighted_sum - sum + entering * period as f64;
-        sum += entering - leaving;
+        if magnitude.slide_and_check(leaving, entering)
+            || (factor == 1. && entering.abs() > LARGE_PRICE && entering.is_finite())
+        {
+            let window = &data[end + 1 - period..=end];
+            factor = magnitude.weighted_factor(window.iter().flatten().copied());
+            magnitude.clear();
+            sum = 0.;
+            weighted_sum = 0.;
+            for (j, v) in window.iter().enumerate() {
+                let value = v.unwrap_or(0.);
+                magnitude.add(value);
+                let value = value * factor;
+                sum += value;
+                weighted_sum += value * (j + 1) as f64;
+            }
+        } else {
+            weighted_sum = weighted_sum - sum + entering * factor * period as f64;
+            sum += entering * factor - leaving * factor;
+        }
 
         if data[end].is_some() {
             valid_count += 1;
@@ -717,11 +822,11 @@ pub fn rolling_weighted_mean_strict(data: &[Option<f64>], period: usize) -> Vec<
 
         if valid_count == period {
             if same_count >= period {
-                sum = entering * period as f64;
-                weighted_sum = entering * weight_sum;
+                sum = entering * factor * period as f64;
+                weighted_sum = entering * factor * weight_sum;
                 result[end] = Some(entering);
             } else {
-                result[end] = Some(weighted_sum / weight_sum);
+                result[end] = Some((weighted_sum / weight_sum) / factor);
             }
         }
     }
@@ -894,6 +999,58 @@ pub fn wilders_smoothing_aligned(data: &[Option<f64>], period: usize) -> Vec<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_windows_recover_when_the_last_nan_expires() {
+        let x = [f64::NAN, f64::NAN, 1., 2., 3.].map(Some);
+        assert_eq!(rolling_sum_strict(&x, 3)[4], Some(6.));
+        assert_eq!(rolling_weighted_mean_strict(&x, 3)[4], Some(14. / 6.));
+    }
+
+    #[test]
+    fn large_finite_prices_keep_representable_averages() {
+        let x = [1e308, 1e308, 0., 1e308].map(Some);
+        assert_eq!(rolling_mean_strict(&x, 2)[2], Some(5e307));
+        assert_eq!(
+            rolling_weighted_mean_strict(&x, 2)[3],
+            Some(1e308 / 3. * 2.)
+        );
+    }
+
+    #[test]
+    fn strict_windows_recover_after_gradually_declining_prices() {
+        let mut x: Vec<_> = (0..100).map(|i| Some(1e20 * 0.6_f64.powi(i))).collect();
+        x.extend((1..=30).map(|i| Some(i as f64)));
+        for (values, expected) in [
+            (rolling_sum_strict(&x, 30), 465.),
+            (rolling_mean_strict(&x, 30), 15.5),
+            (rolling_weighted_mean_strict(&x, 30), 9455. / 465.),
+        ] {
+            assert!((values[129].unwrap() - expected).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [
+            Some(1e20),
+            Some(1.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(1.),
+            Some(2.),
+            Some(3.),
+        ];
+        for (values, expected) in [
+            (rolling_mean_strict(&x, 3), 2.),
+            (rolling_sum_strict(&x, 3), 6.),
+            (rolling_weighted_mean_strict(&x, 3), 14. / 6.),
+        ] {
+            assert_eq!(values[3], Some(expected));
+            assert_eq!(values[7], Some(expected));
+        }
+    }
 
     #[test]
     fn test_round() {

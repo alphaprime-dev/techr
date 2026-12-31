@@ -1,3 +1,5 @@
+use crate::utils::RollingSum;
+
 pub fn ultosc(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -9,120 +11,79 @@ pub fn ultosc(
     let len = highs.len();
     let mut ultosc = vec![None; len];
 
-    if len != closes.len() || len != lows.len() || len <= period_long {
+    if len != closes.len() || len != lows.len() {
         return ultosc;
     }
 
     let periods = [period_short, period_medium, period_long];
-    let history_len = periods
-        .into_iter()
-        .max()
-        .unwrap()
-        .saturating_add(1)
-        .min(len);
-    let history_mask = history_len.next_power_of_two() - 1;
-    let mut history = vec![(None, None); history_mask + 1];
-    let mut windows = [OscillatorWindow::default(); 3];
-    let mut last_pressure_end = 0;
-    let mut last_range_end = 0;
-
+    let longest = period_short.max(period_medium).max(period_long);
+    if periods.contains(&0) || longest >= len {
+        return ultosc;
+    }
+    let size = longest.next_power_of_two();
+    let mut history = vec![[0.; 2]; size];
+    let empty = periods.map(|n| [RollingSum::new(n); 2]);
+    let mut sums = empty;
+    let mut valid = 0;
+    let mut last_pressure = 0;
+    let mut last_range = 0;
     for i in 1..len {
-        let pressure = closes[i]
-            .zip(lows[i])
-            .zip(closes[i - 1])
-            .map(|((close, low), previous)| close - low.min(previous));
-        let range = closes[i - 1]
-            .zip(highs[i])
-            .zip(lows[i])
-            .map(|((previous, high), low)| high.max(previous) - low.min(previous));
-        history[i & history_mask] = (pressure, range);
-        let end = i + 1;
-        if pressure.is_some_and(|value| value != 0.0) {
-            last_pressure_end = end;
+        // Both terms need a full window, so one contiguous count covers all six sums.
+        let (Some(close), Some(previous), Some(high), Some(low)) =
+            (closes[i], closes[i - 1], highs[i], lows[i])
+        else {
+            valid = 0;
+            sums = empty;
+            continue;
+        };
+        let bottom = low.min(previous);
+        let pressure = close - bottom;
+        let range = high.max(previous) - bottom;
+        valid += 1;
+        if pressure != 0. {
+            last_pressure = i;
         }
-        if range.is_some_and(|value| value != 0.0) {
-            last_range_end = end;
+        if range != 0. {
+            last_range = i;
         }
-
-        for (window, period) in windows.iter_mut().zip(periods) {
-            if i <= period_long.saturating_sub(period) {
+        history[i & (size - 1)] = [pressure, range];
+        let mut ratios = [0.; 3];
+        let mut defined = valid >= longest;
+        for (([p, r], ratio), period) in sums.iter_mut().zip(&mut ratios).zip(periods) {
+            if valid <= longest - period {
                 continue;
             }
-            window.pressure.add(pressure);
-            window.range.add(range);
-            if i >= period_long {
-                let start = end.saturating_sub(period);
-                if last_pressure_end <= start {
-                    window.pressure.sum = 0.0;
-                }
-                if last_range_end <= start {
-                    window.range.sum = 0.0;
-                }
+            p.add(pressure);
+            r.add(range);
+            if valid < longest {
+                continue;
             }
+            let start = i + 1 - period;
+            if last_pressure < start {
+                *p = RollingSum::new(period);
+            }
+            if last_range < start {
+                *r = RollingSum::new(period);
+            }
+            if r.total() == 0. {
+                defined = false;
+            } else {
+                *ratio = p.total() / r.total();
+            }
+            let [old_p, old_r] = history[start & (size - 1)];
+            let remaining = || (start + 1..=i).map(|k| history[k & (size - 1)]);
+            p.remove(old_p, || remaining().map(|v| v[0]));
+            r.remove(old_r, || remaining().map(|v| v[1]));
         }
-
-        let [short, medium, long] = windows;
-        if let (Some(short), Some(medium), Some(long)) = (
-            short.ratio(period_short),
-            medium.ratio(period_medium),
-            long.ratio(period_long),
-        ) {
-            let point = ((long + 2.0 * medium + 4.0 * short) * 100.0) / 7.0;
+        if defined {
+            let [short, medium, long] = ratios;
+            let point = ((long + 2. * medium + 4. * short) * 100.) / 7.;
             if point.is_finite() {
                 ultosc[i] = Some(point);
             }
         }
-        if i >= period_long {
-            for (window, period) in windows.iter_mut().zip(periods) {
-                if period == 0 || period > end {
-                    continue;
-                }
-                let (pressure, range) = history[(end - period) & history_mask];
-                window.pressure.remove(pressure);
-                window.range.remove(range);
-            }
-        }
     }
-
     ultosc
-}
-
-#[derive(Clone, Copy, Default)]
-struct OscillatorWindow {
-    pressure: RangeSum,
-    range: RangeSum,
-}
-
-impl OscillatorWindow {
-    fn ratio(self, period: usize) -> Option<f64> {
-        if self.pressure.count == period && self.range.count == period && self.range.sum != 0.0 {
-            Some(self.pressure.sum / self.range.sum)
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct RangeSum {
-    sum: f64,
-    count: usize,
-}
-
-impl RangeSum {
-    fn add(&mut self, current: Option<f64>) {
-        if let Some(value) = current {
-            self.sum += value;
-            self.count += 1;
-        }
-    }
-
-    fn remove(&mut self, outgoing: Option<f64>) {
-        if let Some(value) = outgoing {
-            self.sum -= value;
-            self.count -= 1;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -130,6 +91,28 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let high = [2., 1e20, 2., 2.].map(Some);
+        let low = [Some(0.); 4];
+        let x = [Some(1.); 4];
+        assert_eq!(ultosc(&high, &low, &x, 2, 2, 2)[3], Some(50.));
+    }
+
+    #[test]
+    fn each_window_restarts_after_a_missing_high() {
+        let x = [Some(1.); 12];
+        let mut high = [Some(2.); 12];
+        high[5] = None;
+        let low = [Some(0.); 12];
+        for (short, long) in [(1, 4), (4, 1)] {
+            let values = ultosc(&high, &low, &x, short, 2, long);
+            assert_eq!(&values[5..9], &[None; 4]);
+            assert_eq!(&values[9..], &[Some(50.); 3]);
+        }
+        assert_eq!(ultosc(&high, &low, &x, 0, 2, 4), [None; 12]);
+    }
 
     #[test]
     fn test_ultosc() {

@@ -1,3 +1,5 @@
+use crate::utils::RollingSum;
+
 /// Return the Awesome Oscillator as the fast minus slow average of high-low midpoints.
 pub fn ao(
     highs: &[Option<f64>],
@@ -103,28 +105,41 @@ fn scan(
     mut emit: impl FnMut(usize, f64),
 ) {
     let longest = fast_period.max(slow_period);
-    let (mut fast, mut slow, mut count) = (0., 0., 0);
+    let empty = (
+        RollingSum::new(fast_period),
+        RollingSum::new(slow_period),
+        0,
+    );
+    let (mut fast, mut slow, mut count) = empty;
     for i in 0..len {
         let Some(price) = median(i) else {
-            (fast, slow, count) = (0., 0., 0);
+            (fast, slow, count) = empty;
             continue;
         };
-        if count >= longest {
-            fast -= expired(i - fast_period);
-            slow -= expired(i - slow_period);
-        } else {
-            if count >= fast_period {
-                fast -= expired(i - fast_period);
-            }
-            if count >= slow_period {
-                slow -= expired(i - slow_period);
-            }
-            count += 1;
+        if count >= fast_period {
+            fast.remove(expired(i - fast_period), || {
+                (i + 1 - fast_period..i).map(&expired)
+            });
         }
-        fast += price;
-        slow += price;
-        if count == longest {
-            emit(i, fast / fast_period as f64 - slow / slow_period as f64);
+        if count >= slow_period {
+            slow.remove(expired(i - slow_period), || {
+                (i + 1 - slow_period..i).map(&expired)
+            });
+        }
+        count += 1;
+        fast.add(price);
+        slow.add(price);
+        if count >= longest {
+            emit(i, fast.mean(fast_period) - slow.mean(slow_period));
         }
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = ao(&x, &x, 2, 3);
+    let x = &x[1..];
+    let fresh = ao(x, x, 2, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
 }

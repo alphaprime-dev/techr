@@ -54,14 +54,15 @@ pub(super) fn accelerator<O: From<f64>>(
     out: &mut [O],
 ) -> impl FnMut(usize, f64) + '_ {
     let mut window = vec![0.; signal_period];
-    let (mut sum, mut run, mut slot, mut next) = (0., 0, 0, 0);
+    let empty = crate::utils::RollingSum::new(signal_period);
+    let (mut sum, mut run, mut slot, mut next) = (empty, 0, 0, 0);
     move |i, oscillator| {
         // AO skips gaps and warm-up rows, so a jump starts a new signal window.
         if next != i {
-            (sum, run, slot) = (0., 0, 0);
+            (sum, run, slot) = (empty, 0, 0);
         }
         next = i + 1;
-        sum += oscillator;
+        sum.add(oscillator);
         window[slot] = oscillator;
         slot += 1;
         if slot == signal_period {
@@ -69,8 +70,19 @@ pub(super) fn accelerator<O: From<f64>>(
         }
         run += 1;
         if run >= signal_period {
-            out[i] = O::from(oscillator - sum / signal_period as f64);
-            sum -= window[slot];
+            out[i] = O::from(oscillator - sum.mean(signal_period));
+            sum.remove(window[slot], || {
+                window[slot + 1..].iter().chain(&window[..slot]).copied()
+            });
         }
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = ac(&x, &x, 2, 3, 2);
+    let x = &x[1..];
+    let fresh = ac(x, x, 2, 3, 2);
+    assert_eq!(&values[4..], &fresh[3..]);
 }
