@@ -121,7 +121,11 @@ fn hikkake_chunk<const MODIFIED: bool, T: Copy + Into<Option<f64>>, O: From<i16>
             let near = 0.2 * (ranges / 5.);
             down &= a.c <= a.l + near;
             up &= a.c >= a.h - near;
-            ranges += (a.h - a.l) - spans[(i - 7) % 8];
+            let expired = spans[(i - 7) % 8];
+            ranges += (a.h - a.l) - expired;
+            if crate::utils::needs_rebuild(ranges, expired) {
+                ranges = (i - 6..=i - 2).map(|k| spans[k % 8]).sum();
+            }
         }
         let value = if inside & (down | up) {
             direction = if down { 100 } else { -100 };

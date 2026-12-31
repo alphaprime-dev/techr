@@ -32,17 +32,16 @@ fn doji_uses_ten_previous_ranges_and_restarts_after_missing_bars() {
 }
 
 #[test]
-fn doji_keeps_the_serial_threshold_after_a_large_range_expires() {
+fn doji_restores_the_threshold_after_a_large_range_expires() {
     let open = vec![Some(0.0); 40_000];
     let mut high = vec![Some(10.0); open.len()];
     let close = vec![Some(1.0); open.len()];
-    // A huge range absorbs the other nine terms. Re-seeding later would
-    // incorrectly restore the threshold to 1 before the next gap.
     high[150] = Some(1e20);
     high[30_000] = None;
     let scores = cdldoji(&open, &high, &open, &close);
     assert_eq!(scores[149], Some(100));
-    assert_eq!(scores[29_999], Some(0));
+    assert_eq!(scores[161], Some(100));
+    assert_eq!(scores[29_999], Some(100));
     assert_eq!(&scores[30_000..30_011], &[None; 11]);
     assert_eq!(scores[30_011], Some(100));
 }

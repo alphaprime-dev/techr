@@ -59,22 +59,22 @@ mod tests {
     }
 
     #[test]
-    fn dense_preserves_rounding_drift_after_a_large_range_expires() {
+    fn dense_recovers_after_a_large_range_expires() {
         let [open, mut high, low, close] = bars();
         high[150] = 1e20;
         let scores = check_dense([open, high, low, close], Some(10));
         assert_eq!(scores[10], Some(200));
-        assert_eq!(scores[10_000], Some(0));
-        assert_eq!(scores[20_495], Some(0));
+        assert_eq!(scores[10_000], Some(200));
+        assert_eq!(scores[20_495], Some(200));
     }
 
     #[test]
-    fn gap_resets_rounding_drift_and_restarts_warmup() {
+    fn gap_restarts_warmup_after_recovery() {
         let [mut open, mut high, low, close] = bars();
         high[150] = 1e20;
         open[20_480] = f64::NAN;
         let scores = check_dense([open, high, low, close], None);
-        assert_eq!(scores[10_000], Some(0));
+        assert_eq!(scores[10_000], Some(200));
         assert_eq!(scores[20_480..20_491], [None; 11]);
         assert_eq!(scores[20_491], Some(0));
         assert_eq!(scores[20_495], Some(200));

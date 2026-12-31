@@ -803,6 +803,16 @@ fn scan_five<const N: usize, O: Score>(
     scan_chunk(rows, read, lookback, measures(), classify, false)?.then_some(lookback)
 }
 
+#[cold]
+fn rebuild_measure<const N: usize, const SIZE: usize>(
+    values: &[[f64; N]; SIZE],
+    j: usize,
+    end: usize,
+    period: usize,
+) -> f64 {
+    (end + 1 - period..=end).map(|k| values[k % SIZE][j]).sum()
+}
+
 // Some reports whether every score was written. None requests a serial replay.
 #[inline(always)]
 fn scan_chunk<const N: usize, O: Score>(
@@ -851,6 +861,9 @@ fn scan_chunk<const N: usize, O: Score>(
                 values[(i - m.period()) % SIZE][j]
             };
             *sum += current[j] - expired;
+            if crate::utils::needs_rebuild(*sum, expired) {
+                *sum = rebuild_measure(&values, j, i, m.period());
+            }
         }
         rows[i - lookback] = O::from(classify(bars, averages));
     }
