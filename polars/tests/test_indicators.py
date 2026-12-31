@@ -1346,9 +1346,11 @@ def test_talib_columns_match_daily_values_and_restart_after_a_gap(
 
 
 def test_fractal_keeps_asymmetric_windows_across_input_paths() -> None:
-    frame = pl.DataFrame({"h": [6., 9., 5., 7., 8.], "l": [3., 4., 1., 2., 3.]})
+    frame = pl.DataFrame(
+        {"h": [6.0, 9.0, 5.0, 7.0, 8.0], "l": [3.0, 4.0, 1.0, 2.0, 3.0]}
+    )
     expr = ta.fractal("h", "l", left_bars=1, right_bars=2).struct.unnest()
-    expected = [(None, None)] * 3 + [(100., 0.), (0., 100.)]
+    expected = [(None, None)] * 3 + [(100.0, 0.0), (0.0, 100.0)]
     assert frame.select(expr).rows() == expected
     gapped = pl.concat([frame, frame.clear(1), frame], rechunk=False)
     assert gapped.select(expr).rows() == expected + [(None, None)] + expected
