@@ -3,7 +3,18 @@
 /// The returned vector keeps the same length as the input and emits `None`
 /// until the first full `period` window has been observed.
 pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let mut result = vec![None; data.len()];
+    sma_impl(data, period)
+}
+
+impl super::FinitePrices<'_> {
+    /// Return the simple moving average and the number of leading rows to mask.
+    pub fn sma(&self, period: usize) -> Option<(Vec<f64>, usize)> {
+        (period > 0 && period <= self.0.len()).then(|| (sma_impl(self.0, period), period - 1))
+    }
+}
+
+fn sma_impl<T: crate::utils::WindowValue>(data: &[T], period: usize) -> Vec<T> {
+    let mut result = vec![T::default(); data.len()];
     if period == 0 {
         return result;
     }
@@ -11,24 +22,24 @@ pub fn sma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let mut run = 0;
     let mut last_nonzero_end = 0;
     for (i, value) in data.iter().enumerate() {
-        let Some(value) = value else {
+        let Some(value) = (*value).into() else {
             sum = 0.0;
             run = 0;
             continue;
         };
         run += 1;
-        if *value != 0. {
+        if value != 0. {
             last_nonzero_end = i + 1;
         }
         sum += value;
         if run >= period {
-            result[i] = Some(sum / period as f64);
+            result[i] = T::from(sum / period as f64);
             let start = i + 1 - period;
             sum = crate::utils::remaining_sum(
                 sum,
-                data[start].unwrap(),
+                data[start].into().unwrap(),
                 last_nonzero_end <= start + 1,
-                || data[start + 1..=i].iter().flatten().copied(),
+                || data[start + 1..=i].iter().copied().filter_map(Into::into),
             );
         }
     }

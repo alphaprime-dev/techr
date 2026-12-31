@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.22.2", features = ["extension-module", "abi3-py311"] }
-pyo3-polars = { version = "0.17.0", features = ["derive"] }
+pyo3-polars = { version = "0.17.0", features = ["derive", "dtype-struct"] }
 serde = { version = "1", features = ["derive"] }
 polars-core = { version = "0.43.1", default-features = false, features = ["dtype-i8"] }
 techr-core = { path = "../core", features = ["parallel"] }

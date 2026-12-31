@@ -73,8 +73,13 @@ pub(crate) fn verified_chunks(
     Some(out)
 }
 
-// Removing a dominant term can amplify rounding errors over successive drops.
-// Rebuild from the remaining terms when the outgoing value outweighs them.
+// Repeated drops can amplify even small errors. When the outgoing term
+// outweighs the remainder, recover from the window before the next drop.
+#[inline]
+pub(crate) fn needs_rebuild(rest: f64, old: f64) -> bool {
+    (rest.abs() < old.abs()) | !rest.is_finite()
+}
+
 #[inline]
 pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
     sum: f64,
@@ -85,23 +90,42 @@ pub(crate) fn remaining_sum<I: Iterator<Item = f64>>(
     if empty {
         return 0.;
     }
+    drop_term(sum, old, remaining)
+}
+
+#[inline]
+pub(crate) fn drop_term<I: Iterator<Item = f64>>(
+    sum: f64,
+    old: f64,
+    remaining: impl FnOnce() -> I,
+) -> f64 {
     let rest = sum - old;
-    let threshold = old.abs();
-    if rest.abs() < threshold {
-        let mut rebuilt = 0.;
-        let mut magnitude = 0.;
-        for value in remaining() {
-            // Opposing signed values can cancel on every bar (e.g. Qstick).
-            // Stop as soon as the outgoing value no longer dominates.
-            magnitude += value.abs();
-            if magnitude >= threshold {
-                return rest;
-            }
-            rebuilt += value;
-        }
-        return rebuilt;
+    if needs_rebuild(rest, old) {
+        recover(rest, old, remaining)
+    } else {
+        rest
     }
-    rest
+}
+
+#[inline]
+fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce() -> I) -> f64 {
+    if !rest.is_finite() {
+        return remaining().sum();
+    }
+    let threshold = old.abs();
+
+    let mut rebuilt = 0.;
+    let mut magnitude = 0.;
+    for value in remaining() {
+        // Opposing signed values can cancel on every bar (e.g. Qstick).
+        // Stop as soon as the outgoing value no longer dominates.
+        magnitude += value.abs();
+        if magnitude >= threshold {
+            return rest;
+        }
+        rebuilt += value;
+    }
+    rebuilt
 }
 
 pub(crate) fn remaining_movement<T: Copy + Into<Option<f64>>>(
@@ -318,8 +342,19 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
     compute: impl Fn(usize, &[T], &mut [O]) + Sync,
 ) -> Vec<O> {
     let mut out = vec![O::default(); data.len()];
+    fill_window_chunks(data, period, &mut out, compute);
+    out
+}
+
+pub(crate) fn fill_window_chunks<T: Sync, O: Send>(
+    data: &[T],
+    period: usize,
+    out: &mut [O],
+    compute: impl Fn(usize, &[T], &mut [O]) + Sync,
+) {
+    debug_assert_eq!(data.len(), out.len());
     if period == 0 || period > data.len() {
-        return out;
+        return;
     }
     let results = &mut out[period - 1..];
     #[cfg(feature = "parallel")]
@@ -331,10 +366,9 @@ pub(crate) fn map_window_chunks<T: Sync, O: Default + Clone + Send>(
                 let start = i * chunk;
                 compute(start, &data[start..start + rows.len() + period - 1], rows);
             });
-        return out;
+        return;
     }
     compute(0, data, results);
-    out
 }
 
 // A dense window has only leading nulls, which the caller masks separately.

@@ -1,3 +1,4 @@
+import numbers
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ _CANDLE_NAMES = (
 
 __all__ = [
     "ac",
+    "accbands",
     "ad",
     "adr",
     "adx",
@@ -54,6 +56,7 @@ __all__ = [
     "aroon_down",
     "aroon_up",
     "aroonosc",
+    "asi",
     "atr",
     "avgdev",
     "avgprice",
@@ -68,20 +71,26 @@ __all__ = [
     "cci_line",
     *_CANDLE_NAMES,
     "cci_signal",
+    "ce",
     "cg",
     "chop",
+    "choptr",
+    "cksp",
     "cmf",
     "cmo",
     "cmou",
     "co",
     "coppock",
     "correl",
+    "cpr",
+    "crsi",
     "cti",
     "cv",
     "dema",
     "disparity",
     "dmi_minus",
     "dmi_plus",
+    "dosc",
     "dpo",
     "dx",
     "efi",
@@ -95,7 +104,10 @@ __all__ = [
     "erbear",
     "erbull",
     "fama",
+    "fisher",
     "fosc",
+    "fractal",
+    "ha",
     "hma",
     "ibs",
     "ichimoku_base_line",
@@ -108,19 +120,28 @@ __all__ = [
     "kc_lower",
     "kc_middle",
     "kc_upper",
+    "kdj",
+    "kurtosis",
+    "kvo",
     "linearreg",
     "linearreg_angle",
     "linearreg_intercept",
     "linearreg_slope",
+    "ma",
     "macd",
     "macd_hist",
     "macd_histogram",
     "macd_line",
     "macd_signal",
+    "macdext",
+    "macdfix",
+    "macdv",
     "mama",
     "marketfi",
     "massi_line",
     "massi_signal",
+    "mavp",
+    "mcgd",
     "median",
     "medprice",
     "mfi",
@@ -145,6 +166,7 @@ __all__ = [
     "ppo_signal",
     "psar",
     "psl",
+    "pso",
     "pvi_line",
     "pvi_signal",
     "pvo_histogram",
@@ -157,13 +179,21 @@ __all__ = [
     "rocp",
     "rocr",
     "rocr100",
+    "rogerssatchell",
     "rsi",
     "rsi_line",
     "rsi_signal",
+    "rvi",
+    "rvir",
     "rvol",
+    "sharpe",
+    "si",
+    "skew",
     "sma",
+    "smi",
     "sonar_line",
     "sonar_signal",
+    "sortino",
     "ssf",
     "stddev",
     "stoch_percent_d",
@@ -188,6 +218,7 @@ __all__ = [
     "var",
     "vhf",
     "vidya",
+    "vortex",
     "vr",
     "vwap",
     "vwma",
@@ -199,11 +230,50 @@ __all__ = [
 ]
 
 
+def _is_integer(value: object) -> bool:
+    return type(value) is int or (
+        not isinstance(value, bool) and isinstance(value, numbers.Integral)
+    )
+
+
+def _check_int_range(minimum: int, maximum: int, **options: int) -> None:
+    for name, value in options.items():
+        if not _is_integer(value) or not minimum <= value <= maximum:
+            raise ValueError(
+                f"{name} must be an integer between {minimum} and {maximum}"
+            )
+
+
+def _real_option(name: str, value: float, minimum: float, maximum: float) -> float:
+    if type(value) is not float:
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise ValueError(f"{name} must be a real number")
+        value = float(value)
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
 def _register(
     function_name: str,
     args: list[IntoExpr],
     kwargs: dict[str, Any],
 ) -> pl.Expr:
+    # Only retain column names and built-in scalar options, never user Series or Expr trees.
+    cacheable = bool(kwargs)
+    for key, value in kwargs.items():
+        if type(value) is int or type(value) is float:
+            continue
+        if _is_integer(value):
+            kwargs[key] = int(value)
+        else:
+            cacheable = False
+    if cacheable and all(type(arg) is str for arg in args):
+        return _column_plugin(function_name, tuple(args), **kwargs)
+    return _plugin(function_name, tuple(args), **kwargs)
+
+
+def _plugin(function_name: str, args: tuple[IntoExpr, ...], **kwargs: Any) -> pl.Expr:
     return register_plugin_function(
         plugin_path=LIB,
         function_name=function_name,
@@ -211,6 +281,9 @@ def _register(
         kwargs=kwargs or None,
         is_elementwise=False,
     )
+
+
+_column_plugin = lru_cache(maxsize=256, typed=True)(_plugin)
 
 
 def sma(expr: IntoExpr, *, period: int) -> pl.Expr:
@@ -275,7 +348,7 @@ def tsf(expr: IntoExpr, *, period: int = 14) -> pl.Expr:
 
 
 def _ma_type(value: int) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 16:
+    if not _is_integer(value) or not 0 <= value <= 16:
         raise ValueError("ma_type must be a TA-Lib moving average code from 0 to 16")
     return value
 
@@ -1901,6 +1974,440 @@ def ultosc(
             "period_short": period_short,
             "period_medium": period_medium,
             "period_long": period_long,
+        },
+    )
+
+
+def asi(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    limit_move: float = 3.0,
+) -> pl.Expr:
+    """Return Wilder Accumulative Swing Index."""
+    limit_move = _real_option("limit_move", limit_move, 1e-08, 3e37)
+    return _register("asi", [open, high, low, close], {"limit_move": limit_move})
+
+
+def choptr(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int = 14
+) -> pl.Expr:
+    """Return Choppiness Index (True Range Box)."""
+    _check_int_range(2, 100_000, period=period)
+    return _register("choptr", [high, low, close], {"period": period})
+
+
+def crsi(
+    close: IntoExpr, *, period: int = 3, streak_period: int = 2, rank_period: int = 100
+) -> pl.Expr:
+    """Return Connors Relative Strength Index."""
+    _check_int_range(2, 100_000, period=period, streak_period=streak_period)
+    _check_int_range(2, 10_000, rank_period=rank_period)
+    return _register(
+        "crsi",
+        [close],
+        {"period": period, "streak_period": streak_period, "rank_period": rank_period},
+    )
+
+
+def dosc(
+    close: IntoExpr,
+    *,
+    period: int = 14,
+    first_period: int = 5,
+    second_period: int = 3,
+    signal_period: int = 9,
+) -> pl.Expr:
+    """Return Derivative Oscillator."""
+    _check_int_range(
+        2,
+        100_000,
+        period=period,
+        first_period=first_period,
+        second_period=second_period,
+        signal_period=signal_period,
+    )
+    return _register(
+        "dosc",
+        [close],
+        {
+            "period": period,
+            "first_period": first_period,
+            "second_period": second_period,
+            "signal_period": signal_period,
+        },
+    )
+
+
+def fisher(high: IntoExpr, low: IntoExpr, *, period: int = 10) -> pl.Expr:
+    """Return Fisher Transform as a struct with fields fisher, trigger."""
+    _check_int_range(2, 100_000, period=period)
+    return _register("fisher", [high, low], {"period": period})
+
+
+def fractal(
+    high: IntoExpr, low: IntoExpr, *, left_bars: int = 2, right_bars: int = 2
+) -> pl.Expr:
+    """Return Williams Fractal as a struct with fields swinghigh, swinglow."""
+    _check_int_range(1, 100_000, left_bars=left_bars, right_bars=right_bars)
+    return _register(
+        "fractal", [high, low], {"left_bars": left_bars, "right_bars": right_bars}
+    )
+
+
+def kdj(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    fastk_period: int = 9,
+    slowk_period: int = 3,
+    slowk_ma_type: int = 13,
+    slowd_period: int = 3,
+    slowd_ma_type: int = 13,
+) -> pl.Expr:
+    """Return KDJ Stochastic as a struct with fields k, d, j."""
+    _check_int_range(1, 100_000, fastk_period=fastk_period)
+    _check_int_range(1, 10_000, slowk_period=slowk_period, slowd_period=slowd_period)
+    return _register(
+        "kdj",
+        [high, low, close],
+        {
+            "fastk_period": fastk_period,
+            "slowk_period": slowk_period,
+            "slowk_ma_type": _ma_type(slowk_ma_type),
+            "slowd_period": slowd_period,
+            "slowd_ma_type": _ma_type(slowd_ma_type),
+        },
+    )
+
+
+def macdext(
+    close: IntoExpr,
+    *,
+    fast_period: int = 12,
+    fast_ma_type: int = 0,
+    slow_period: int = 26,
+    slow_ma_type: int = 0,
+    signal_period: int = 9,
+    signal_ma_type: int = 0,
+) -> pl.Expr:
+    """Return MACD with controllable MA type as a struct with fields macd, macdsignal, macdhist."""
+    _check_int_range(2, 10_000, fast_period=fast_period, slow_period=slow_period)
+    _check_int_range(1, 10_000, signal_period=signal_period)
+    return _register(
+        "macdext",
+        [close],
+        {
+            "fast_period": fast_period,
+            "fast_ma_type": _ma_type(fast_ma_type),
+            "slow_period": slow_period,
+            "slow_ma_type": _ma_type(slow_ma_type),
+            "signal_period": signal_period,
+            "signal_ma_type": _ma_type(signal_ma_type),
+        },
+    )
+
+
+def macdfix(close: IntoExpr, *, signal_period: int = 9) -> pl.Expr:
+    """Return Moving Average Convergence/Divergence Fix 12/26 as a struct with fields macd, macdsignal, macdhist."""
+    _check_int_range(1, 100_000, signal_period=signal_period)
+    return _register("macdfix", [close], {"signal_period": signal_period})
+
+
+def macdv(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    fast_period: int = 12,
+    slow_period: int = 26,
+    signal_period: int = 9,
+) -> pl.Expr:
+    """Return MACD-V, Volatility Normalised Momentum as a struct with fields macdv, macdvsignal, macdvhist."""
+    _check_int_range(2, 100_000, fast_period=fast_period, slow_period=slow_period)
+    _check_int_range(1, 100_000, signal_period=signal_period)
+    return _register(
+        "macdv",
+        [high, low, close],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "signal_period": signal_period,
+        },
+    )
+
+
+def pso(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    fastk_period: int = 8,
+    ema_period: int = 5,
+) -> pl.Expr:
+    """Return Premier Stochastic Oscillator."""
+    _check_int_range(1, 100_000, fastk_period=fastk_period, ema_period=ema_period)
+    return _register(
+        "pso",
+        [high, low, close],
+        {"fastk_period": fastk_period, "ema_period": ema_period},
+    )
+
+
+def si(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    limit_move: float = 3.0,
+) -> pl.Expr:
+    """Return Wilder Swing Index."""
+    limit_move = _real_option("limit_move", limit_move, 1e-08, 3e37)
+    return _register("si", [open, high, low, close], {"limit_move": limit_move})
+
+
+def smi(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    period: int = 13,
+    fast_period: int = 2,
+    slow_period: int = 25,
+    signal_period: int = 9,
+) -> pl.Expr:
+    """Return Stochastic Momentum Index as a struct with fields smi, smisignal."""
+    _check_int_range(
+        2,
+        100_000,
+        period=period,
+        fast_period=fast_period,
+        slow_period=slow_period,
+        signal_period=signal_period,
+    )
+    return _register(
+        "smi",
+        [high, low, close],
+        {
+            "period": period,
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "signal_period": signal_period,
+        },
+    )
+
+
+def vortex(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int = 14
+) -> pl.Expr:
+    """Return Vortex Indicator as a struct with fields plusvi, minusvi."""
+    _check_int_range(1, 100_000, period=period)
+    return _register("vortex", [high, low, close], {"period": period})
+
+
+def accbands(
+    high: IntoExpr, low: IntoExpr, close: IntoExpr, *, period: int = 20
+) -> pl.Expr:
+    """Return Acceleration Bands as a struct with fields upperband, middleband, lowerband."""
+    _check_int_range(2, 100_000, period=period)
+    return _register("accbands", [high, low, close], {"period": period})
+
+
+def ce(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    period: int = 22,
+    multiplier: float = 3.0,
+) -> pl.Expr:
+    """Return Chandelier Exit as a struct with fields long, short."""
+    _check_int_range(2, 100_000, period=period)
+    multiplier = _real_option("multiplier", multiplier, 0.0, 3e37)
+    return _register(
+        "ce", [high, low, close], {"period": period, "multiplier": multiplier}
+    )
+
+
+def cksp(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    period: int = 10,
+    multiplier: float = 1.0,
+    stop_period: int = 9,
+) -> pl.Expr:
+    """Return Chande Kroll Stop as a struct with fields highstop, lowstop."""
+    _check_int_range(2, 100_000, period=period)
+    multiplier = _real_option("multiplier", multiplier, 0.0, 3e37)
+    _check_int_range(1, 100_000, stop_period=stop_period)
+    return _register(
+        "cksp",
+        [high, low, close],
+        {"period": period, "multiplier": multiplier, "stop_period": stop_period},
+    )
+
+
+def cpr(high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Return Central Pivot Range as a struct with fields upperband, middleband, lowerband."""
+    return _register("cpr", [high, low, close], {})
+
+
+def ma(close: IntoExpr, *, period: int = 30, ma_type: int = 0) -> pl.Expr:
+    """Return Moving average."""
+    _check_int_range(1, 10_000, period=period)
+    return _register("ma", [close], {"period": period, "ma_type": _ma_type(ma_type)})
+
+
+def mavp(
+    close: IntoExpr,
+    periods: IntoExpr,
+    *,
+    min_period: int = 2,
+    max_period: int = 30,
+    ma_type: int = 0,
+) -> pl.Expr:
+    """Return Moving average with variable period."""
+    _check_int_range(1, 10_000, min_period=min_period, max_period=max_period)
+    if min_period > max_period:
+        raise ValueError("min_period must not exceed max_period")
+    return _register(
+        "mavp",
+        [close, periods],
+        {
+            "min_period": min_period,
+            "max_period": max_period,
+            "ma_type": _ma_type(ma_type),
+        },
+    )
+
+
+def mcgd(close: IntoExpr, *, period: int = 14) -> pl.Expr:
+    """Return McGinley Dynamic."""
+    _check_int_range(2, 100_000, period=period)
+    return _register("mcgd", [close], {"period": period})
+
+
+def ha(open: IntoExpr, high: IntoExpr, low: IntoExpr, close: IntoExpr) -> pl.Expr:
+    """Return Heikin-Ashi Candles as a struct with fields haopen, hahigh, halow, haclose."""
+    return _register("ha", [open, high, low, close], {})
+
+
+def kurtosis(close: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """Return Rolling Excess Kurtosis."""
+    _check_int_range(4, 10_000, period=period)
+    return _register("kurtosis", [close], {"period": period})
+
+
+def sharpe(
+    close: IntoExpr,
+    *,
+    period: int = 20,
+    risk_free_rate: float = 0.0,
+    annualization: float = 252.0,
+) -> pl.Expr:
+    """Return Rolling Sharpe Ratio."""
+    _check_int_range(2, 100_000, period=period)
+    risk_free_rate = _real_option("risk_free_rate", risk_free_rate, -3e37, 3e37)
+    annualization = _real_option("annualization", annualization, 0.0, 3e37)
+    return _register(
+        "sharpe",
+        [close],
+        {
+            "period": period,
+            "risk_free_rate": risk_free_rate,
+            "annualization": annualization,
+        },
+    )
+
+
+def skew(close: IntoExpr, *, period: int = 30) -> pl.Expr:
+    """Return Rolling Skewness."""
+    _check_int_range(3, 100_000, period=period)
+    return _register("skew", [close], {"period": period})
+
+
+def sortino(
+    close: IntoExpr, *, period: int = 20, mar: float = 0.0, annualization: float = 252.0
+) -> pl.Expr:
+    """Return Rolling Sortino Ratio."""
+    _check_int_range(2, 100_000, period=period)
+    mar = _real_option("mar", mar, -3e37, 3e37)
+    annualization = _real_option("annualization", annualization, 0.0, 3e37)
+    return _register(
+        "sortino",
+        [close],
+        {"period": period, "mar": mar, "annualization": annualization},
+    )
+
+
+def rogerssatchell(
+    open: IntoExpr,
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    *,
+    period: int = 10,
+    annualization: float = 252.0,
+) -> pl.Expr:
+    """Return Rogers-Satchell Volatility."""
+    _check_int_range(1, 100_000, period=period)
+    annualization = _real_option("annualization", annualization, 0.0, 3e37)
+    return _register(
+        "rogerssatchell",
+        [open, high, low, close],
+        {"period": period, "annualization": annualization},
+    )
+
+
+def rvi(close: IntoExpr, *, period: int = 14, stddev_period: int = 10) -> pl.Expr:
+    """Return Relative Volatility Index."""
+    _check_int_range(1, 100_000, period=period)
+    _check_int_range(2, 100_000, stddev_period=stddev_period)
+    return _register("rvi", [close], {"period": period, "stddev_period": stddev_period})
+
+
+def rvir(
+    high: IntoExpr, low: IntoExpr, *, period: int = 14, stddev_period: int = 10
+) -> pl.Expr:
+    """Return Relative Volatility Index, refined high/low form."""
+    _check_int_range(1, 100_000, period=period)
+    _check_int_range(2, 100_000, stddev_period=stddev_period)
+    return _register(
+        "rvir", [high, low], {"period": period, "stddev_period": stddev_period}
+    )
+
+
+def kvo(
+    high: IntoExpr,
+    low: IntoExpr,
+    close: IntoExpr,
+    volume: IntoExpr,
+    *,
+    fast_period: int = 34,
+    slow_period: int = 55,
+    signal_period: int = 13,
+) -> pl.Expr:
+    """Return Klinger Volume Oscillator as a struct with fields kvo, kvosignal."""
+    _check_int_range(
+        2,
+        100_000,
+        fast_period=fast_period,
+        slow_period=slow_period,
+        signal_period=signal_period,
+    )
+    return _register(
+        "kvo",
+        [high, low, close, volume],
+        {
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+            "signal_period": signal_period,
         },
     )
 
