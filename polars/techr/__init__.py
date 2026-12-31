@@ -519,7 +519,12 @@ def alligator(
     lips_period: int = 5,
     lips_shift: int = 3,
 ) -> pl.Expr:
-    """Return jaw, teeth and lips aligned with input bars. Shifts affect chart display only."""
+    """Return unshifted jaw, teeth and lips aligned with the input bars.
+
+    For compatibility, jaw_shift, teeth_shift and lips_shift are validated
+    but do not move the returned values. Apply display offsets yourself,
+    for example with expr.struct.field("jaw").shift(jaw_shift).
+    """
     _check_int_range(
         1,
         100_000,
