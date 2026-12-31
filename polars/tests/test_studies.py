@@ -53,6 +53,7 @@ def test_study_restarts_after_gap(
     assert isinstance(result, pl.DataFrame)
     dense = frame.rechunk().select(columns)
     assert dense.equals(result.head(len(rows)))
+    offsets = {"zigzag_pivotidx": len(rows) + 1}
     for line in result:
         expected = json.loads(
             (data / "expected" / f"{line.name}_{symbol}.json").read_text()
@@ -61,7 +62,7 @@ def test_study_restarts_after_gap(
             expected, abs=1e-7, rel=1e-8
         )
         assert line.slice(len(rows), warmup + 1).null_count() == warmup + 1
-        assert line[len(rows) + 1 + warmup] is not None
+        assert line.tail(len(rows)).equals(dense[line.name] + offsets.get(line.name, 0))
 
 
 def test_sqzmom_flat_decimal_after_gap() -> None:
