@@ -1,4 +1,5 @@
 use super::momentum::{runs, seed, write_macd, Average};
+use super::Series;
 use crate::utils::{finite_window, WindowValue};
 
 /// Volatility-normalized MACD, its signal and histogram.
@@ -9,7 +10,7 @@ pub fn macdv(
     fast: usize,
     slow: usize,
     signal: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     macdv_impl(h, l, c, fast, slow, signal)
 }
 

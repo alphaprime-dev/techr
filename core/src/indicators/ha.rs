@@ -1,3 +1,4 @@
+use super::Series;
 use crate::utils::{finite_window, WindowValue};
 
 /// Heikin-Ashi open, high, low and close, restarted after missing bars.
@@ -6,12 +7,7 @@ pub fn ha(
     h: &[Option<f64>],
     l: &[Option<f64>],
     c: &[Option<f64>],
-) -> (
-    Vec<Option<f64>>,
-    Vec<Option<f64>>,
-    Vec<Option<f64>>,
-    Vec<Option<f64>>,
-) {
+) -> (Series, Series, Series, Series) {
     ha_impl(o, h, l, c)
 }
 

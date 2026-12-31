@@ -1,11 +1,8 @@
+use super::Series;
 use crate::utils::{finite_window, WindowValue};
 
 /// Upper, central and lower pivot levels from the preceding bar.
-pub fn cpr(
-    h: &[Option<f64>],
-    l: &[Option<f64>],
-    c: &[Option<f64>],
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+pub fn cpr(h: &[Option<f64>], l: &[Option<f64>], c: &[Option<f64>]) -> (Series, Series, Series) {
     cpr_impl(h, l, c)
 }
 

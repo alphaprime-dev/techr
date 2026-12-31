@@ -1,11 +1,9 @@
 use super::momentum::{runs, seed, write_macd, Average};
+use super::Series;
 use crate::utils::WindowValue;
 
 /// MACD with fixed 12/26 smoothing constants of 0.15 and 0.075.
-pub fn macdfix(
-    c: &[Option<f64>],
-    signal: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+pub fn macdfix(c: &[Option<f64>], signal: usize) -> (Series, Series, Series) {
     macdfix_impl(c, signal)
 }
 

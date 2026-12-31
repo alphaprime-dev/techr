@@ -1,5 +1,6 @@
 use super::momentum::{extrema, runs, Average};
 use super::MaType;
+use super::Series;
 use crate::utils::{finite_window, WindowValue};
 
 /// Stochastic K and D with a J line equal to three times K minus twice D.
@@ -13,7 +14,7 @@ pub fn kdj(
     k_type: MaType,
     d: usize,
     d_type: MaType,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     kdj_impl(h, l, c, period, k, k_type, d, d_type)
 }
 

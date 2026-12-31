@@ -1,3 +1,4 @@
+use super::Series;
 use crate::utils::{finite_window, for_each_rolling_block, WindowValue};
 
 /// Acceleration bands around the moving average of closing prices.
@@ -6,7 +7,7 @@ pub fn accbands(
     l: &[Option<f64>],
     c: &[Option<f64>],
     period: usize,
-) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+) -> (Series, Series, Series) {
     accbands_impl(h, l, c, period)
 }
 
