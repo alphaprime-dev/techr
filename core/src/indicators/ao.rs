@@ -109,29 +109,34 @@ fn scan(
             (fast, slow, count) = (0., 0., 0);
             continue;
         };
-        let drop_old = |sum, period: usize| {
-            crate::utils::drop_term(sum, expired(i - period), || {
-                (i + 1 - period..i).map(&expired)
-            })
-        };
-        if count >= longest {
-            fast = drop_old(fast, fast_period);
-            slow = drop_old(slow, slow_period);
-        } else {
-            if count >= fast_period {
-                fast = drop_old(fast, fast_period);
-            }
-            if count >= slow_period {
-                slow = drop_old(slow, slow_period);
-            }
-            count += 1;
+        if count >= fast_period {
+            fast = deduct(fast, i, fast_period, &expired);
         }
+        if count >= slow_period {
+            slow = deduct(slow, i, slow_period, &expired);
+        }
+        count = (count + 1).min(longest);
         fast += price;
         slow += price;
         if count == longest {
             emit(i, fast / fast_period as f64 - slow / slow_period as f64);
         }
     }
+}
+
+#[inline(always)]
+fn deduct(sum: f64, i: usize, period: usize, expired: &impl Fn(usize) -> f64) -> f64 {
+    let old = expired(i - period);
+    let rest = sum - old;
+    if crate::utils::needs_rebuild(rest, old) {
+        return rebuild(sum, old, i, period, expired);
+    }
+    rest
+}
+
+#[cold]
+fn rebuild(sum: f64, old: f64, i: usize, period: usize, expired: &impl Fn(usize) -> f64) -> f64 {
+    crate::utils::drop_term(sum, old, || (i + 1 - period..i).map(expired))
 }
 
 #[test]
