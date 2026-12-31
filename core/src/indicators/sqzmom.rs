@@ -161,6 +161,19 @@ mod tests {
     }
 
     #[test]
+    fn momentum_recovers_after_both_price_and_regression_windows_roll_over() {
+        let mut x: Vec<_> = (0..120).map(|i| Some((i % 11 + 1) as f64)).collect();
+        x[44] = Some(1e20);
+        for period in [3, 10, 20] {
+            let compute = |x: &[Option<f64>]| sqzmom(x, x, x, period, 2., period, [2., 1.5, 1.]).0;
+            let actual = compute(&x);
+            let fresh = compute(&x[45..]);
+            let i = 2 * period - 2;
+            assert!((actual[45 + i].unwrap() - fresh[i].unwrap()).abs() < 1e-10);
+        }
+    }
+
+    #[test]
     fn neutral_on_zero_range() {
         let x = [Some(0.); 68];
         let (a, b) = sqzmom(&x, &x, &x, 20, 2., 20, [2., 1.5, 1.]);

@@ -64,12 +64,16 @@ impl Regression {
         // Each block starts at the same recentering point as the serial scan.
         let compute_block = |(block, rows): (usize, &mut [O])| {
             let start = block * block_size;
-            let base = x[start];
-            let (mut sum, mut cov) = (0.0, 0.0);
-            for (j, &v) in x[start..start + period].iter().enumerate() {
-                sum += v - base;
-                cov += (j as f64 - mid) * (v - base);
-            }
+            let seed = |start: usize| {
+                let base = x[start];
+                let (mut sum, mut cov) = (0.0, 0.0);
+                for (j, &v) in x[start..start + period].iter().enumerate() {
+                    sum += v - base;
+                    cov += (j as f64 - mid) * (v - base);
+                }
+                (base, sum, cov)
+            };
+            let (mut base, mut sum, mut cov) = seed(start);
             let end = start + period - 1;
             rows[0] = O::from(project(base + sum / n, cov * scale, mid));
             for (j, row) in rows.iter_mut().enumerate().skip(1) {
@@ -78,6 +82,11 @@ impl Regression {
                 let new = x[i] - base;
                 cov += mid * (old + new) - (sum - old);
                 sum += new - old;
+                if crate::utils::needs_rebuild(base + sum / n, x[i - period])
+                    && (x[i].abs() < x[i - period].abs() || !sum.is_finite())
+                {
+                    (base, sum, cov) = seed(i + 1 - period);
+                }
                 *row = O::from(project(base + sum / n, cov * scale, mid));
             }
         };
@@ -95,4 +104,13 @@ impl Regression {
             .enumerate()
             .for_each(compute_block);
     }
+}
+
+#[test]
+fn recovers_after_dominant_value_expires() {
+    let x = [1e20, 1., 2., 3., 4., 5.].map(Some);
+    let values = linearreg(&x, 3);
+    let x = &x[1..];
+    let fresh = linearreg(x, 3);
+    assert_eq!(&values[3..], &fresh[2..]);
 }
