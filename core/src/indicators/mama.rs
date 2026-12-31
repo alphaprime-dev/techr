@@ -69,8 +69,12 @@ pub(super) fn hilbert(x: &[f64], start: usize, mut emit: impl FnMut(usize, f64, 
     for i in 3..x.len() {
         sum += x[i];
         sum -= trailing;
-        trailing = x[i - 3];
         weighted += 4.0 * x[i];
+        if crate::utils::needs_rebuild(sum, trailing) || !weighted.is_finite() {
+            sum = x[i - 3] + x[i - 2] + x[i - 1] + x[i];
+            weighted = x[i - 3] + 2. * x[i - 2] + 3. * x[i - 1] + 4. * x[i];
+        }
+        trailing = x[i - 3];
         let smooth = weighted * 0.1;
         weighted -= sum;
         if i < start {
@@ -135,4 +139,12 @@ impl Hilbert {
         self.high = [next_high, high[0], high[1], high[2]];
         (next_low - low[5] - high[3] + high[1]) * gain
     }
+}
+
+#[test]
+fn prefilter_discards_an_extreme_price_before_hilbert_warmup() {
+    let mut x: Vec<_> = (0..80).map(|i| Some((i % 7) as f64)).collect();
+    let expected = mama(&x, 0.5, 0.05);
+    x[0] = Some(1e20);
+    assert_eq!(mama(&x, 0.5, 0.05), expected);
 }

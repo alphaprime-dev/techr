@@ -83,7 +83,9 @@ impl FinitePrices<'_> {
                 tr += range(i);
                 let center = mean / kc as f64;
                 diff.push(c - ((h + l) / 2. + center) / 2.);
-                mean -= close[i + 1 - kc];
+                mean = crate::utils::drop_term(mean, close[i + 1 - kc], || {
+                    close[i + 2 - kc..=i].iter().copied()
+                });
                 if i < first {
                     return;
                 }
@@ -109,9 +111,11 @@ impl FinitePrices<'_> {
                     0.
                 };
                 let old = close[i + 1 - bb];
-                sum -= old;
-                squares -= old * old;
-                tr -= range(i + 1 - kc);
+                sum = crate::utils::drop_term(sum, old, || close[i + 2 - bb..=i].iter().copied());
+                squares = crate::utils::drop_term(squares, old * old, || {
+                    close[i + 2 - bb..=i].iter().map(|v| v * v)
+                });
+                tr = crate::utils::drop_term(tr, range(i + 1 - kc), || (i + 2 - kc..=i).map(range));
             },
         );
         // A non-finite intermediate invalidates only its regression windows.
@@ -144,6 +148,16 @@ mod tests {
             assert_indicator("sqzmom_momentum", symbol, &scores.0);
             assert_indicator("sqzmom_squeeze", symbol, &scores.1);
         }
+    }
+
+    #[test]
+    fn squeeze_recovers_when_a_large_range_expires() {
+        let mut high = [Some(2.); 9];
+        high[3] = Some(1e20);
+        let low = [Some(0.); 9];
+        let close = [Some(1.); 9];
+        let (_, level) = sqzmom(&high, &low, &close, 2, 2., 2, [2., 1.5, 1.]);
+        assert_eq!(level[5], Some(3.));
     }
 
     #[test]

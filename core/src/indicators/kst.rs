@@ -63,12 +63,12 @@ impl FinitePrices<'_> {
             if matches!(roc_ma, MaType::Sma | MaType::Default) {
                 let rates: Vec<_> = rates.collect();
                 let mut sum = rates[..back[j]].iter().sum::<f64>();
-                for (value, (&new, &old)) in
-                    values.iter_mut().zip(rates[back[j]..].iter().zip(&rates))
-                {
+                for (i, (value, &new)) in values.iter_mut().zip(&rates[back[j]..]).enumerate() {
                     sum += new;
                     *value += weight * (sum / periods[j] as f64);
-                    sum -= old;
+                    sum = crate::utils::drop_term(sum, rates[i], || {
+                        rates[i + 1..i + 1 + back[j]].iter().copied()
+                    });
                 }
             } else {
                 let raw: Line = rates.map(Some).collect();
@@ -106,7 +106,9 @@ impl FinitePrices<'_> {
             for i in delay..sums.len() {
                 total += sums[i];
                 sig[first + i] = total / signal as f64;
-                total -= sums[i - delay];
+                total = crate::utils::drop_term(total, sums[i - delay], || {
+                    sums[i + 1 - delay..=i].iter().copied()
+                });
             }
             return Some(([line, sig], first + delay));
         }
@@ -125,6 +127,14 @@ impl FinitePrices<'_> {
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable};
+
+    #[test]
+    fn recovers_after_dominant_value_expires() {
+        let x = [1., 1e20, 1., 2., 4., 8., 16.].map(Some);
+        let (line, signal) = kst(&x, [1; 4], [2; 4], 2);
+        assert_eq!(line[4], Some(1000.));
+        assert_eq!(signal[5], Some(1000.));
+    }
 
     #[test]
     fn matches_expected_market_values() {

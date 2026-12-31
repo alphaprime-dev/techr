@@ -128,6 +128,41 @@ fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce(
     rebuilt
 }
 
+#[inline]
+pub(crate) fn drop_term<I: Iterator<Item = f64>>(
+    sum: f64,
+    old: f64,
+    remaining: impl FnOnce() -> I,
+) -> f64 {
+    let rest = sum - old;
+    if needs_rebuild(rest, old) {
+        recover(rest, old, remaining)
+    } else {
+        rest
+    }
+}
+
+#[cold]
+fn recover<I: Iterator<Item = f64>>(rest: f64, old: f64, remaining: impl FnOnce() -> I) -> f64 {
+    if !rest.is_finite() {
+        return remaining().sum();
+    }
+    let threshold = old.abs();
+
+    let mut rebuilt = 0.;
+    let mut magnitude = 0.;
+    for value in remaining() {
+        // Opposing signed values can cancel on every bar (e.g. Qstick).
+        // Stop as soon as the outgoing value no longer dominates.
+        magnitude += value.abs();
+        if magnitude >= threshold {
+            return rest;
+        }
+        rebuilt += value;
+    }
+    rebuilt
+}
+
 pub(crate) fn remaining_movement<T: Copy + Into<Option<f64>>>(
     total: f64,
     first: f64,

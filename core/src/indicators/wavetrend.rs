@@ -54,7 +54,6 @@ impl FinitePrices<'_> {
         let mut a = vec![0.; len_rows];
         let mut b = vec![0.; len_rows];
         let (mut esa, mut dev, mut wave, mut sum, mut prev) = (0., 0., 0., 0., 0.);
-        let mut buffer = vec![0.; signal];
         for i in 0..len_rows {
             let (h, l, c) = (high[i], low[i], close[i]);
             let price = (h + l + c) / 3.;
@@ -99,13 +98,15 @@ impl FinitePrices<'_> {
                 s.mul_add(wave, (1. - s) * ci)
             };
             sum += wave;
-            buffer[i % signal] = wave;
+            a[i] = wave;
             if i + 1 >= first + signal {
-                a[i] = wave;
                 b[i] = sum / signal as f64;
-                sum -= buffer[(i + 1) % signal];
+                sum = crate::utils::drop_term(sum, a[i + 1 - signal], || {
+                    a[i + 2 - signal..=i].iter().copied()
+                });
             }
         }
+        a[first..first + signal - 1].fill(0.);
         Some(([a, b], first + signal - 1))
     }
 }
