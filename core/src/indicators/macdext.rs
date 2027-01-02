@@ -134,6 +134,22 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn weighted_legs_converge_to_zero_when_prices_flatten() {
+        use MaType::{Hma, Sma, Wma};
+        let mut prices: Vec<_> = (0..60).map(|i| Some(1e9 + (i % 7) as f64 * 0.1)).collect();
+        prices.resize(150, Some(1e9));
+        for (kind, fast, slow) in [(Wma, 17, 30), (Hma, 20, 36)] {
+            let (line, signal, hist) = macdext(&prices, fast, kind, slow, kind, 2, Sma);
+            let mut state = stream::Macdext::new(fast, kind, slow, kind, 2, Sma);
+            state.initialize(&prices[..149]);
+            let expected = (line[149], signal[149], hist[149]);
+            assert_eq!(expected, (Some(0.), Some(0.), Some(0.)));
+            assert_eq!(state.preview(1e9), expected);
+            assert_eq!(state.commit(1e9), expected);
+        }
+    }
+
+    #[test]
     fn recovers_after_dominant_value_expires() {
         let x = [1e20, 1., 1., 1., 1., 1.].map(Some);
         for signal in [1, 2] {

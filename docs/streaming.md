@@ -41,6 +41,17 @@ rules for warm-up and recovery.
 
 - **Ichimoku** places the lagging span before the current bar and the two
   leading spans after it. Use `displacement()` in Rust or `displacement` in
-  JavaScript for the offset in bars.
+  JavaScript for the offset in bars. When the history first reaches the base
+  period (26 bars by default), call `initialize` with all bars to fill earlier
+  conversion values and any shorter leading span B.
+- **NVI and PVI** hide their initial value until the second bar. If the first
+  close and volume are present, call `initialize` with both bars to populate
+  the first index value (1000).
+- **MACD** with equal fast and slow periods needs a refresh when the history
+  first reaches that period. Call `initialize` to set the MACD line to zero
+  for every bar with a closing price.
 - **WMA** caps its period at the available history. If you display a shorter
   history, refresh the full result as it grows until the window fills.
+  This also applies to MA with WMA selected, KDJ with a weighted K or D,
+  and MACDEXT with a weighted signal. After a gap, KDJ and MACDEXT start
+  a new run, so refresh while the selected average warms up again.

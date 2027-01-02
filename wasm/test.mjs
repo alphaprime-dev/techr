@@ -209,6 +209,36 @@ for (const [label, source] of [
   })
 }
 
+test('equal-period MACD fills earlier values with zero once the window is full', t => {
+  const state = new api.stream.MACD({ fastPeriod: 2, slowPeriod: 2 })
+  t.after(() => state.free())
+  assert.ok(Number.isNaN(state.commit(10).macd))
+  assert.deepEqual(state.initialize([10, 11]).macd, new Float64Array([0, 0]))
+})
+
+for (const key of ['NVI', 'PVI']) {
+  test(`${key} restores the first index value when two bars are loaded`, t => {
+    const state = new api.stream[key]()
+    t.after(() => state.free())
+    const line = key.toLowerCase()
+    assert.ok(Number.isNaN(state.commit({ close: 10, volume: 100 })[line]))
+    const history = state.initialize({ close: [10, 12], volume: [100, 80] })
+    assert.equal(history[line][0], 1000)
+  })
+}
+
+test('Ichimoku restores earlier values when history reaches the base period', t => {
+  const state = new api.stream.ICHIMOKU({ baseLinePeriod: 3, conversionLinePeriod: 2, leadingSpanBPeriod: 2 })
+  t.after(() => state.free())
+  state.commit({ high: 4, low: 2, close: 3 })
+  const second = state.commit({ high: 6, low: 4, close: 5 })
+  assert.ok(Number.isNaN(second.conversionLine))
+  assert.ok(Number.isNaN(second.leadingSpanB))
+  const history = state.initialize({ high: [4, 6, 8], low: [2, 4, 6], close: [3, 5, 7] })
+  assert.equal(history.conversionLine[1], 4)
+  assert.equal(history.leadingSpanB[1 + state.displacement], 4)
+})
+
 test('Ichimoku assigns the new close to the displaced lagging span', t => {
   const state = new api.stream.ICHIMOKU({ baseLinePeriod: 2, conversionLinePeriod: 2, leadingSpanBPeriod: 2 })
   t.after(() => state.free())

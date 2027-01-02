@@ -33,7 +33,9 @@ composite_stream!(
         width: usize = 0,
         sum: f64 = 0.,
         weighted: f64 = 0.,
-        slides: usize = 0
+        slides: usize = 0,
+        peak: f64 = 0.,
+        integral: bool = true
     },
     |s| {
         if s.period == 0 { return None; }
@@ -41,6 +43,8 @@ composite_stream!(
         s.width = (s.width + 1).min(s.period);
         let Some(x) = data else {
             s.window.clear();
+            s.peak = 0.;
+            s.integral = true;
             s.sum = 0.;
             s.weighted = 0.;
             s.slides = 0;
@@ -48,18 +52,28 @@ composite_stream!(
         };
         if s.period == 1 { return Some(x); }
         s.window.push_back(x);
+        s.peak = s.peak.max(x.abs());
+        s.integral &= x.fract() == 0.;
         s.sum += x;
         s.weighted += s.window.len() as f64 * x;
         if s.window.len() < s.width { return None; }
         let n = s.width as f64;
-        // Short windows also seed nested smoothers. Preserve the batch addition
-        // order there, especially when opposite-signed rates nearly cancel.
-        let numerator = if s.width <= 16 {
+        let divisor = (n + 1.) / 2. * n;
+        // Subtracting two averages can expose absolute rounding error even
+        // when each price has tiny relative error. Track the scale since the
+        // last rebuild, including expired prices that affected the sums.
+        let exact = s.integral && s.peak * divisor <= (1_u64 << 52) as f64;
+        let slides = s.slides as f64;
+        // Estimate one rounding per term and the accumulated sum error
+        // carried into each slide. Reserve a tenth of the SDK absolute tolerance.
+        let roundoff = s.peak * f64::EPSILON * (n + slides * (2. + slides / n));
+        // Before the first slide, the running sum is already in batch order.
+        let numerator = if s.period <= 16 || (s.slides != 0 && !exact && roundoff > 1e-9) {
             s.window.iter().enumerate().fold(0., |sum,(i,v)| sum + *v * (i+1) as f64)
         } else {
             s.weighted
         };
-        let result = numerator / ((n + 1.) / 2. * n);
+        let result = numerator / divisor;
         if s.width == s.period {
             // Every surviving weight decreases by one as the window advances.
             let old = s.window.pop_front()?;
@@ -70,7 +84,11 @@ composite_stream!(
             if s.slides >= s.period.max(256) || crate::utils::needs_rebuild(s.sum, old) || !s.weighted.is_finite() {
                 s.sum = 0.;
                 s.weighted = 0.;
+                s.peak = 0.;
+                s.integral = true;
                 for (i, &v) in s.window.iter().enumerate() {
+                    s.peak = s.peak.max(v.abs());
+                    s.integral &= v.fract() == 0.;
                     s.sum += v;
                     s.weighted += (i + 1) as f64 * v;
                 }
@@ -94,6 +112,19 @@ mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn opposite_signed_prices_cancel_to_zero_after_a_slide() {
+        let mut prices: Vec<_> = (0..30).map(|i| Some(1e12 + i as f64 * 0.1)).collect();
+        // The last price cancels the preceding 29 weighted terms in batch order.
+        let next = -14_500_000_000_028.518;
+        let mut state = stream::Wma::new(30);
+        state.initialize(&prices);
+        prices.push(Some(next));
+        assert_eq!(wma(&prices, 30)[30], Some(0.));
+        assert_eq!(state.preview(next), Some(0.));
+        assert_eq!(state.commit(next), Some(0.));
+    }
 
     #[test]
     fn stream_tracks_latest_average_through_gaps_and_reinitialization() {
