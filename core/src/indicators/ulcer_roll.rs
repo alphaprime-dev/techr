@@ -28,7 +28,7 @@ pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 composite_stream!(
     UlcerRoll,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
     {
         peaks: Block<f64> = Block::default(),

@@ -11,121 +11,60 @@ pub fn co(
     stream::Co::new(period_short, period_long).initialize(highs, lows, closes, volumes)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Co {
-        period_short: usize,
-        period_long: usize,
-        ad: f64,
-        short: Option<f64>,
-        long: Option<f64>,
-        count: usize,
+composite_stream!(
+    Co,
+    (high, low, close, volume),
+    (
+        period_short: usize = 3 => DEFAULT_PERIOD_SHORT,
+        period_long: usize = 10 => DEFAULT_PERIOD_LONG
+    ), 1,
+    {
+        ad: f64 = 0.,
+        short: Option<f64> = None,
+        long: Option<f64> = None,
+        count: usize = 0,
+    },
+    |s| {
+        if s.period_short == 0 || s.period_long == 0 {
+            return None;
+        }
+        if s.period_short == s.period_long {
+            s.count += 1;
+            return (s.count >= s.period_long.max(2)
+                && high? != low?
+                && close.is_some()
+                && volume.is_some())
+            .then_some(0.);
+        }
+        let (Some(high), Some(low), Some(close), Some(volume)) = (high, low, close, volume)
+        else {
+            if s.count < s.period_long {
+                s.count = 0;
+                s.short = None;
+                s.long = None;
+            }
+            return None;
+        };
+        s.count += 1;
+        if high == low {
+            return None;
+        }
+        s.ad += super::calc_clv(high, low, close) * volume;
+        let smooth = |previous: Option<f64>, period: usize| {
+            let alpha = 2. / (period as f64 + 1.);
+            if period == 1 {
+                s.ad
+            } else {
+                previous.map_or(s.ad, |prev| s.ad * alpha + prev * (1. - alpha))
+            }
+        };
+        let short = smooth(s.short, s.period_short);
+        let long = smooth(s.long, s.period_long);
+        s.short = Some(short);
+        s.long = Some(long);
+        (s.count >= s.period_long).then_some(short - long)
     }
-
-    impl Default for Co {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD_SHORT, Self::DEFAULT_PERIOD_LONG)
-        }
-    }
-
-    impl Co {
-        pub const DEFAULT_PERIOD_SHORT: usize = 3;
-        pub const DEFAULT_PERIOD_LONG: usize = 10;
-
-        pub fn new(period_short: usize, period_long: usize) -> Self {
-            Self {
-                period_short,
-                period_long,
-                ad: 0.,
-                short: None,
-                long: None,
-                count: 0,
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            high: &[Option<f64>],
-            low: &[Option<f64>],
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
-                return vec![None; high.len()];
-            }
-
-            (0..high.len())
-                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-            let volume = volume.into();
-            if self.period_short == 0 || self.period_long == 0 {
-                return None;
-            }
-            if self.period_short == self.period_long {
-                self.count += 1;
-                return (self.count >= self.period_long.max(2)
-                    && high? != low?
-                    && close.is_some()
-                    && volume.is_some())
-                .then_some(0.);
-            }
-            let (Some(high), Some(low), Some(close), Some(volume)) = (high, low, close, volume)
-            else {
-                if self.count < self.period_long {
-                    self.count = 0;
-                    self.short = None;
-                    self.long = None;
-                }
-                return None;
-            };
-            self.count += 1;
-            if high == low {
-                return None;
-            }
-            self.ad += super::calc_clv(high, low, close) * volume;
-            let smooth = |previous: Option<f64>, period: usize| {
-                let alpha = 2. / (period as f64 + 1.);
-                if period == 1 {
-                    self.ad
-                } else {
-                    previous.map_or(self.ad, |prev| self.ad * alpha + prev * (1. - alpha))
-                }
-            };
-            let short = smooth(self.short, self.period_short);
-            let long = smooth(self.long, self.period_long);
-            self.short = Some(short);
-            self.long = Some(long);
-            (self.count >= self.period_long).then_some(short - long)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period_short, self.period_long);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

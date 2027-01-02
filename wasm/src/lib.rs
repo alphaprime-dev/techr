@@ -1,6 +1,14 @@
 use techr_core::stream;
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+pub fn max_ma_type() -> u8 {
+    (0..=u8::MAX)
+        .take_while(|&code| techr_core::MaType::from_code(code).is_some())
+        .last()
+        .expect("moving average codes start at zero")
+}
+
 fn nullable(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
@@ -40,6 +48,8 @@ macro_rules! bind {
         #[derive(Default)]
         pub struct $state(stream::$state);
 
+        // The native ABI takes one argument per column and per flat JS option.
+        #[allow(clippy::too_many_arguments)]
         #[wasm_bindgen]
         impl $state {
             #[wasm_bindgen(constructor)]
@@ -80,10 +90,3 @@ macro_rules! bind {
 }
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-
-#[wasm_bindgen]
-impl Ichimoku {
-    pub fn displacement(&self) -> usize {
-        self.0.displacement()
-    }
-}

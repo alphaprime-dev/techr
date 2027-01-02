@@ -1,6 +1,7 @@
 #[macro_use]
 mod streaming;
 mod history;
+mod rolling;
 
 type Series = Vec<Option<f64>>;
 

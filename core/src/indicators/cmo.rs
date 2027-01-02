@@ -59,75 +59,43 @@ fn compute<T: Default + From<f64> + Copy>(
     out
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Cmo {
-        period: usize,
-        previous: Option<f64>,
-        count: usize,
-        up: f64,
-        down: f64,
+composite_stream!(
+    Cmo,
+    (value),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        count: usize = 0,
+        up: f64 = 0.,
+        down: f64 = 0.,
+    },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let Some(price) = value.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        let delta = price - s.previous.replace(price)?;
+        s.up += delta.max(0.);
+        s.down += (-delta).max(0.);
+        s.count += 1;
+        if s.count < s.period {
+            return None;
+        }
+        let inv = (s.period as f64).recip();
+        let up = s.up * inv;
+        let down = s.down * inv;
+        s.up = up * (s.period as f64 - 1.);
+        s.down = down * (s.period as f64 - 1.);
+        Some(if up + down == 0. {
+            0.
+        } else {
+            100. * ((up - down) / (up + down))
+        })
     }
-
-    impl Default for Cmo {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Cmo {
-        pub const DEFAULT_PERIOD: usize = 14;
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                previous: None,
-                count: 0,
-                up: 0.,
-                down: 0.,
-            }
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).collect()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            if self.period < 2 {
-                return None;
-            }
-            let Some(price) = value.into().filter(|x| x.is_finite()) else {
-                self.reset();
-                return None;
-            };
-            let delta = price - self.previous.replace(price)?;
-            self.up += delta.max(0.);
-            self.down += (-delta).max(0.);
-            self.count += 1;
-            if self.count < self.period {
-                return None;
-            }
-            let inv = (self.period as f64).recip();
-            let up = self.up * inv;
-            let down = self.down * inv;
-            self.up = up * (self.period as f64 - 1.);
-            self.down = down * (self.period as f64 - 1.);
-            Some(if up + down == 0. {
-                0.
-            } else {
-                100. * ((up - down) / (up + down))
-            })
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

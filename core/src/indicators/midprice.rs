@@ -60,7 +60,7 @@ pub fn midprice_dense(highs: &[f64], lows: &[f64], period: usize) -> Option<(Vec
 
 composite_stream!(
     Midprice,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 1,
     { window: RangeWindow = RangeWindow::default() },
     |s| {

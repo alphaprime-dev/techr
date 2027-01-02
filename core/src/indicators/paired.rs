@@ -73,7 +73,7 @@ fn finish((_, _, _, xx, yy, xy): Summary, returns: bool) -> f64 {
 #[derive(Clone, Default)]
 pub(super) struct PairWindow {
     previous: Option<(f64, f64)>,
-    values: super::statistics::Block<Summary>,
+    values: super::rolling::Block<Summary>,
 }
 
 impl PairWindow {

@@ -90,7 +90,7 @@ fn flow_index(positive: f64, negative: f64) -> Option<f64> {
 
 composite_stream!(
     Mfi,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (high, low, close, volume), (period: usize = 14 => DEFAULT_PERIOD), 1,
     { previous: Option<f64> = None, flows: Block<(f64, f64)> = Block::default() },
     |s| {

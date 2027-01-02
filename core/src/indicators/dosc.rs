@@ -108,7 +108,7 @@ composite_stream!(
     Dosc,
     use super::super::momentum::Strength;
     use super::super::momentum::Average;
-    use super::super::momentum::Mean;
+    use super::super::rolling::Mean;
     (close),
     (period: usize = 14 => DEFAULT_PERIOD,
      first_period: usize = 5 => DEFAULT_FIRST_PERIOD,

@@ -143,90 +143,28 @@ fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
     raw.is_finite().then_some(raw)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Eom {
-        period: usize,
-        signal_period: usize,
-        scale: f64,
-        previous: Option<f64>,
-        line: super::Average,
-        signal: super::Average,
+composite_stream!(
+    Eom,
+    (high, low, volume),
+    (
+        period: usize = 14 => DEFAULT_PERIOD,
+        signal_period: usize = 3 => DEFAULT_SIGNAL_PERIOD,
+        scale: f64 = 10000.0 => DEFAULT_SCALE
+    ), 2,
+    {
+        previous: Option<f64> = None,
+        line: super::Average = super::Average::default(),
+        signal: super::Average = super::Average::default(),
+    },
+    |s| {
+        let raw = super::movement(&mut s.previous, high, low, volume, s.scale);
+        if volume == Some(0.) {
+            return (None, None);
+        }
+        let line = s.line.next(raw, s.period);
+        (line, s.signal.next(line, s.signal_period))
     }
-
-    impl Default for Eom {
-        fn default() -> Self {
-            Self::new(
-                Self::DEFAULT_PERIOD,
-                Self::DEFAULT_SIGNAL_PERIOD,
-                Self::DEFAULT_SCALE,
-            )
-        }
-    }
-
-    impl Eom {
-        pub const DEFAULT_PERIOD: usize = 14;
-        pub const DEFAULT_SIGNAL_PERIOD: usize = 3;
-        pub const DEFAULT_SCALE: f64 = 10000.0;
-
-        pub fn new(period: usize, signal_period: usize, scale: f64) -> Self {
-            Self {
-                period,
-                signal_period,
-                scale,
-                previous: None,
-                line: super::Average::default(),
-                signal: super::Average::default(),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            high: &[Option<f64>],
-            low: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-            self.reset();
-            if low.len() != high.len() || volume.len() != high.len() {
-                return (vec![None; high.len()], vec![None; high.len()]);
-            }
-
-            (0..high.len())
-                .map(|i| self.commit(high[i], low[i], volume[i]))
-                .unzip()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            self.clone().commit(high, low, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            let high = high.into();
-            let low = low.into();
-            let volume = volume.into();
-            let raw = super::movement(&mut self.previous, high, low, volume, self.scale);
-            if volume == Some(0.) {
-                return (None, None);
-            }
-            let line = self.line.next(raw, self.period);
-            (line, self.signal.next(line, self.signal_period))
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period, self.signal_period, self.scale);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

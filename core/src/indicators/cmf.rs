@@ -10,121 +10,58 @@ pub fn cmf(
     stream::Cmf::new(period).initialize(highs, lows, closes, volumes)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Cmf {
-        period: usize,
-        window: crate::indicators::history::History<(f64, f64)>,
-        flow: f64,
-        volume: f64,
-        count: usize,
-        last_nonzero: usize,
-        run: usize,
+composite_stream!(
+    Cmf,
+    (high, low, close, volume),
+    (period: usize = 20 => DEFAULT_PERIOD), 1,
+    {
+        window: crate::indicators::history::History<(f64, f64)> = Default::default(),
+        flow: f64 = 0.,
+        volume: f64 = 0.,
+        count: usize = 0,
+        last_nonzero: usize = 0,
+        run: usize = 0,
+    },
+    |s| {
+        if s.period == 0 {
+            return None;
+        }
+        let slot = s.count % s.period;
+        s.count += 1;
+        let (old_flow, old_volume) = if s.window.len() == s.period {
+            s.window.pop_front().unwrap()
+        } else {
+            Default::default()
+        };
+        let empty = s.last_nonzero <= s.count.saturating_sub(s.period);
+        s.flow = crate::utils::remaining_sum(s.flow, old_flow, empty, || {
+            s.window.remaining(slot).map(|v| v.0)
+        });
+        s.volume = crate::utils::remaining_sum(s.volume, old_volume, empty, || {
+            s.window.remaining(slot).map(|v| v.1)
+        });
+        let (Some(high), Some(low), Some(close), Some(volume)) =
+            (high, low, close, volume.filter(|v| v.is_finite()))
+        else {
+            s.window.push_back((0., 0.));
+            s.run = 0;
+            return None;
+        };
+        let (flow, volume) = if high == low {
+            (0., 0.)
+        } else {
+            (super::calc_clv(high, low, close) * volume, volume)
+        };
+        s.window.push_back((flow, volume));
+        s.flow += flow;
+        s.volume += volume;
+        if volume != 0. {
+            s.last_nonzero = s.count;
+        }
+        s.run += 1;
+        (s.run >= s.period && s.volume != 0.).then(|| s.flow / s.volume)
     }
-
-    impl Default for Cmf {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Cmf {
-        pub const DEFAULT_PERIOD: usize = 20;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                window: Default::default(),
-                flow: 0.,
-                volume: 0.,
-                count: 0,
-                last_nonzero: 0,
-                run: 0,
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            high: &[Option<f64>],
-            low: &[Option<f64>],
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if low.len() != high.len() || close.len() != high.len() || volume.len() != high.len() {
-                return vec![None; high.len()];
-            }
-
-            (0..high.len())
-                .map(|i| self.commit(high[i], low[i], close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-            let volume = volume.into();
-            if self.period == 0 {
-                return None;
-            }
-            let slot = self.count % self.period;
-            self.count += 1;
-            let (old_flow, old_volume) = if self.window.len() == self.period {
-                self.window.pop_front().unwrap()
-            } else {
-                Default::default()
-            };
-            let empty = self.last_nonzero <= self.count.saturating_sub(self.period);
-            self.flow = crate::utils::remaining_sum(self.flow, old_flow, empty, || {
-                self.window.remaining(slot).map(|v| v.0)
-            });
-            self.volume = crate::utils::remaining_sum(self.volume, old_volume, empty, || {
-                self.window.remaining(slot).map(|v| v.1)
-            });
-            let (Some(high), Some(low), Some(close), Some(volume)) =
-                (high, low, close, volume.filter(|v| v.is_finite()))
-            else {
-                self.window.push_back((0., 0.));
-                self.run = 0;
-                return None;
-            };
-            let (flow, volume) = if high == low {
-                (0., 0.)
-            } else {
-                (super::calc_clv(high, low, close) * volume, volume)
-            };
-            self.window.push_back((flow, volume));
-            self.flow += flow;
-            self.volume += volume;
-            if volume != 0. {
-                self.last_nonzero = self.count;
-            }
-            self.run += 1;
-            (self.run >= self.period && self.volume != 0.).then(|| self.flow / self.volume)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

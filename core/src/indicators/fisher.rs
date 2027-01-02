@@ -82,7 +82,7 @@ mod tests {
 
 composite_stream!(
     Fisher,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (high, low),
     (period: usize = 10 => DEFAULT_PERIOD), 2,
     {

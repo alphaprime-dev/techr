@@ -37,7 +37,7 @@ pub fn chop(
 #[derive(Clone, Default)]
 pub(super) struct Choppiness {
     previous: Option<Option<f64>>,
-    window: super::statistics::Block<(f64, f64, f64)>,
+    window: super::rolling::Block<(f64, f64, f64)>,
 }
 
 impl Choppiness {

@@ -36,7 +36,7 @@ pub fn willr(
 
 composite_stream!(
     Willr,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (highs, lows, closes), (period: usize = 14 => DEFAULT_PERIOD), 1,
     { window: RangeWindow = RangeWindow::default() },
     |s| {

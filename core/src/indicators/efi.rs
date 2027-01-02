@@ -2,76 +2,25 @@ pub fn efi(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Ve
     stream::Efi::new(period).initialize(closes, volumes)
 }
 
-pub mod stream {
-    use super::super::ema::stream::Ema;
-    #[derive(Clone)]
-    pub struct Efi {
-        period: usize,
-        previous: Option<f64>,
-        average: Ema,
-    }
-
-    impl Default for Efi {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
+composite_stream!(
+    Efi,
+    use crate::stream::Ema;
+    (close, volume),
+    (period: usize = 13 => DEFAULT_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        average: Ema = Ema::new(period),
+    },
+    |s| {
+        let previous = std::mem::replace(&mut s.previous, close)?;
+        let force = (close? - previous) * volume?;
+        if s.period == 1 {
+            Some(force)
+        } else {
+            s.average.commit(force)
         }
     }
-
-    impl Efi {
-        pub const DEFAULT_PERIOD: usize = 13;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                previous: None,
-                average: Ema::new(period),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if volume.len() != close.len() {
-                return vec![None; close.len()];
-            }
-
-            (0..close.len())
-                .map(|i| self.commit(close[i], volume[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let close = close.into();
-            let volume = volume.into();
-            let previous = std::mem::replace(&mut self.previous, close)?;
-            let force = (close? - previous) * volume?;
-            if self.period == 1 {
-                Some(force)
-            } else {
-                self.average.commit(force)
-            }
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

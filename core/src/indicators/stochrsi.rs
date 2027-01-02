@@ -53,8 +53,8 @@ pub fn stochrsi_percent_k(
 
 composite_stream!(
     Stochrsi,
-    use super::super::momentum::RangeWindow;
-    use super::super::stochs::StrictMean;
+    use super::super::rolling::RangeWindow;
+    use super::super::rolling::StrictMean;
     use crate::stream::Rsi;
     (closes),
     (period_rsi: usize = 14 => DEFAULT_PERIOD_RSI, period_k: usize = 5 => DEFAULT_PERIOD_K, period_d: usize = 3 => DEFAULT_PERIOD_D),

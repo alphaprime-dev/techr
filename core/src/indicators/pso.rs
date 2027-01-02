@@ -73,7 +73,7 @@ mod tests {
 
 composite_stream!(
     Pso,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use super::super::momentum::Average;
     (high, low, close),
     (fastk_period: usize = 8 => DEFAULT_FASTK_PERIOD,

@@ -197,25 +197,28 @@ mod tests {
 #[derive(Clone)]
 struct Leg {
     offset: usize,
+    first: usize,
     average: super::momentum::MovingMean,
 }
 impl Leg {
     fn new(period: usize, kind: MaType, other: usize, other_kind: MaType, signal: MaType) -> Self {
-        let offset = if valid(period, other, 1) {
-            other_kind
-                .lookback(other)
-                .saturating_sub(kind.lookback(period))
+        let (offset, first) = if valid(period, other, 1) {
+            let lookback = kind.lookback(period);
+            let first = lookback.max(other_kind.lookback(other));
+            (first - lookback, first)
         } else {
-            0
+            (0, 0)
         };
         Self {
             offset,
+            first,
             ..Self::signal(period, kind, other_kind, signal)
         }
     }
     fn signal(period: usize, kind: MaType, a: MaType, b: MaType) -> Self {
         Self {
             offset: 0,
+            first: 0,
             average: super::momentum::MovingMean::new(period, kind, simple([kind, a, b])),
         }
     }
@@ -223,7 +226,7 @@ impl Leg {
         if i < self.offset {
             return None;
         }
-        self.average.update(value)
+        self.average.update(value).filter(|_| i >= self.first)
     }
 }
 
@@ -255,10 +258,6 @@ composite_stream!(
         let a = s.fast.update(s.count, close);
         let b = s.slow.update(s.count, close);
         s.count += 1;
-        // A short WMA can already produce a price before the aligned MACD window starts.
-        if s.count <= s.fast_ma_type.lookback(s.fast_period).max(s.slow_ma_type.lookback(s.slow_period)) {
-            return (None, None, None);
-        }
         let Some((x, y)) = a.zip(b) else {
             return (None, None, None);
         };

@@ -123,7 +123,7 @@ mod tests {
 
 composite_stream!(
     Smi,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use super::super::momentum::Average;
     (high, low, close),
     (period: usize = 13 => DEFAULT_PERIOD,

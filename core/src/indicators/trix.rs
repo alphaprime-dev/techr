@@ -39,63 +39,26 @@ fn change(current: Option<f64>, previous: Option<f64>) -> Option<f64> {
     (previous != 0.).then(|| ((current - previous) / previous) * 100.)
 }
 
-pub mod stream {
-    use super::super::ema::stream::Ema;
-    #[derive(Clone)]
-    pub struct Trix {
-        period: usize,
-        signal_period: usize,
-        averages: [Ema; 3],
-        previous: Option<f64>,
-        signal: Ema,
+composite_stream!(
+    Trix,
+    use crate::stream::Ema;
+    (value),
+    (
+        period: usize = 30 => DEFAULT_PERIOD,
+        signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD
+    ), 2,
+    {
+        averages: [Ema; 3] = std::array::from_fn(|_| Ema::new(period)),
+        previous: Option<f64> = None,
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        let current = s.averages.iter_mut().fold(value, |v, avg| avg.commit(v));
+        let previous = std::mem::replace(&mut s.previous, current);
+        let line = super::change(current, previous);
+        (line, s.signal.commit(line))
     }
-
-    impl Default for Trix {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_SIGNAL_PERIOD)
-        }
-    }
-
-    impl Trix {
-        pub const DEFAULT_PERIOD: usize = 30;
-        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
-
-        pub fn new(period: usize, signal_period: usize) -> Self {
-            Self {
-                period,
-                signal_period,
-                averages: std::array::from_fn(|_| Ema::new(period)),
-                previous: None,
-                signal: Ema::new(signal_period),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            value: &[Option<f64>],
-        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-            self.reset();
-
-            (0..value.len()).map(|i| self.commit(value[i])).unzip()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
-            let value = value.into();
-            let current = self.averages.iter_mut().fold(value, |v, avg| avg.commit(v));
-            let previous = std::mem::replace(&mut self.previous, current);
-            let line = super::change(current, previous);
-            (line, self.signal.commit(line))
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period, self.signal_period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod stream_tests {

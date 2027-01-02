@@ -69,7 +69,7 @@ fn cksp_impl<T: WindowValue>(
 
 composite_stream!(
     Cksp,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use crate::stream::Ce;
     (high, low, close),
     (period: usize = 10 => DEFAULT_PERIOD,

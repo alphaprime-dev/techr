@@ -153,7 +153,7 @@ fn level(mid: f64, width: f64, center: f64, band: f64, periods: usize, factors: 
 
 composite_stream!(
     Sqzmom,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use super::super::linearreg::RollingFit;
     use super::midpoint;
     use super::super::stddev::Dispersion;

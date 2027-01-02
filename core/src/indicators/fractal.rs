@@ -80,7 +80,7 @@ fn fractal_impl<T: WindowValue>(h: &[T], l: &[T], left: usize, right: usize) -> 
 
 composite_stream!(
     Fractal,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (high, low),
     (left_bars: usize = 2 => DEFAULT_LEFT_BARS, right_bars: usize = 2 => DEFAULT_RIGHT_BARS), 2,
     { window: RangeWindow = RangeWindow::default() },

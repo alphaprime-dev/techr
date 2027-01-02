@@ -11,106 +11,48 @@ pub fn supertrend(
     stream::Supertrend::new(period, multiplier).initialize(high, low, close)
 }
 
-pub mod stream {
-    use super::super::atr::stream::Atr;
-
-    #[derive(Clone)]
-    pub struct Supertrend {
-        atr: Atr,
-        multiplier: f64,
-        state: Option<(f64, f64, f64, bool)>,
-    }
-
-    impl Default for Supertrend {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_MULTIPLIER)
+composite_stream!(
+    Supertrend,
+    use crate::stream::Atr;
+    (high, low, close),
+    (
+        period: usize = 10 => DEFAULT_PERIOD,
+        multiplier: f64 = 3.0 => DEFAULT_MULTIPLIER
+    ), 1,
+    {
+        atr: Atr = Atr::new(period),
+        state: Option<(f64, f64, f64, bool)> = None,
+    },
+    |s| {
+        if !s.multiplier.is_finite() || s.multiplier < 0. {
+            return None;
         }
-    }
-
-    impl Supertrend {
-        pub const DEFAULT_PERIOD: usize = 10;
-        pub const DEFAULT_MULTIPLIER: f64 = 3.0;
-
-        pub fn new(period: usize, multiplier: f64) -> Self {
-            Self {
-                atr: Atr::new(period),
-                multiplier,
-                state: None,
+        let a = s.atr.commit(high, low, close).filter(|x| x.is_finite())?;
+        let h = high.filter(|x| x.is_finite())?;
+        let l = low.filter(|x| x.is_finite())?;
+        let c = close.filter(|x| x.is_finite())?;
+        let mut upper = h / 2.0 + l / 2.0 + s.multiplier * a;
+        let mut lower = h / 2.0 + l / 2.0 - s.multiplier * a;
+        let bullish = if let Some((u, l, p, bullish)) = s.state {
+            if upper >= u && p <= u {
+                upper = u;
             }
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return vec![None; highs.len()];
+            if lower <= l && p >= l {
+                lower = l;
             }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-
-            if !self.multiplier.is_finite() || self.multiplier < 0. {
-                return None;
-            }
-            let a = self
-                .atr
-                .commit(high, low, close)
-                .filter(|x| x.is_finite())?;
-            let h = high.filter(|x| x.is_finite())?;
-            let l = low.filter(|x| x.is_finite())?;
-            let c = close.filter(|x| x.is_finite())?;
-            let mut upper = h / 2.0 + l / 2.0 + self.multiplier * a;
-            let mut lower = h / 2.0 + l / 2.0 - self.multiplier * a;
-            let bullish = if let Some((u, l, p, bullish)) = self.state {
-                if upper >= u && p <= u {
-                    upper = u;
-                }
-                if lower <= l && p >= l {
-                    lower = l;
-                }
-                if bullish {
-                    c >= lower
-                } else {
-                    c > upper
-                }
+            if bullish {
+                c >= lower
             } else {
-                true
-            };
-            self.state = Some((upper, lower, c, bullish));
+                c > upper
+            }
+        } else {
+            true
+        };
+        s.state = Some((upper, lower, c, bullish));
 
-            Some(if bullish { lower } else { upper })
-        }
-
-        pub fn reset(&mut self) {
-            self.atr.reset();
-            self.state = None;
-        }
+        Some(if bullish { lower } else { upper })
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

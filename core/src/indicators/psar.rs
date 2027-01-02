@@ -14,140 +14,72 @@ pub fn psar(
     .initialize(highs, lows, closes)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    struct Trend {
-        long: bool,
-        extreme: f64,
-        sar: f64,
-        acceleration: f64,
-        previous: (f64, f64),
-        older: Option<(f64, f64)>,
-    }
-
-    #[derive(Clone)]
-    pub struct Psar {
-        increment: f64,
-        initial_acceleration_factor: f64,
-        max_acceleration_factor: f64,
-        seed: Option<(f64, f64)>,
-        trend: Option<Trend>,
-    }
-
-    impl Default for Psar {
-        fn default() -> Self {
-            Self::new(
-                Self::DEFAULT_INCREMENT,
-                Self::DEFAULT_INITIAL_ACCELERATION_FACTOR,
-                Self::DEFAULT_MAX_ACCELERATION_FACTOR,
-            )
-        }
-    }
-
-    impl Psar {
-        pub const DEFAULT_INCREMENT: f64 = 0.02;
-        pub const DEFAULT_INITIAL_ACCELERATION_FACTOR: f64 = 0.02;
-        pub const DEFAULT_MAX_ACCELERATION_FACTOR: f64 = 0.2;
-
-        pub fn new(
-            increment: f64,
-            initial_acceleration_factor: f64,
-            max_acceleration_factor: f64,
-        ) -> Self {
-            Self {
-                increment,
-                initial_acceleration_factor,
-                max_acceleration_factor,
-                seed: None,
-                trend: None,
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return vec![None; highs.len()];
-            }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-
-            let Some(t) = &mut self.trend else {
-                // Close presence gates only the first two consecutive bars.
-                let first = self.seed;
-                self.seed = high.zip(low).filter(|_| close.is_some());
-                let (first_high, first_low) = first?;
-                let (h, l) = self.seed?;
-                let long = (h - first_high).max(0.) >= (first_low - l).max(0.);
-                self.trend = Some(Trend {
-                    long,
-                    extreme: if long { h } else { l },
-                    sar: if long { first_low } else { first_high },
-                    acceleration: self.initial_acceleration_factor,
-                    previous: (h, l),
-                    older: None,
-                });
-                return None;
-            };
-            let (h, l) = (high?, low?);
-            t.sar += t.acceleration * (t.extreme - t.sar);
-            if let Some((older_high, older_low)) = t.older {
-                t.sar = if t.long {
-                    t.sar.min(older_low.min(t.previous.1))
-                } else {
-                    t.sar.max(older_high.max(t.previous.0))
-                };
-            }
-            let reverses = if t.long { l < t.sar } else { h > t.sar };
-            if reverses {
-                t.long = !t.long;
-                t.sar = t.extreme;
-                t.extreme = if t.long { h } else { l };
-                t.acceleration = self.initial_acceleration_factor;
-            } else if (t.long && h > t.extreme) || (!t.long && l < t.extreme) {
-                t.extreme = if t.long { h } else { l };
-                t.acceleration =
-                    (t.acceleration + self.increment).min(self.max_acceleration_factor);
-            }
-            t.older = Some(t.previous);
-            t.previous = (h, l);
-            Some(t.sar)
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(
-                self.increment,
-                self.initial_acceleration_factor,
-                self.max_acceleration_factor,
-            );
-        }
-    }
+#[derive(Clone)]
+struct Trend {
+    long: bool,
+    extreme: f64,
+    sar: f64,
+    acceleration: f64,
+    previous: (f64, f64),
+    older: Option<(f64, f64)>,
 }
+
+composite_stream!(
+    Psar,
+    use super::Trend;
+    (high, low, close),
+    (
+        increment: f64 = 0.02 => DEFAULT_INCREMENT,
+        initial_acceleration_factor: f64 = 0.02 => DEFAULT_INITIAL_ACCELERATION_FACTOR,
+        max_acceleration_factor: f64 = 0.2 => DEFAULT_MAX_ACCELERATION_FACTOR
+    ), 1,
+    {
+        seed: Option<(f64, f64)> = None,
+        trend: Option<Trend> = None,
+    },
+    |s| {
+        let Some(t) = &mut s.trend else {
+            // Close presence gates only the first two consecutive bars.
+            let first = s.seed;
+            s.seed = high.zip(low).filter(|_| close.is_some());
+            let (first_high, first_low) = first?;
+            let (h, l) = s.seed?;
+            let long = (h - first_high).max(0.) >= (first_low - l).max(0.);
+            s.trend = Some(Trend {
+                long,
+                extreme: if long { h } else { l },
+                sar: if long { first_low } else { first_high },
+                acceleration: s.initial_acceleration_factor,
+                previous: (h, l),
+                older: None,
+            });
+            return None;
+        };
+        let (h, l) = (high?, low?);
+        t.sar += t.acceleration * (t.extreme - t.sar);
+        if let Some((older_high, older_low)) = t.older {
+            t.sar = if t.long {
+                t.sar.min(older_low.min(t.previous.1))
+            } else {
+                t.sar.max(older_high.max(t.previous.0))
+            };
+        }
+        let reverses = if t.long { l < t.sar } else { h > t.sar };
+        if reverses {
+            t.long = !t.long;
+            t.sar = t.extreme;
+            t.extreme = if t.long { h } else { l };
+            t.acceleration = s.initial_acceleration_factor;
+        } else if (t.long && h > t.extreme) || (!t.long && l < t.extreme) {
+            t.extreme = if t.long { h } else { l };
+            t.acceleration =
+                (t.acceleration + s.increment).min(s.max_acceleration_factor);
+        }
+        t.older = Some(t.previous);
+        t.previous = (h, l);
+        Some(t.sar)
+    }
+);
 
 #[cfg(test)]
 mod tests {

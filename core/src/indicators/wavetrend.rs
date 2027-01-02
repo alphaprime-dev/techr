@@ -153,7 +153,7 @@ mod tests {
 composite_stream!(
     Wavetrend,
     use super::super::momentum::Average;
-    use super::super::momentum::Mean;
+    use super::super::rolling::Mean;
     (high, low, close),
     (channel_period: usize = 10 => DEFAULT_CHANNEL_PERIOD,
      average_period: usize = 21 => DEFAULT_AVERAGE_PERIOD,

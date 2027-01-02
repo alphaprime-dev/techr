@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { catalog } from './catalog.mjs'
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 const target = 'wasm32-unknown-unknown'
@@ -13,11 +14,9 @@ execFileSync('wasm-bindgen', [
   '--remove-name-section', '--no-typescript', '--omit-default-module-path', binary,
 ], { stdio: 'inherit' })
 
-const camel = key => key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())
-const fields = text => text ? text.split(',').map(camel) : []
 function shape(keys, type) {
   if (keys.length === 1) return type
-  return '{ ' + keys.map(key => key + (key === 'tradingValue' ? '?' : '') + ': ' + type).join('; ') + ' }'
+  return '{ ' + keys.map(key => key + ': ' + type).join('; ') + ' }'
 }
 
 const js = [
@@ -31,14 +30,8 @@ const types = [
 ]
 const classes = []
 const streams = []
-for (const row of readFileSync('indicators.txt', 'utf8').trim().split(/\r?\n/)) {
-  const [key, rust, columns, settings, results] = row.split('|')
-  const name = key === 'var' ? 'variance' : camel(key)
-  const stream = key.toUpperCase()
-  const inputs = fields(columns)
-  const options = fields(settings)
-  const outputs = fields(results)
-  const args = ['native.' + rust, JSON.stringify(inputs), JSON.stringify(options)]
+for (const { name, stream, rust, inputs, options, outputs, properties } of catalog) {
+  const args = ['native.' + rust, JSON.stringify(inputs), JSON.stringify(options), JSON.stringify(properties)]
   if (outputs.length > 1) {
     const props = outputs.map((key, i) => key + ': values[' + i + ']')
     args.push('values => ({ ' + props.join(', ') + ' })')
@@ -48,15 +41,16 @@ for (const row of readFileSync('indicators.txt', 'utf8').trim().split(/\r?\n/)) 
   streams.push(`  ${stream}: ${rust}.Stream`)
 
   const config = options.length
-    ? 'options?: { ' + options.map(key => key.replace('!', '') + '?: number').join('; ') + ' }'
+    ? 'options?: { ' + options.map(key => key.name + '?: number').join('; ') + ' }'
     : ''
-  const history = shape(inputs, 'Column')
-  const rowType = shape(inputs, 'number')
+  const inputKeys = inputs.map(({ name, optional }) => optional ? name + '?' : name)
+  const history = shape(inputKeys, 'Column')
+  const rowType = shape(inputKeys, 'number')
   const series = shape(outputs, 'Float64Array')
   const point = shape(outputs, 'number')
   types.push(`export function ${name}(input: ${history}${config && ', ' + config}): ${series}`)
   classes.push(`  class ${stream} {
-    constructor(${config})${key === 'ichimoku' ? '\n    readonly displacement: number' : ''}
+    constructor(${config})${properties.map(property => '\n    readonly ' + property + ': number').join('')}
     initialize(input: ${history}): ${series}
     preview(input: ${rowType}): ${point}
     commit(input: ${rowType}): ${point}

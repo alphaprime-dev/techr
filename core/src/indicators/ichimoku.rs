@@ -150,7 +150,7 @@ pub fn ichimoku(
 }
 
 pub mod stream {
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use super::Series;
 
     type Point = (

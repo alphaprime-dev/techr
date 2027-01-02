@@ -54,58 +54,9 @@ fn for_each_mean(data: &[Option<f64>], period: usize, mut visit: impl FnMut(usiz
     );
 }
 
-// Opposite signs can cancel to exactly zero in one summation order but not
-// another. Keep the original bars to replay just those windows in batch order.
-#[derive(Clone, Default)]
-pub(super) struct SignedWindow {
-    values: super::history::History<f64>,
-    positive: usize,
-    negative: usize,
-}
-
-impl SignedWindow {
-    pub(super) fn update(
-        &mut self,
-        value: Option<f64>,
-        period: usize,
-    ) -> Option<impl DoubleEndedIterator<Item = f64> + '_> {
-        let Some(value) = value else {
-            self.values.clear();
-            self.positive = 0;
-            self.negative = 0;
-            return None;
-        };
-        if let Some(old) = self.values.lag(value, period) {
-            self.positive -= usize::from(old > 0.);
-            self.negative -= usize::from(old < 0.);
-        }
-        self.positive += usize::from(value > 0.);
-        self.negative += usize::from(value < 0.);
-        (self.values.len() == period && self.positive > 0 && self.negative > 0)
-            .then(|| self.values.iter().copied())
-    }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct PriceMean {
-    window: SignedWindow,
-    sums: super::statistics::Block<f64>,
-}
-
-impl PriceMean {
-    pub(super) fn update(&mut self, data: Option<f64>, period: usize) -> Option<f64> {
-        if period == 0 {
-            return None;
-        }
-        let mixed = self.window.update(data, period);
-        let sum = self.sums.update(period, data, |a, b| a + b)?;
-        Some(mixed.map_or(sum, |rows| rows.sum()) / period as f64)
-    }
-}
-
 composite_stream!(
     Env,
-    use super::PriceMean;
+    use super::super::rolling::PriceMean;
     (data), (period: usize = 20 => DEFAULT_PERIOD, shift_percentage: f64 = 5.0 => DEFAULT_SHIFT_PERCENTAGE), 3,
     {
         mean: PriceMean = PriceMean::default(),

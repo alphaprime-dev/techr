@@ -1,4 +1,4 @@
-use super::history::History;
+use super::rolling::Mean;
 use super::{stream, MaType};
 use crate::utils::WindowValue;
 use std::ops::Range;
@@ -29,6 +29,11 @@ macro_rules! smoothers {
                 }
             }
 
+            // A provisional output disappears when the next input extends the prefix.
+            pub(super) fn is_provisional(&self) -> bool {
+                matches!(self, Self::Wma(w) if w.is_provisional())
+            }
+
             pub(super) fn update(&mut self, value: Option<f64>) -> Option<f64> {
                 match self {
                     Self::Identity => value,
@@ -47,85 +52,6 @@ macro_rules! smoothers {
     (@new $kind:ident, $p:expr) => { stream::$kind::new($p) };
 }
 smoothers!(Sma, Ema, Wma, Dema, Tema, Trima, Kama, Zlema, Rma, Vidya, Alma, Ssf);
-
-// Each extreme candidate enters and leaves its monotone queue at most once.
-#[derive(Clone, Default)]
-pub(super) struct RangeWindow {
-    highs: History<(usize, f64)>,
-    lows: History<(usize, f64)>,
-    count: usize,
-}
-
-impl RangeWindow {
-    pub(super) fn update(&mut self, high: f64, low: f64, period: usize) -> Option<(f64, f64)> {
-        self.push(high, low, period, false)?;
-        Some((self.highs[0].1, self.lows[0].1))
-    }
-
-    pub(super) fn range(
-        &mut self,
-        high: Option<f64>,
-        low: Option<f64>,
-        period: usize,
-    ) -> Option<(f64, f64)> {
-        let Some((high, low)) = high.zip(low) else {
-            *self = Self::default();
-            return None;
-        };
-        self.update(high, low, period)
-    }
-
-    pub(super) fn ages(&self) -> (usize, usize) {
-        (
-            self.count - 1 - self.highs[0].0,
-            self.count - 1 - self.lows[0].0,
-        )
-    }
-
-    pub(super) fn pivots(
-        &mut self,
-        high: f64,
-        low: f64,
-        left: usize,
-        right: usize,
-    ) -> Option<(bool, bool)> {
-        // Preserve equal prices here: a strict pivot must be the only extreme.
-        self.push(high, low, left + right + 1, true)?;
-        let unique = |q: &History<(usize, f64)>| {
-            q[0].0 == self.count - 1 - right && (q.len() == 1 || q[1].1 != q[0].1)
-        };
-        Some((unique(&self.highs), unique(&self.lows)))
-    }
-
-    fn push(&mut self, high: f64, low: f64, period: usize, keep_ties: bool) -> Option<()> {
-        if period == 0 {
-            return None;
-        }
-        let i = self.count;
-        self.count += 1;
-        let first = self.count.saturating_sub(period);
-        let advance = |q: &mut History<(usize, f64)>, value: f64, max: bool| {
-            if q.front().is_some_and(|&(row, _)| row < first) {
-                q.pop_front();
-            }
-            let superseded = |&(_, v): &(usize, f64)| {
-                (!keep_ties && v == value) || if max { v < value } else { v > value }
-            };
-            // Repeated previews of a new extreme can discard every candidate at once.
-            if q.front().is_some_and(superseded) {
-                q.clear();
-            } else {
-                while q.back().is_some_and(superseded) {
-                    q.pop_back();
-                }
-            }
-            q.push_back((i, value));
-        };
-        advance(&mut self.highs, high, true);
-        advance(&mut self.lows, low, false);
-        (self.count >= period).then_some(())
-    }
-}
 
 #[derive(Clone)]
 pub(super) enum MovingMean {
@@ -147,25 +73,6 @@ impl MovingMean {
         }
     }
 }
-#[derive(Clone, Default)]
-pub(super) struct Mean {
-    sum: f64,
-    values: History<f64>,
-}
-impl Mean {
-    pub(super) fn update(&mut self, x: f64, period: usize) -> Option<f64> {
-        self.sum += x;
-        self.values.push_back(x);
-        if self.values.len() < period {
-            return None;
-        }
-        let avg = self.sum / period as f64;
-        let old = self.values.pop_front()?;
-        self.sum = crate::utils::drop_term(self.sum, old, || self.values.iter().copied());
-        Some(avg)
-    }
-}
-
 // TA-Lib seeds Wilder averages with the first full period of differences
 // and assigns neutral strength to a flat series.
 #[derive(Clone)]

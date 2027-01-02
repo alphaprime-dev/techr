@@ -1,7 +1,7 @@
-import load from './native.js'
+import load, { max_ma_type } from './native.js'
 
 let loading
-let ready = false
+let maxMaType
 
 export function init(source) {
   loading ??= initialize(source).catch(error => {
@@ -19,22 +19,20 @@ async function initialize(source = new URL('./native_bg.wasm', import.meta.url))
     source = await readFile(source)
   }
   await load({ module_or_path: source })
-  ready = true
+  maxMaType = max_ma_type()
 }
 
 function parameters(keys, options = {}) {
-  if (!ready) throw new Error('Call await init() before using techr/manual')
-  return keys.map(key => {
-    const float = key.endsWith('!')
-    const name = float ? key.slice(0, -1) : key
+  if (maxMaType === undefined) throw new Error('Call await init() before using techr/manual')
+  return keys.map(({ name, kind }) => {
     const value = options[name]
     if (value === undefined) return undefined
     if (!Number.isFinite(value)) throw new TypeError(name + ' must be a finite number')
-    if (!float && (!Number.isInteger(value) || value < 0 || value > 1_000_000)) {
+    if (kind !== 'float' && (!Number.isInteger(value) || value < 0 || value > 1_000_000)) {
       throw new RangeError(name + ' must be an integer between 0 and 1000000')
     }
-    if ((name === 'maType' || name.endsWith('MaType')) && value > 16) {
-      throw new RangeError(name + ' must be between 0 and 16')
+    if (kind === 'ma' && value > maxMaType) {
+      throw new RangeError(name + ' must be between 0 and ' + maxMaType)
     }
     return value
   })
@@ -42,9 +40,9 @@ function parameters(keys, options = {}) {
 
 function columns(keys, input) {
   let length
-  return keys.map(key => {
+  return keys.map(({ name: key, optional }) => {
     const value = keys.length === 1 ? input : input[key]
-    if (key === 'tradingValue' && value === undefined) return undefined
+    if (optional && value === undefined) return undefined
     length ??= value?.length
     if (value?.length !== length) throw new RangeError('Input columns must have the same length')
     if (value instanceof Float64Array) return value
@@ -59,15 +57,15 @@ function columns(keys, input) {
 }
 
 function points(keys, input) {
-  return keys.map(key => {
+  return keys.map(({ name: key, optional }) => {
     const value = keys.length === 1 ? input : input[key]
-    if (key === 'tradingValue' && value === undefined) return NaN
+    if (optional && value === undefined) return NaN
     if (typeof value !== 'number') throw new TypeError(key + ' must be a number')
     return value
   })
 }
 
-export function indicator(Native, inputs, options, result = value => value) {
+export function indicator(Native, inputs, options, properties, result = value => value) {
   function batch(input, config) {
     const args = parameters(options, config)
     return result(Native.batch(...columns(inputs, input), ...args))
@@ -78,8 +76,8 @@ export function indicator(Native, inputs, options, result = value => value) {
 
     constructor(config) {
       this.#state = new Native(...parameters(options, config))
-      if (this.#state.displacement) {
-        Object.defineProperty(this, 'displacement', { value: this.#state.displacement() })
+      for (const property of properties) {
+        Object.defineProperty(this, property, { value: this.#state[property]() })
       }
     }
 

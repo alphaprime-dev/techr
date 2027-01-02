@@ -166,7 +166,7 @@ composite_stream!(
         previous: Option<f64> = None,
         base: f64 = 0.,
         position: usize = 0,
-        block: super::super::statistics::Block<(f64, f64, f64)> = Default::default(),
+        block: super::super::rolling::Block<(f64, f64, f64)> = Default::default(),
         up: Average = Average::new(period),
         down: Average = Average::new(period),
     },

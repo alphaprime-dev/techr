@@ -93,86 +93,53 @@ fn coefficients(vfactor: f64) -> [f64; 4] {
     [c1, c2, c3, c4]
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct T3 {
-        period: usize,
-        vfactor: f64,
-        stages: [f64; 6],
-        stage: usize,
-        count: usize,
-        k: f64,
-        coefficients: [f64; 4],
-    }
-
-    impl Default for T3 {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_VFACTOR)
+composite_stream!(
+    T3,
+    (value),
+    (
+        period: usize = 5 => DEFAULT_PERIOD,
+        vfactor: f64 = 0.7 => DEFAULT_VFACTOR
+    ), 1,
+    {
+        stages: [f64; 6] = [0.; 6],
+        stage: usize = 0,
+        count: usize = 0,
+        k: f64 = 2. / (period as f64 + 1.),
+        coefficients: [f64; 4] = super::coefficients(vfactor),
+    },
+    |s| {
+        let mut price = value.filter(|v| v.is_finite())?;
+        if s.period == 0 || !(0.0..=1.0).contains(&s.vfactor) {
+            return None;
         }
-    }
-
-    impl T3 {
-        pub const DEFAULT_PERIOD: usize = 5;
-        pub const DEFAULT_VFACTOR: f64 = 0.7;
-        pub fn new(period: usize, vfactor: f64) -> Self {
-            Self {
-                period,
-                vfactor,
-                stages: [0.; 6],
-                stage: 0,
-                count: 0,
-                k: 2. / (period as f64 + 1.),
-                coefficients: super::coefficients(vfactor),
-            }
+        if s.period == 1 {
+            return Some(price);
         }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period, self.vfactor);
+        for avg in &mut s.stages[..s.stage] {
+            *avg = s.k.mul_add(price, (1. - s.k) * *avg);
+            price = *avg;
         }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).collect()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let mut price = value.into().filter(|v| v.is_finite())?;
-            if self.period == 0 || !(0.0..=1.0).contains(&self.vfactor) {
+        if s.stage < 6 {
+            let sum = &mut s.stages[s.stage];
+            *sum += price;
+            s.count += 1;
+            if s.count < s.period {
                 return None;
             }
-            if self.period == 1 {
-                return Some(price);
+            *sum /= s.period as f64;
+            let seed = *sum;
+            s.stage += 1;
+            if s.stage < 6 {
+                s.stages[s.stage] = seed;
+                s.count = 1;
+                return None;
             }
-            for avg in &mut self.stages[..self.stage] {
-                *avg = self.k.mul_add(price, (1. - self.k) * *avg);
-                price = *avg;
-            }
-            if self.stage < 6 {
-                let sum = &mut self.stages[self.stage];
-                *sum += price;
-                self.count += 1;
-                if self.count < self.period {
-                    return None;
-                }
-                *sum /= self.period as f64;
-                let seed = *sum;
-                self.stage += 1;
-                if self.stage < 6 {
-                    self.stages[self.stage] = seed;
-                    self.count = 1;
-                    return None;
-                }
-            }
-            let [c1, c2, c3, c4] = self.coefficients;
-            let s = &self.stages;
-            Some(c1 * s[5] + c2 * s[4] + c3 * s[3] + c4 * s[2])
         }
+        let [c1, c2, c3, c4] = s.coefficients;
+        let s = &s.stages;
+        Some(c1 * s[5] + c2 * s[4] + c3 * s[3] + c4 * s[2])
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

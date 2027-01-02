@@ -47,106 +47,49 @@ fn dmi_side<const PLUS: bool>(
         .collect()
 }
 
-pub mod stream {
-
-    #[derive(Clone)]
-    pub struct Dmi {
-        period: usize,
-        previous: Option<(f64, f64, f64)>,
-        count: usize,
-        totals: [f64; 3],
+composite_stream!(
+    Dmi,
+    (high, low, close),
+    (period: usize = 14 => DEFAULT_PERIOD), 2,
+    {
+        previous: Option<(f64, f64, f64)> = None,
+        count: usize = 0,
+        totals: [f64; 3] = [0.; 3],
+    },
+    |s| {
+        let prev = s.previous;
+        s.previous = high.zip(low).zip(close).map(|((h, l), c)| (h, l, c));
+        let (Some((ph, pl, pc)), Some(h), Some(l)) = (prev, high, low) else {
+            if s.count < s.period {
+                s.count = 0;
+                s.totals = [0.; 3];
+            }
+            return (None, None);
+        };
+        if s.period == 0 {
+            return (None, None);
+        }
+        let up = (h - ph).max(0.);
+        let down = (pl - l).max(0.);
+        let changes = [
+            if up > down { up } else { 0. },
+            if down > up { down } else { 0. },
+            h.max(pc) - l.min(pc),
+        ];
+        s.count += 1;
+        for (sum, value) in s.totals.iter_mut().zip(changes) {
+            if s.count >= s.period {
+                *sum -= *sum / s.period as f64;
+            }
+            *sum += value;
+        }
+        let [plus, minus, tr] = s.totals;
+        if s.count < s.period || tr == 0. {
+            return (None, None);
+        }
+        (Some(plus / tr * 100.), Some(minus / tr * 100.))
     }
-
-    impl Default for Dmi {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Dmi {
-        pub const DEFAULT_PERIOD: usize = 14;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                period,
-                previous: None,
-                count: 0,
-                totals: [0.; 3],
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return (vec![None; highs.len()], vec![None; highs.len()]);
-            }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .unzip()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            self.clone().commit(high, low, close)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-
-            let prev = self.previous;
-            self.previous = high.zip(low).zip(close).map(|((h, l), c)| (h, l, c));
-            let (Some((ph, pl, pc)), Some(h), Some(l)) = (prev, high, low) else {
-                if self.count < self.period {
-                    self.count = 0;
-                    self.totals = [0.; 3];
-                }
-                return (None, None);
-            };
-            if self.period == 0 {
-                return (None, None);
-            }
-            let up = (h - ph).max(0.);
-            let down = (pl - l).max(0.);
-            let changes = [
-                if up > down { up } else { 0. },
-                if down > up { down } else { 0. },
-                h.max(pc) - l.min(pc),
-            ];
-            self.count += 1;
-            for (sum, value) in self.totals.iter_mut().zip(changes) {
-                if self.count >= self.period {
-                    *sum -= *sum / self.period as f64;
-                }
-                *sum += value;
-            }
-            let [plus, minus, tr] = self.totals;
-            if self.count < self.period || tr == 0. {
-                return (None, None);
-            }
-            (Some(plus / tr * 100.), Some(minus / tr * 100.))
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

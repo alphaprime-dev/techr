@@ -9,76 +9,20 @@ pub fn natr(
     stream::Natr::new(period).initialize(high, low, close)
 }
 
-pub mod stream {
-    use super::super::atr::stream::Atr;
-
-    #[derive(Clone)]
-    pub struct Natr {
-        atr: Atr,
+composite_stream!(
+    Natr,
+    use crate::stream::Atr;
+    (high, low, close),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        atr: Atr = Atr::new(period),
+    },
+    |s| {
+        let a = s.atr.commit(high, low, close).filter(|x| x.is_finite())?;
+        let c = close.filter(|x| x.is_finite())?;
+        Some(if c == 0. { 0. } else { 100. * a / c })
     }
-
-    impl Default for Natr {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Natr {
-        pub const DEFAULT_PERIOD: usize = 14;
-
-        pub fn new(period: usize) -> Self {
-            Self {
-                atr: Atr::new(period),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            highs: &[Option<f64>],
-            lows: &[Option<f64>],
-            closes: &[Option<f64>],
-        ) -> Vec<Option<f64>> {
-            self.reset();
-            if highs.len() != lows.len() || highs.len() != closes.len() {
-                return vec![None; highs.len()];
-            }
-            (0..highs.len())
-                .map(|i| self.commit(highs[i], lows[i], closes[i]))
-                .collect()
-        }
-
-        pub fn preview(
-            &self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            self.clone().commit(high, low, close)
-        }
-
-        pub fn commit(
-            &mut self,
-            high: impl Into<Option<f64>>,
-            low: impl Into<Option<f64>>,
-            close: impl Into<Option<f64>>,
-        ) -> Option<f64> {
-            let high = high.into();
-            let low = low.into();
-            let close = close.into();
-
-            let a = self
-                .atr
-                .commit(high, low, close)
-                .filter(|x| x.is_finite())?;
-            let c = close.filter(|x| x.is_finite())?;
-            Some(if c == 0. { 0. } else { 100. * a / c })
-        }
-
-        pub fn reset(&mut self) {
-            self.atr.reset();
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

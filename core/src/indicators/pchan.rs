@@ -62,7 +62,7 @@ pub fn pchan_middle(
 
 composite_stream!(
     Pchan,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (highs, lows), (period: usize = 20 => DEFAULT_PERIOD), 3,
     { window: RangeWindow = RangeWindow::default(), previous: Option<(f64, f64)> = None },
     |s| {

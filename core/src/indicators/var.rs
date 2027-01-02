@@ -41,7 +41,7 @@ fn population((n, _, sum, squares): Summary) -> f64 {
 
 composite_stream!(
     Var,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (data),
     (period: usize = 5 => DEFAULT_PERIOD), 1,
     { values: Block<super::Summary> = Block::default() },

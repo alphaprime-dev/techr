@@ -68,7 +68,7 @@ fn combine((a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)) -> (f64, f64,
 
 composite_stream!(
     Accbands,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (high, low, close), (period: usize = 20 => DEFAULT_PERIOD), 3,
     {
         window: Block<(f64, f64, f64)> = Block::default(),

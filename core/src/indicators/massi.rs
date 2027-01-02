@@ -74,7 +74,7 @@ composite_stream!(
     {
         one: Ema = Ema::new(period_ema),
         two: Ema = Ema::new(period_ema),
-        ratios: super::super::statistics::Block<f64> = Default::default(),
+        ratios: super::super::rolling::Block<f64> = Default::default(),
         signal: Ema = Ema::new(period_signal),
     },
     |s| {

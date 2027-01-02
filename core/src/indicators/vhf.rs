@@ -34,7 +34,7 @@ impl super::FinitePrices<'_> {
 
 composite_stream!(
     Vhf,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (data), (period: usize = 28 => DEFAULT_PERIOD), 1,
     {
         previous: Option<f64> = None,

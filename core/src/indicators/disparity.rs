@@ -35,7 +35,7 @@ pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
 composite_stream!(
     Disparity,
-    use super::super::env::PriceMean;
+    use super::super::rolling::PriceMean;
     (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
     {
         mean: PriceMean = PriceMean::default(),

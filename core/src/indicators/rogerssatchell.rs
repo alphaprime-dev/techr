@@ -78,7 +78,7 @@ fn term<T: WindowValue>(open: T, h: T, l: T, c: T) -> Option<f64> {
 
 composite_stream!(
     Rogerssatchell,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (open, high, low, close), (period: usize = 10 => DEFAULT_PERIOD, annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), 1,
     {
         window: Block<f64> = Block::default(),

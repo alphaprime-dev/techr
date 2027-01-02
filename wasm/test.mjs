@@ -4,12 +4,10 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { Worker } from 'node:worker_threads'
+import { catalog } from './catalog.mjs'
 import * as api from './dist/index.js'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const camel = key => key.replace(/_([a-z0-9])/g, (_, letter) => letter.toUpperCase())
-const catalog = read('./indicators.txt').trim().split(/\r?\n/)
-const batchNames = { var: 'variance' }
 const index = { open: 1, high: 2, low: 3, close: 4, volume: 5, tradingValue: 6, first: 4, second: 1 }
 
 function fixture(symbol) {
@@ -43,14 +41,12 @@ function checkValue(actual, expected, context) {
     `${context}: ${actual} vs ${expected}`)
 }
 
-for (const entry of catalog) {
-  const [name, , rawInputs, , rawOutputs] = entry.split('|')
-  const keys = rawInputs.split(',').map(camel)
-  const fields = rawOutputs.split(',').map(camel)
-  const batch = api[batchNames[name] ?? camel(name)]
+for (const { name, stream, inputs: columnsIn, outputs: fields } of catalog) {
+  const keys = columnsIn.map(column => column.name)
+  const batch = api[name]
   const inputs = { 1: singleInput }[keys.length] ?? multipleInputs
   const columns = { 1: singleOutput }[fields.length] ?? multipleOutputs
-  const State = api.stream[name.toUpperCase()]
+  const State = api.stream[stream]
 
   test(`${name} preserves history and current values through previews, gaps and reset`, t => {
     const state = new State()
@@ -118,6 +114,7 @@ test('indicator defaults match Polars when options are omitted', () => {
 test('moving average selectors and grouped options preserve explicit overrides', t => {
   const { close, high, low } = tsla
   assert.deepEqual(api.ma(close, { period: 5, maType: 1 }), api.ema(close, { period: 5 }))
+  assert.deepEqual(api.ma(close, { period: 5, maType: 16 }), api.ssf(close, { period: 5 }))
   assert.throws(() => api.ma(close, { maType: 17 }), RangeError)
   assert.throws(() => new api.stream.MACDEXT({ slowMaType: 256 }), RangeError)
   const state = new api.stream.ALLIGATOR({ jawPeriod: 5 })

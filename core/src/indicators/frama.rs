@@ -95,7 +95,7 @@ composite_stream!(
     (high, low),
     (period: usize = 16 => DEFAULT_PERIOD), 1,
     {
-        window: super::super::momentum::RangeWindow = Default::default(),
+        window: super::super::rolling::RangeWindow = Default::default(),
         ranges: super::super::history::History<(f64, f64)> = Default::default(),
         avg: Option<f64> = None,
     },

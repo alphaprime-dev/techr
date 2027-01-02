@@ -18,7 +18,7 @@ macro_rules! composite_stream {
     ($name:ident, $(batch $batch:ident;)? $(seed $seed:ident;)? $(use $path:path;)* ($first:ident $(,$input:ident)*),
      ($($key:ident : $ty:ty = $value:expr => $constant:ident),*), $count:tt,
      { $($field:ident: $state:ty = $initial:expr),* $(,)? },
-     |$this:ident| $step:block) => {
+     |$this:ident| $step:block $($method:item)*) => {
         pub mod stream {
             $(use $path;)*
             type Series = Vec<Option<f64>>;
@@ -52,6 +52,7 @@ macro_rules! composite_stream {
                     let $this = self;
                     $step
                 }
+                $($method)*
                 pub fn reset(&mut self) { *self = Self::new($(self.$key),*); }
             }
         }

@@ -33,7 +33,7 @@ fn aroon_side<const MAX: bool>(
 
 composite_stream!(
     Aroon,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 2,
     { window: RangeWindow = RangeWindow::default() },
     |s| {

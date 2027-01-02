@@ -31,93 +31,41 @@ pub fn obv_line(data: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64
         .collect()
 }
 
-pub mod stream {
-    use super::super::ema::stream::Ema;
-    #[derive(Clone)]
-    pub struct Obv {
-        signal_period: usize,
-        started: bool,
-        previous: Option<f64>,
-        total: Option<f64>,
-        signal: Ema,
+composite_stream!(
+    Obv,
+    use crate::stream::Ema;
+    (close, volume),
+    (signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 2,
+    {
+        started: bool = false,
+        previous: Option<f64> = None,
+        total: Option<f64> = None,
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        let line = s.next_line(close, volume);
+        (line, s.signal.commit(line))
     }
 
-    impl Default for Obv {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_SIGNAL_PERIOD)
+    pub(super) fn next_line(&mut self, close: Option<f64>, volume: Option<f64>) -> Option<f64> {
+        let previous = std::mem::replace(&mut self.previous, close);
+        if !self.started {
+            self.started = true;
+            self.total = close.and(volume);
+            return self.total;
         }
+        let (previous, close, volume) = (previous?, close?, volume?);
+        let change = if close > previous {
+            volume
+        } else if close < previous {
+            -volume
+        } else {
+            0.
+        };
+        self.total = Some(self.total? + change);
+        self.total
     }
-
-    impl Obv {
-        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
-
-        pub fn new(signal_period: usize) -> Self {
-            Self {
-                signal_period,
-                started: false,
-                previous: None,
-                total: None,
-                signal: Ema::new(signal_period),
-            }
-        }
-
-        pub fn initialize(
-            &mut self,
-            close: &[Option<f64>],
-            volume: &[Option<f64>],
-        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-            self.reset();
-            if volume.len() != close.len() {
-                return (vec![None; close.len()], vec![None; close.len()]);
-            }
-
-            (0..close.len())
-                .map(|i| self.commit(close[i], volume[i]))
-                .unzip()
-        }
-
-        pub fn preview(
-            &self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            self.clone().commit(close, volume)
-        }
-
-        pub fn commit(
-            &mut self,
-            close: impl Into<Option<f64>>,
-            volume: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>) {
-            let close = close.into();
-            let volume = volume.into();
-            let line = self.next_line(close, volume);
-            (line, self.signal.commit(line))
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.signal_period);
-        }
-        pub(super) fn next_line(&mut self, close: Option<f64>, volume: Option<f64>) -> Option<f64> {
-            let previous = std::mem::replace(&mut self.previous, close);
-            if !self.started {
-                self.started = true;
-                self.total = close.and(volume);
-                return self.total;
-            }
-            let (previous, close, volume) = (previous?, close?, volume?);
-            let change = if close > previous {
-                volume
-            } else if close < previous {
-                -volume
-            } else {
-                0.
-            };
-            self.total = Some(self.total? + change);
-            self.total
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod stream_tests {

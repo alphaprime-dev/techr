@@ -56,7 +56,7 @@ fn correlation((_, _, ss, cov): Summary, time_ss: f64) -> f64 {
 
 composite_stream!(
     Cti,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (data),
     (period: usize = 20 => DEFAULT_PERIOD), 1,
     { values: Block<super::Summary> = Block::default() },

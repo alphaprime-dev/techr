@@ -110,7 +110,7 @@ mod tests {
 
 #[derive(Clone, Default)]
 struct Stage {
-    window: super::momentum::RangeWindow,
+    window: super::rolling::RangeWindow,
     fraction: f64,
     smooth: Option<f64>,
 }

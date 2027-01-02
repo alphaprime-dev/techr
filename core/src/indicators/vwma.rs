@@ -21,7 +21,7 @@ fn term(price: Option<f64>, volume: Option<f64>) -> Option<(f64, f64)> {
 
 composite_stream!(
     Vwma,
-    use super::super::statistics::Block;
+    use super::super::rolling::Block;
     (data, volume), (period: usize = 20 => DEFAULT_PERIOD), 1,
     {
         window: Block<(f64, f64)> = Block::default(),

@@ -94,7 +94,7 @@ pub(super) fn ce_impl<T: WindowValue>(
 
 composite_stream!(
     Ce,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     (high, low, close),
     (period: usize = 22 => DEFAULT_PERIOD,
      multiplier: f64 = 3.0 => DEFAULT_MULTIPLIER), 2,

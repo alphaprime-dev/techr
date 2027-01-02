@@ -29,4 +29,7 @@
 - Define defaults in Rust. Prefer TA-Lib defaults where available and use
   market conventions otherwise. Register the [WASM binding](../wasm/indicators.txt)
   in argument order. Each row contains the batch name, Rust type, inputs,
-  options and outputs. Mark floating-point options with `!`.
+  options and outputs, followed by any read-only stream properties.
+  Use `?` for an optional trailing input, `!` for floats and `#` for MA selectors.
+  Write `periods=jaw_period+teeth_period+lips_period` to group flat JS options
+  into a Rust array, or `var:variance` to give a batch function a JS alias.

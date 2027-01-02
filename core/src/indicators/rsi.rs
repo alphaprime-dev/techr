@@ -21,101 +21,64 @@ pub fn rsi_signal(data: &[Option<f64>], period: usize, signal_period: usize) -> 
     ema(&line, signal_period)
 }
 
-pub mod stream {
-
-    use crate::indicators::ema::stream::Ema;
-    use crate::indicators::Series;
-    #[derive(Clone)]
-    pub struct Rsi {
-        period: usize,
-        previous: Option<f64>,
-        changes: usize,
-        up: f64,
-        down: f64,
-        signal: Ema,
+composite_stream!(
+    Rsi,
+    use crate::stream::Ema;
+    (value),
+    (
+        period: usize = 14 => DEFAULT_PERIOD,
+        signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD
+    ), 2,
+    {
+        previous: Option<f64> = None,
+        changes: usize = 0,
+        up: f64 = 0.,
+        down: f64 = 0.,
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        let line = s.next_line(value);
+        (line, s.signal.commit(line))
     }
 
-    impl Default for Rsi {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD, Self::DEFAULT_SIGNAL_PERIOD)
+    pub(super) fn next_line(&mut self, value: Option<f64>) -> Option<f64> {
+        if self.period <= 1 {
+            return None;
         }
-    }
-
-    impl Rsi {
-        pub const DEFAULT_PERIOD: usize = 14;
-        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
-
-        pub fn new(period: usize, signal_period: usize) -> Self {
-            Self {
-                period,
-                previous: None,
-                changes: 0,
-                up: 0.,
-                down: 0.,
-                signal: Ema::new(signal_period),
-            }
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> (Series, Series) {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).unzip()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> (Option<f64>, Option<f64>) {
-            let line = self.next_line(value.into());
-            (line, self.signal.commit(line))
-        }
-
-        pub fn reset(&mut self) {
-            self.previous = None;
-            self.changes = 0;
-            self.up = 0.;
-            self.down = 0.;
-            self.signal.reset();
-        }
-        pub(super) fn next_line(&mut self, value: Option<f64>) -> Option<f64> {
-            if self.period <= 1 {
-                return None;
-            }
-            let seed = self.period - 1;
-            let previous = std::mem::replace(&mut self.previous, value);
-            let (Some(current), Some(prev)) = (value, previous) else {
-                if self.changes < seed {
-                    self.changes = 0;
-                    self.up = 0.;
-                    self.down = 0.;
-                }
-                return None;
-            };
-            let change = current - prev;
+        let seed = self.period - 1;
+        let previous = std::mem::replace(&mut self.previous, value);
+        let (Some(current), Some(prev)) = (value, previous) else {
             if self.changes < seed {
-                if change > 0. {
-                    self.up += change;
-                } else {
-                    self.down += change.abs();
-                }
-                self.changes += 1;
-                if self.changes == seed {
-                    self.up /= seed as f64;
-                    self.down /= seed as f64;
-                }
-                return None;
+                self.changes = 0;
+                self.up = 0.;
+                self.down = 0.;
             }
-            self.up = (self.up * seed as f64 + change.max(0.)) / self.period as f64;
-            self.down = (self.down * seed as f64 + change.min(0.).abs()) / self.period as f64;
-            match (self.up, self.down) {
-                (0., 0.) => None,
-                (_, 0.) => Some(100.),
-                (0., _) => Some(0.),
-                (up, down) => Some(up / (up + down) * 100.),
+            return None;
+        };
+        let change = current - prev;
+        if self.changes < seed {
+            if change > 0. {
+                self.up += change;
+            } else {
+                self.down += change.abs();
             }
+            self.changes += 1;
+            if self.changes == seed {
+                self.up /= seed as f64;
+                self.down /= seed as f64;
+            }
+            return None;
+        }
+        self.up = (self.up * seed as f64 + change.max(0.)) / self.period as f64;
+        self.down = (self.down * seed as f64 + change.min(0.).abs()) / self.period as f64;
+        match (self.up, self.down) {
+            (0., 0.) => None,
+            (_, 0.) => Some(100.),
+            (0., _) => Some(0.),
+            (up, down) => Some(up / (up + down) * 100.),
         }
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

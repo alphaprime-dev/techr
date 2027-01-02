@@ -124,6 +124,28 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn provisional_k_is_visible_without_seeding_d() {
+        let high = [Some(10.); 6];
+        let low = [Some(0.); 6];
+        let close = [1., 7., 4., 2., 5., 8.].map(Some);
+        let mut state = stream::Kdj::new(2, 3, MaType::Wma, 2, MaType::Wma);
+        for n in 1..=close.len() {
+            let (k, d, j) = kdj(
+                &high[..n],
+                &low[..n],
+                &close[..n],
+                2,
+                3,
+                MaType::Wma,
+                2,
+                MaType::Wma,
+            );
+            let i = n - 1;
+            assert_eq!(state.commit(high[i], low[i], close[i]), (k[i], d[i], j[i]));
+        }
+    }
+
+    #[test]
     fn matches_talib_on_daily_prices() {
         for symbol in ["TSLA", "005930"] {
             let path = format!("../data/{symbol}.json");
@@ -172,7 +194,7 @@ impl Leg {
 
 composite_stream!(
     Kdj, batch kdj;
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use crate::MaType;
     (high, low, close),
     (fastk_period: usize = 9 => DEFAULT_FASTK_PERIOD,
@@ -182,7 +204,6 @@ composite_stream!(
      slowd_ma_type: MaType = MaType::Rma => DEFAULT_SLOWD_MA_TYPE), 3,
     {
         window: RangeWindow = RangeWindow::default(),
-        count: usize = 0,
         k: super::Leg = super::Leg::new(slowk_period, slowk_ma_type, slowd_ma_type),
         d: super::Leg = super::Leg::new(slowd_period, slowd_ma_type, slowk_ma_type),
     },
@@ -210,16 +231,15 @@ composite_stream!(
         } else {
             (close - lo) / (hi - lo) * 100.
         };
-        s.count += 1;
         let Some(k) = s.k.update(value) else {
             return (None, None, None);
         };
-        // WMA caps its period to the available inputs. Until the full K
-        // window arrives, only the most recent K enters the D smoother.
-        if s.slowk_ma_type == MaType::Wma && s.count <= s.slowk_period {
-            s.d = super::Leg::new(s.slowd_period, s.slowd_ma_type, s.slowk_ma_type);
-        }
-        let Some(d) = s.d.update(k) else {
+        // A provisional K can be displayed, but must not seed future D values.
+        let d = match &s.k {
+            super::Leg::Selected(k_state) if k_state.is_provisional() => s.d.clone().update(k),
+            _ => s.d.update(k),
+        };
+        let Some(d) = d else {
             return (None, None, None);
         };
         (Some(k), Some(d), Some(3. * k - 2. * d))

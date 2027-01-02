@@ -63,8 +63,8 @@ fn oscillator(weighted: f64, sum: f64, period: usize) -> f64 {
 
 composite_stream!(
     Cg,
-    use super::super::env::SignedWindow;
-    use super::super::statistics::Block;
+    use super::super::rolling::SignedWindow;
+    use super::super::rolling::Block;
     (data), (period: usize = 10 => DEFAULT_PERIOD), 1,
     {
         window: SignedWindow = SignedWindow::default(),

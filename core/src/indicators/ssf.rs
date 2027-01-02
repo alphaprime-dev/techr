@@ -89,78 +89,38 @@ fn coefficients(period: usize) -> (f64, f64, f64) {
     (a, b, c)
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Ssf {
-        period: usize,
-        a: f64,
-        b: f64,
-        c: f64,
-        count: usize,
-        older: f64,
-        prev: f64,
-        last: f64,
+composite_stream!(
+    Ssf,
+    (value),
+    (period: usize = 10 => DEFAULT_PERIOD), 1,
+    {
+        coefficients: (f64, f64, f64) = super::coefficients(period.max(1)),
+        count: usize = 0,
+        older: f64 = 0.,
+        prev: f64 = 0.,
+        last: f64 = 0.,
+    },
+    |s| {
+        let Some(price) = value.filter(|v| v.is_finite()) else {
+            s.count = 0;
+            return None;
+        };
+        if s.period <= 1 {
+            return (s.period == 1).then_some(price);
+        }
+        s.count += 1;
+        let current = if s.count <= 3 {
+            price
+        } else {
+            let (a, b, c) = s.coefficients;
+            b.mul_add(s.prev, c.mul_add(s.older, a * (price + s.last)))
+        };
+        s.older = s.prev;
+        s.prev = current;
+        s.last = price;
+        (s.count >= s.period.max(4)).then_some(current)
     }
-
-    impl Default for Ssf {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_PERIOD)
-        }
-    }
-
-    impl Ssf {
-        pub const DEFAULT_PERIOD: usize = 10;
-        pub fn new(period: usize) -> Self {
-            let (a, b, c) = super::coefficients(period.max(1));
-            Self {
-                period,
-                a,
-                b,
-                c,
-                count: 0,
-                older: 0.,
-                prev: 0.,
-                last: 0.,
-            }
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.period);
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).collect()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            let Some(price) = value.into().filter(|v| v.is_finite()) else {
-                self.count = 0;
-                return None;
-            };
-            if self.period <= 1 {
-                return (self.period == 1).then_some(price);
-            }
-            self.count += 1;
-            let current = if self.count <= 3 {
-                price
-            } else {
-                self.b.mul_add(
-                    self.prev,
-                    self.c.mul_add(self.older, self.a * (price + self.last)),
-                )
-            };
-            self.older = self.prev;
-            self.prev = current;
-            self.last = price;
-            (self.count >= self.period.max(4)).then_some(current)
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

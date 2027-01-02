@@ -79,6 +79,14 @@ composite_stream!(
         }
         Some(result)
     }
+
+    pub(crate) fn full_window(period: usize) -> Self {
+        Self { width: period, ..Self::new(period) }
+    }
+
+    pub(crate) fn is_provisional(&self) -> bool {
+        self.width < self.period
+    }
 );
 
 #[cfg(test)]

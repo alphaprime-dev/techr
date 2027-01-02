@@ -72,89 +72,33 @@ fn percentage(fast: f64, slow: f64) -> Option<f64> {
     (slow != 0.).then(|| (fast - slow) * 100. / slow)
 }
 
-pub mod stream {
-    use super::super::ema::stream::Ema;
-    use super::Series;
-    #[derive(Clone)]
-    pub struct Ppo {
-        fast_period: usize,
-        slow_period: usize,
-        signal_period: usize,
-        fast: Ema,
-        slow: Ema,
-        signal: Ema,
+composite_stream!(
+    Ppo,
+    use crate::stream::Ema;
+    (value),
+    (
+        fast_period: usize = 12 => DEFAULT_FAST_PERIOD,
+        slow_period: usize = 26 => DEFAULT_SLOW_PERIOD,
+        signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD
+    ), 3,
+    {
+        fast: Ema = Ema::new(fast_period),
+        slow: Ema = Ema::new(slow_period),
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        if s.fast_period > s.slow_period {
+            return (None, None, None);
+        }
+        let fast = s.fast.commit(value);
+        let slow = s.slow.commit(value);
+        let line = fast
+            .zip(slow)
+            .and_then(|(fast, slow)| super::percentage(fast, slow));
+        let signal = s.signal.commit(line);
+        (line, signal, line.zip(signal).map(|(p, s)| p - s))
     }
-
-    impl Default for Ppo {
-        fn default() -> Self {
-            Self::new(
-                Self::DEFAULT_FAST_PERIOD,
-                Self::DEFAULT_SLOW_PERIOD,
-                Self::DEFAULT_SIGNAL_PERIOD,
-            )
-        }
-    }
-
-    impl Ppo {
-        pub const DEFAULT_FAST_PERIOD: usize = 12;
-        pub const DEFAULT_SLOW_PERIOD: usize = 26;
-        pub const DEFAULT_SIGNAL_PERIOD: usize = 9;
-
-        pub fn new(fast_period: usize, slow_period: usize, signal_period: usize) -> Self {
-            Self {
-                fast_period,
-                slow_period,
-                signal_period,
-                fast: Ema::new(fast_period),
-                slow: Ema::new(slow_period),
-                signal: Ema::new(signal_period),
-            }
-        }
-
-        pub fn initialize(&mut self, value: &[Option<f64>]) -> (Series, Series, Series) {
-            self.reset();
-
-            let mut line = Vec::with_capacity(value.len());
-            let mut signal = Vec::with_capacity(value.len());
-            let mut histogram = Vec::with_capacity(value.len());
-            for &row in value {
-                let (p, s, h) = self.commit(row);
-                line.push(p);
-                signal.push(s);
-                histogram.push(h);
-            }
-            (line, signal, histogram)
-        }
-
-        pub fn preview(
-            &self,
-            value: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>, Option<f64>) {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(
-            &mut self,
-            value: impl Into<Option<f64>>,
-        ) -> (Option<f64>, Option<f64>, Option<f64>) {
-            let value = value.into();
-            if self.fast_period > self.slow_period {
-                return (None, None, None);
-            }
-            let fast = self.fast.commit(value);
-            let slow = self.slow.commit(value);
-            let line = fast
-                .zip(slow)
-                .and_then(|(fast, slow)| super::percentage(fast, slow));
-            let signal = self.signal.commit(line);
-            (line, signal, line.zip(signal).map(|(p, s)| p - s))
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.fast_period, self.slow_period, self.signal_period);
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod stream_tests {

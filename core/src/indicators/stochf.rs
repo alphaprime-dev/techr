@@ -108,7 +108,7 @@ pub fn stochf(
 }
 
 pub(super) fn fast_k(
-    window: &mut super::momentum::RangeWindow,
+    window: &mut super::rolling::RangeWindow,
     high: Option<f64>,
     low: Option<f64>,
     close: Option<f64>,
@@ -121,7 +121,7 @@ pub(super) fn fast_k(
 
 composite_stream!(
     Stochf,
-    use super::super::momentum::RangeWindow;
+    use super::super::rolling::RangeWindow;
     use crate::stream::Sma;
     (highs, lows, closes),
     (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD,

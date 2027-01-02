@@ -51,68 +51,36 @@ impl MomentumEma {
     }
 }
 
-pub mod stream {
-    #[derive(Clone)]
-    pub struct Tsi {
-        first_period: usize,
-        second_period: usize,
-        first: super::MomentumEma,
-        second: super::MomentumEma,
-        previous: Option<f64>,
+composite_stream!(
+    Tsi,
+    (value),
+    (
+        first_period: usize = 25 => DEFAULT_FIRST_PERIOD,
+        second_period: usize = 13 => DEFAULT_SECOND_PERIOD
+    ), 1,
+    {
+        first: super::MomentumEma = super::MomentumEma::new(first_period),
+        second: super::MomentumEma = super::MomentumEma::new(second_period),
+        previous: Option<f64> = None,
+    },
+    |s| {
+        if s.first_period < 2 || s.second_period < 2 {
+            return None;
+        }
+        let previous = std::mem::replace(&mut s.previous, value);
+        let change = value? - previous?;
+        if !change.is_finite() {
+            return None;
+        }
+        let smoothed = s.first.update([change, change.abs()])?;
+        let [momentum, magnitude] = s.second.update(smoothed)?;
+        Some(if magnitude < f64::MIN_POSITIVE {
+            0.
+        } else {
+            100. * (momentum / magnitude)
+        })
     }
-
-    impl Default for Tsi {
-        fn default() -> Self {
-            Self::new(Self::DEFAULT_FIRST_PERIOD, Self::DEFAULT_SECOND_PERIOD)
-        }
-    }
-
-    impl Tsi {
-        pub const DEFAULT_FIRST_PERIOD: usize = 25;
-        pub const DEFAULT_SECOND_PERIOD: usize = 13;
-        pub fn new(first_period: usize, second_period: usize) -> Self {
-            Self {
-                first_period,
-                second_period,
-                first: super::MomentumEma::new(first_period),
-                second: super::MomentumEma::new(second_period),
-                previous: None,
-            }
-        }
-
-        pub fn reset(&mut self) {
-            *self = Self::new(self.first_period, self.second_period);
-        }
-
-        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
-            self.reset();
-            data.iter().map(|&v| self.commit(v)).collect()
-        }
-
-        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
-            self.clone().commit(value)
-        }
-
-        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
-            if self.first_period < 2 || self.second_period < 2 {
-                return None;
-            }
-            let current = value.into();
-            let previous = std::mem::replace(&mut self.previous, current);
-            let change = current? - previous?;
-            if !change.is_finite() {
-                return None;
-            }
-            let smoothed = self.first.update([change, change.abs()])?;
-            let [momentum, magnitude] = self.second.update(smoothed)?;
-            Some(if magnitude < f64::MIN_POSITIVE {
-                0.
-            } else {
-                100. * (momentum / magnitude)
-            })
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod tests {

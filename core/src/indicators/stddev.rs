@@ -81,7 +81,7 @@ fn finish((n, mean, squares, sum): Summary) -> (f64, f64) {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Dispersion(super::statistics::Block<Summary>);
+pub(super) struct Dispersion(super::rolling::Block<Summary>);
 
 impl Dispersion {
     pub(super) fn update(&mut self, value: Option<f64>, period: usize) -> Option<(f64, f64)> {
