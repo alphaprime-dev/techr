@@ -1,17 +1,10 @@
-use crate::utils::{calc_true_ranges_aligned, wilders_smoothing_aligned};
-
 pub fn dmi(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
     closes: &[Option<f64>],
     period: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let trs = calc_true_ranges_aligned(highs, lows, closes);
-    let tr_sum = wilders_smoothing_aligned(&trs, period);
-    (
-        direction::<true>(highs, lows, &trs, &tr_sum, period),
-        direction::<false>(highs, lows, &trs, &tr_sum, period),
-    )
+    stream::Dmi::new(period).initialize(highs, lows, closes)
 }
 
 pub fn dmi_plus(
@@ -38,48 +31,65 @@ fn dmi_side<const PLUS: bool>(
     closes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let trs = calc_true_ranges_aligned(highs, lows, closes);
-    let tr_sum = wilders_smoothing_aligned(&trs, period);
-    direction::<PLUS>(highs, lows, &trs, &tr_sum, period)
+    if highs.len() != lows.len() || highs.len() != closes.len() {
+        return vec![None; highs.len()];
+    }
+    let mut state = stream::Dmi::new(period);
+    (0..highs.len())
+        .map(|i| {
+            let (p, m) = state.commit(highs[i], lows[i], closes[i]);
+            if PLUS {
+                p
+            } else {
+                m
+            }
+        })
+        .collect()
 }
 
-fn direction<const PLUS: bool>(
-    highs: &[Option<f64>],
-    lows: &[Option<f64>],
-    trs: &[Option<f64>],
-    tr_sum: &[Option<f64>],
-    period: usize,
-) -> Vec<Option<f64>> {
-    let len = highs.len();
-    let mut movement = vec![None; len];
-    if len != lows.len() || len != trs.len() || period == 0 {
-        return movement;
-    }
-    for i in 1..len {
-        let (Some(prev_high), Some(high), Some(prev_low), Some(low), Some(_)) =
-            (highs[i - 1], highs[i], lows[i - 1], lows[i], trs[i])
-        else {
-            continue;
+composite_stream!(
+    Dmi,
+    (high, low, close),
+    (period: usize = 14 => DEFAULT_PERIOD), 2,
+    {
+        previous: Option<(f64, f64, f64)> = None,
+        count: usize = 0,
+        totals: [f64; 3] = [0.; 3],
+    },
+    |s| {
+        let prev = s.previous;
+        s.previous = high.zip(low).zip(close).map(|((h, l), c)| (h, l, c));
+        let (Some((ph, pl, pc)), Some(h), Some(l)) = (prev, high, low) else {
+            if s.count < s.period {
+                s.count = 0;
+                s.totals = [0.; 3];
+            }
+            return (None, None);
         };
-
-        let delta_high = (high - prev_high).max(0.0);
-        let delta_low = (prev_low - low).max(0.0);
-
-        let (delta, opposite) = if PLUS {
-            (delta_high, delta_low)
-        } else {
-            (delta_low, delta_high)
-        };
-        movement[i] = Some(if delta > opposite { delta } else { 0.0 });
+        if s.period == 0 {
+            return (None, None);
+        }
+        let up = (h - ph).max(0.);
+        let down = (pl - l).max(0.);
+        let changes = [
+            if up > down { up } else { 0. },
+            if down > up { down } else { 0. },
+            h.max(pc) - l.min(pc),
+        ];
+        s.count += 1;
+        for (sum, value) in s.totals.iter_mut().zip(changes) {
+            if s.count >= s.period {
+                *sum -= *sum / s.period as f64;
+            }
+            *sum += value;
+        }
+        let [plus, minus, tr] = s.totals;
+        if s.count < s.period || tr == 0. {
+            return (None, None);
+        }
+        (Some(plus / tr * 100.), Some(minus / tr * 100.))
     }
-    let mut line = wilders_smoothing_aligned(&movement, period);
-    for (point, &total) in line.iter_mut().zip(tr_sum) {
-        *point = point
-            .zip(total)
-            .and_then(|(dm, tr)| (tr != 0.0).then(|| dm / tr * 100.0));
-    }
-    line
-}
+);
 
 #[cfg(test)]
 mod tests {

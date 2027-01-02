@@ -20,6 +20,19 @@ pub fn sharpe_dense(
     ratio::<false, _>(data, period, risk_free_rate, annualization)
 }
 
+composite_stream!(
+    Sharpe,
+    use super::super::statistics::RatioWindow;
+    (close),
+    (period: usize = 20 => DEFAULT_PERIOD,
+     risk_free_rate: f64 = 0.0 => DEFAULT_RISK_FREE_RATE,
+     annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), 1,
+    { window: RatioWindow = RatioWindow::default() },
+    |s| {
+        s.window.update::<false>(close, s.period, s.risk_free_rate, s.annualization)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +44,34 @@ mod tests {
             let path = format!("../data/{symbol}.json");
             let c = load_data_nullable(&path, "c");
             assert_indicator("sharpe", symbol, &sharpe(&c, 20, 0.0, 252.0));
+        }
+    }
+
+    #[test]
+    fn missing_prices_keep_return_windows_aligned_across_previews() {
+        let data = [
+            f64::NAN,
+            1.,
+            1.1,
+            1.21,
+            1.331,
+            f64::INFINITY,
+            1.,
+            2.,
+            3.,
+            2.,
+            5.,
+            8.,
+        ];
+        let prices = data.map(Some);
+        let expected = sharpe(&prices, 3, 0., 252.);
+        assert_eq!(sharpe_dense(&data, 3, 0., 252.), expected);
+        let mut state = stream::Sharpe::new(3, 0., 252.);
+        state.initialize(&prices[..3]);
+        for i in 3..data.len() {
+            state.preview(1e30);
+            assert_eq!(state.preview(data[i]), expected[i]);
+            assert_eq!(state.commit(data[i]), expected[i]);
         }
     }
 

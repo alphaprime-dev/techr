@@ -21,42 +21,135 @@ pub fn pvi_signal(
 }
 
 pub fn pvi_line(closes: &[Option<f64>], volumes: &[Option<f64>]) -> Vec<Option<f64>> {
-    let len = closes.len();
-    let mut pvi_line = vec![None; len];
+    if closes.len() < 2 || closes.len() != volumes.len() {
+        return vec![None; closes.len()];
+    }
+    let mut index = super::nvi::VolumeIndex::default();
+    closes
+        .iter()
+        .zip(volumes)
+        .map(|(&c, &v)| index.next(c, v, std::cmp::Ordering::Greater))
+        .collect()
+}
 
-    if len < 2 || len != volumes.len() {
-        return pvi_line;
+pub mod stream {
+    use super::super::ema::stream::Ema;
+    use super::super::nvi::VolumeIndex;
+    #[derive(Clone)]
+    pub struct Pvi {
+        signal_period: usize,
+        index: VolumeIndex,
+        signal: Ema,
     }
 
-    let mut pvi_point = None;
-    if let (Some(_), Some(_)) = (closes[0], volumes[0]) {
-        pvi_point = Some(1000.0);
-        pvi_line[0] = Some(1000.0);
-    }
-
-    for i in 1..len {
-        let (Some(close), Some(prev_close), Some(volume), Some(prev_volume), Some(current_pvi)) = (
-            closes[i],
-            closes[i - 1],
-            volumes[i],
-            volumes[i - 1],
-            pvi_point,
-        ) else {
-            continue;
-        };
-
-        let mut next_pvi = current_pvi;
-        if volume > prev_volume {
-            if prev_close == 0.0 {
-                continue;
-            }
-            next_pvi += (close - prev_close) * 100.0 / prev_close;
+    impl Default for Pvi {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_SIGNAL_PERIOD)
         }
-        pvi_point = Some(next_pvi);
-        pvi_line[i] = Some(next_pvi);
     }
 
-    pvi_line
+    impl Pvi {
+        pub const DEFAULT_SIGNAL_PERIOD: usize = 255;
+
+        pub fn new(signal_period: usize) -> Self {
+            Self {
+                signal_period,
+                index: VolumeIndex::default(),
+                signal: Ema::new(signal_period),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+        ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+            self.reset();
+            if volume.len() != close.len() {
+                return (vec![None; close.len()], vec![None; close.len()]);
+            }
+            (0..close.len())
+                .map(|i| self.advance(close[i], volume[i], close.len() == 1))
+                .unzip()
+        }
+
+        pub fn preview(
+            &self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.clone().commit(close, volume)
+        }
+
+        pub fn commit(
+            &mut self,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+        ) -> (Option<f64>, Option<f64>) {
+            self.advance(close.into(), volume.into(), self.index.is_empty())
+        }
+
+        fn advance(
+            &mut self,
+            close: Option<f64>,
+            volume: Option<f64>,
+            single_row: bool,
+        ) -> (Option<f64>, Option<f64>) {
+            let line = self.index.next(close, volume, std::cmp::Ordering::Greater);
+            let signal = self.signal.commit(line);
+            // A one-row batch hides both seeds until a second bar arrives.
+            if single_row {
+                (None, None)
+            } else {
+                (line, signal)
+            }
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.signal_period);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn one_bar_history_seeds_the_next_index_and_signal() {
+        let close = [Some(10.), Some(12.)];
+        let volume = [Some(100.), Some(120.)];
+        let mut state = super::stream::Pvi::new(2);
+        assert_eq!(state.commit(close[0], volume[0]), (None, None));
+        assert_eq!(
+            state.commit(close[1], volume[1]),
+            (Some(1020.), Some(1010.))
+        );
+        assert_eq!(
+            state.initialize(&close[..1], &volume[..1]),
+            (vec![None], vec![None])
+        );
+        assert_eq!(
+            state.commit(close[1], volume[1]),
+            (Some(1020.), Some(1010.))
+        );
+    }
+
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+        let low = values.map(|x| x.map(|v| v * 0.5));
+
+        let expected = super::pvi(&values, &low, 2);
+        let mut state = super::stream::Pvi::new(2);
+        assert_eq!(state.initialize(&values, &low), expected);
+        state.reset();
+        for i in 0..values.len() {
+            let expected = super::pvi(&values[..=i], &low[..=i], 2);
+            let point = (expected.0[i], expected.1[i]);
+            assert_eq!(state.preview(values[i], low[i]), point);
+            assert_eq!(state.commit(values[i], low[i]), point);
+        }
+    }
 }
 
 #[cfg(test)]

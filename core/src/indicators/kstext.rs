@@ -102,3 +102,36 @@ mod tests {
         assert_eq!(signal[10_001], None);
     }
 }
+
+composite_stream!(
+    Kstext,
+    use crate::MaType;
+    (close),
+    (roc: [usize; 4] = [10, 15, 20, 30] => DEFAULT_ROC,
+     periods: [usize; 4] = [10, 10, 10, 15] => DEFAULT_PERIODS,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD,
+     roc_ma_type: MaType = MaType::Sma => DEFAULT_ROC_MA_TYPE,
+     signal_ma_type: MaType = MaType::Sma => DEFAULT_SIGNAL_MA_TYPE), 2,
+    {
+        state: Option<super::super::kst::Curve> = super::super::kst::Curve::new(roc, periods, signal_period, roc_ma_type, signal_ma_type),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return (None, None);
+        };
+        if !(s
+            .periods
+            .into_iter()
+            .chain([s.signal_period])
+            .all(|n| n <= 10000))
+        {
+            return (None, None);
+        }
+
+        let Some(curve) = &mut s.state else {
+            return (None, None);
+        };
+        curve.update(close)
+    }
+);

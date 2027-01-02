@@ -53,62 +53,22 @@ fn kvo_impl<T: WindowValue>(
     {
         return (line, trigger);
     }
-    let [a, b, s] = [fast, slow, signal].map(|p| {
-        let beta = (p - 1) as f64 / (p + 1) as f64;
-        1. - (1. - beta)
-    });
-    let (mut run, mut prev, mut range, mut trend, mut cm) = (0, 0., 0., 1., 0.);
-    let (mut short, mut long, mut avg) = (0., 0., 0.);
+    let mut state = Klinger::default();
     for i in 0..n {
         let Some(((x, y), (z, volume))) = h[i]
             .finite()
             .zip(l[i].finite())
             .zip(c[i].finite().zip(v[i].finite()))
         else {
-            run = 0;
+            state.run = 0;
             continue;
         };
-        let hlc = x + y + z;
-        let dm = x - y;
-        if run == 0 {
-            trend = 1.;
-            cm = dm;
-        } else {
-            let direction = if hlc > prev {
-                1.
-            } else if hlc < prev {
-                -1.
-            } else {
-                trend
-            };
-            cm = if trend != direction {
-                range + dm
-            } else {
-                cm + dm
-            };
-            trend = direction;
-            let force = if cm == 0. {
-                0.
-            } else {
-                volume * (2. * (dm / cm) - 1.).abs() * 100. * trend
-            };
-            if run == 1 {
-                short = force;
-                long = force;
-                avg = 0.;
-            } else {
-                short = a.mul_add(short, (1. - a) * force);
-                long = b.mul_add(long, (1. - b) * force);
-                avg = s.mul_add(avg, (1. - s) * (short - long));
-            }
-            if run >= warmup {
-                line[i] = T::from(short - long);
-                trigger[i] = T::from(avg);
-            }
+        if let (Some(line_value), Some(trigger_value)) =
+            state.update(x, y, z, volume, [fast, slow, signal])
+        {
+            line[i] = T::from(line_value);
+            trigger[i] = T::from(trigger_value);
         }
-        prev = hlc;
-        range = dm;
-        run += 1;
     }
     (line, trigger)
 }
@@ -137,3 +97,108 @@ mod tests {
         assert_eq!(signal, line);
     }
 }
+
+#[derive(Clone, Default)]
+struct Klinger {
+    run: usize,
+    prev: f64,
+    range: f64,
+    trend: f64,
+    cm: f64,
+    short: f64,
+    long: f64,
+    avg: f64,
+}
+impl Klinger {
+    fn update(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: f64,
+        volume: f64,
+        [fast, slow, signal]: [usize; 3],
+    ) -> (Option<f64>, Option<f64>) {
+        let [a, b, s] = [fast, slow, signal].map(|p| {
+            let beta = (p - 1) as f64 / (p + 1) as f64;
+            1. - (1. - beta)
+        });
+        let hlc = x + y + z;
+        let dm = x - y;
+        if self.run == 0 {
+            self.trend = 1.;
+            self.cm = dm;
+        } else {
+            let direction = if hlc > self.prev {
+                1.
+            } else if hlc < self.prev {
+                -1.
+            } else {
+                self.trend
+            };
+            self.cm = if self.trend != direction {
+                self.range + dm
+            } else {
+                self.cm + dm
+            };
+            self.trend = direction;
+            let force = if self.cm == 0. {
+                0.
+            } else {
+                volume * (2. * (dm / self.cm) - 1.).abs() * 100. * self.trend
+            };
+            if self.run == 1 {
+                self.short = force;
+                self.long = force;
+                self.avg = 0.;
+            } else {
+                self.short = a.mul_add(self.short, (1. - a) * force);
+                self.long = b.mul_add(self.long, (1. - b) * force);
+                self.avg = s.mul_add(self.avg, (1. - s) * (self.short - self.long));
+            }
+        }
+        self.prev = hlc;
+        self.range = dm;
+        self.run += 1;
+
+        if self.run > fast.max(slow).max(signal) {
+            (Some(self.short - self.long), Some(self.avg))
+        } else {
+            (None, None)
+        }
+    }
+}
+
+composite_stream!(
+    Kvo,
+    (high, low, close, volume),
+    (fast_period: usize = 34 => DEFAULT_FAST_PERIOD,
+     slow_period: usize = 55 => DEFAULT_SLOW_PERIOD,
+     signal_period: usize = 13 => DEFAULT_SIGNAL_PERIOD), 2,
+    {
+        state: super::Klinger = super::Klinger::default(),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close), Some(volume)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+            volume.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None);
+        };
+        if !([s.fast_period, s.slow_period, s.signal_period]
+            .iter()
+            .all(|n| (2..=100_000).contains(n)))
+        {
+            return (None, None);
+        }
+        s.state.update(
+            high,
+            low,
+            close,
+            volume,
+            [s.fast_period, s.slow_period, s.signal_period],
+        )
+    }
+);

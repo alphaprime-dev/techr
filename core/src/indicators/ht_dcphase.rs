@@ -7,6 +7,14 @@ pub fn ht_dcphase(data: &[Option<f64>]) -> Line {
     out
 }
 
+composite_stream!(
+    HtDcphase, (data), (), 1,
+    { state: super::super::ht_cycle::State = Default::default() },
+    |s| {
+        super::super::ht_cycle::next::<true, false>(&mut s.state, data).map(|values| values.0)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -64,6 +64,19 @@ impl super::FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    Fosc,
+    use super::super::linearreg::RollingFit;
+    use crate::Regression;
+    (data), (period: usize = 5 => DEFAULT_PERIOD), 1,
+    { fit: RollingFit = RollingFit::default(), prior: Option<f64> = None },
+    |s| {
+        let prior=s.prior;
+        s.prior = s.fit.update(data, s.period, Regression::Forecast);
+        Some(super::forecast_percent(data.filter(|v|v.is_finite())?, prior?))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

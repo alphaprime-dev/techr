@@ -1,5 +1,3 @@
-use super::atr;
-
 /// Supertrend seeded bullish at the first available Techr ATR.
 /// Switches only when close strictly crosses the current final band;
 /// equality keeps the trend. Gaps preserve bands and the last valid close.
@@ -10,26 +8,32 @@ pub fn supertrend(
     period: usize,
     multiplier: f64,
 ) -> Vec<Option<f64>> {
-    let mut result = vec![None; high.len()];
-    if high.len() != low.len()
-        || high.len() != close.len()
-        || !multiplier.is_finite()
-        || multiplier < 0.0
+    stream::Supertrend::new(period, multiplier).initialize(high, low, close)
+}
+
+composite_stream!(
+    Supertrend,
+    use crate::stream::Atr;
+    (high, low, close),
+    (
+        period: usize = 10 => DEFAULT_PERIOD,
+        multiplier: f64 = 3.0 => DEFAULT_MULTIPLIER
+    ), 1,
     {
-        return result;
-    }
-    let ranges = atr(high, low, close, period);
-    let mut state: Option<(f64, f64, f64, bool)> = None;
-    for i in 0..high.len() {
-        let (Some(h), Some(l), Some(c), Some(a)) = (high[i], low[i], close[i], ranges[i]) else {
-            continue;
-        };
-        if !h.is_finite() || !l.is_finite() || !c.is_finite() || !a.is_finite() {
-            continue;
+        atr: Atr = Atr::new(period),
+        state: Option<(f64, f64, f64, bool)> = None,
+    },
+    |s| {
+        if !s.multiplier.is_finite() || s.multiplier < 0. {
+            return None;
         }
-        let mut upper = h / 2.0 + l / 2.0 + multiplier * a;
-        let mut lower = h / 2.0 + l / 2.0 - multiplier * a;
-        let bullish = if let Some((u, l, p, bullish)) = state {
+        let a = s.atr.commit(high, low, close).filter(|x| x.is_finite())?;
+        let h = high.filter(|x| x.is_finite())?;
+        let l = low.filter(|x| x.is_finite())?;
+        let c = close.filter(|x| x.is_finite())?;
+        let mut upper = h / 2.0 + l / 2.0 + s.multiplier * a;
+        let mut lower = h / 2.0 + l / 2.0 - s.multiplier * a;
+        let bullish = if let Some((u, l, p, bullish)) = s.state {
             if upper >= u && p <= u {
                 upper = u;
             }
@@ -44,11 +48,11 @@ pub fn supertrend(
         } else {
             true
         };
-        state = Some((upper, lower, c, bullish));
-        result[i] = Some(if bullish { lower } else { upper });
+        s.state = Some((upper, lower, c, bullish));
+
+        Some(if bullish { lower } else { upper })
     }
-    result
-}
+);
 
 #[cfg(test)]
 mod tests {

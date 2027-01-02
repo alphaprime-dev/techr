@@ -4,66 +4,85 @@ pub fn atr(
     closes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let mut atr = vec![None; highs.len()];
-    let len = highs.len();
+    stream::Atr::new(period).initialize(highs, lows, closes)
+}
 
-    if len != lows.len() || len != closes.len() || len < period || period == 0 {
-        return atr;
-    }
-
-    if period == 1 {
-        for i in 1..len {
-            atr[i] = calc_tr(highs[i], lows[i], closes[i - 1]);
+composite_stream!(
+    Atr,
+    use crate::stream::Trange;
+    (high, low, close),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        range: Trange = Trange::new(),
+        count: usize = 0,
+        sum: f64 = 0.,
+        average: Option<f64> = None,
+    },
+    |s| {
+        let range = s.range.commit(high, low, close).filter(|v| v.is_finite());
+        match s.period {
+            0 => return None,
+            1 => return range,
+            _ => {}
         }
-        return atr;
-    }
-
-    let mut tr_sum = 0.0;
-    let mut seeded_ranges = 0usize;
-    let mut prev_atr = None;
-
-    for i in 1..len {
-        let Some(tr) = calc_tr(highs[i], lows[i], closes[i - 1]) else {
-            if prev_atr.is_none() {
-                tr_sum = 0.0;
-                seeded_ranges = 0;
+        let Some(value) = range else {
+            if s.average.is_none() {
+                s.sum = 0.;
+                s.count = 0;
             }
-            continue;
+            return None;
         };
-
-        if let Some(current_atr) = prev_atr {
-            let next_atr = (current_atr * (period - 1) as f64 + tr) / period as f64;
-            prev_atr = Some(next_atr);
-            atr[i] = Some(next_atr);
+        if let Some(avg) = s.average {
+            s.average = Some((avg * (s.period - 1) as f64 + value) / s.period as f64);
         } else {
-            tr_sum += tr;
-            seeded_ranges += 1;
-            if seeded_ranges == period - 1 {
-                let atr_point = tr_sum / seeded_ranges as f64;
-                prev_atr = Some(atr_point);
-                atr[i] = Some(atr_point);
+            s.sum += value;
+            s.count += 1;
+            if s.count == s.period - 1 {
+                s.average = Some(s.sum / s.count as f64);
             }
         }
+        s.average
     }
-
-    atr
-}
-
-#[inline]
-fn calc_tr(high: Option<f64>, low: Option<f64>, prev_close: Option<f64>) -> Option<f64> {
-    let (high, low, prev_close) = (high?, low?, prev_close?);
-    if !high.is_finite() || !low.is_finite() || !prev_close.is_finite() {
-        return None;
-    }
-    let range = high.max(prev_close) - low.min(prev_close);
-    range.is_finite().then_some(range)
-}
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn preview_preserves_previous_close_and_recovers_after_gaps() {
+        let high = [
+            Some(4.),
+            Some(9.),
+            None,
+            Some(4.),
+            Some(0.),
+            Some(4.),
+            Some(1.),
+            Some(10.),
+        ];
+        let low = [
+            Some(2.),
+            Some(8.),
+            Some(2.),
+            Some(2.),
+            Some(0.),
+            None,
+            Some(0.),
+            Some(8.),
+        ];
+        let close = [3., 8.5, 3., 2.5, 0., 3., 0.5, 9.].map(Some);
+        let mut state = super::stream::Atr::new(2);
+        let expected = super::atr(&high, &low, &close, 2);
+        for i in 0..high.len() {
+            state.preview(100., 0., 22.);
+            assert_eq!(state.preview(high[i], low[i], close[i]), expected[i]);
+            assert_eq!(state.commit(high[i], low[i], close[i]), expected[i]);
+        }
+        assert_eq!(state.initialize(&high, &low, &close), expected);
+    }
 
     #[test]
     fn test_atr_skips_non_finite_ranges_and_resumes_smoothing() {

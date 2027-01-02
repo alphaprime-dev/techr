@@ -17,21 +17,39 @@ fn variance<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
             data.len(),
             period,
             |i| Some((1.0, data[i].finite()?, 0.0, 0.0)),
-            |(n, a, sum, squares), (m, b, other, other_squares)| {
-                let d = b - a;
-                (
-                    n + m,
-                    a,
-                    sum + other + m * d,
-                    squares + other_squares + 2.0 * d * other + m * d * d,
-                )
-            },
-            |i, (n, _, sum, squares)| {
-                out[i + 1 - period] = T::from(((squares - sum * sum / n) / n).max(0.0))
-            },
+            merge,
+            |i, values| out[i + 1 - period] = T::from(population(values)),
         );
     })
 }
+
+type Summary = (f64, f64, f64, f64);
+
+fn merge((n, a, sum, squares): Summary, (m, b, other, other_squares): Summary) -> Summary {
+    let d = b - a;
+    (
+        n + m,
+        a,
+        sum + other + m * d,
+        squares + other_squares + 2.0 * d * other + m * d * d,
+    )
+}
+
+fn population((n, _, sum, squares): Summary) -> f64 {
+    ((squares - sum * sum / n) / n).max(0.0)
+}
+
+composite_stream!(
+    Var,
+    use super::super::rolling::Block;
+    (data),
+    (period: usize = 5 => DEFAULT_PERIOD), 1,
+    { values: Block<super::Summary> = Block::default() },
+    |s| {
+        let item = data.filter(|v| v.is_finite()).map(|v| (1., v, 0., 0.));
+        s.values.update(s.period, item, super::merge).map(super::population)
+    }
+);
 
 #[cfg(test)]
 mod tests {

@@ -61,13 +61,63 @@ pub fn ppo_line(data: &[Option<f64>], fast_period: usize, slow_period: usize) ->
 
     for i in (slow_period - 1)..data.len() {
         if let (Some(fast), Some(slow)) = (fast_ema[i], slow_ema[i]) {
-            if slow != 0.0 {
-                ppo_line[i] = Some((fast - slow) * 100.0 / slow);
-            }
+            ppo_line[i] = percentage(fast, slow);
         }
     }
 
     ppo_line
+}
+
+fn percentage(fast: f64, slow: f64) -> Option<f64> {
+    (slow != 0.).then(|| (fast - slow) * 100. / slow)
+}
+
+composite_stream!(
+    Ppo,
+    use crate::stream::Ema;
+    (value),
+    (
+        fast_period: usize = 12 => DEFAULT_FAST_PERIOD,
+        slow_period: usize = 26 => DEFAULT_SLOW_PERIOD,
+        signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD
+    ), 3,
+    {
+        fast: Ema = Ema::new(fast_period),
+        slow: Ema = Ema::new(slow_period),
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        if s.fast_period > s.slow_period {
+            return (None, None, None);
+        }
+        let fast = s.fast.commit(value);
+        let slow = s.slow.commit(value);
+        let line = fast
+            .zip(slow)
+            .and_then(|(fast, slow)| super::percentage(fast, slow));
+        let signal = s.signal.commit(line);
+        (line, signal, line.zip(signal).map(|(p, s)| p - s))
+    }
+);
+
+#[cfg(test)]
+mod stream_tests {
+    #[test]
+    fn preview_and_commit_match_history_across_gaps() {
+        let mut values = [2., 4., 3., 0., 2., 3., 2., 4., 5., 3., 6., 4., 5., 7.].map(Some);
+        values[4] = None;
+
+        let expected = super::ppo(&values, 2, 3, 2);
+        let mut state = super::stream::Ppo::new(2, 3, 2);
+        assert_eq!(state.initialize(&values), expected);
+        state.reset();
+        for (i, &value) in values.iter().enumerate() {
+            let expected = super::ppo(&values[..=i], 2, 3, 2);
+            let point = (expected.0[i], expected.1[i], expected.2[i]);
+            assert_eq!(state.preview(value), point);
+            assert_eq!(state.commit(value), point);
+        }
+    }
 }
 
 #[cfg(test)]

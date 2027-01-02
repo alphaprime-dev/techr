@@ -31,6 +31,21 @@ fn aroon_side<const MAX: bool>(
     result
 }
 
+composite_stream!(
+    Aroon,
+    use super::super::rolling::RangeWindow;
+    (highs, lows), (period: usize = 14 => DEFAULT_PERIOD), 2,
+    { window: RangeWindow = RangeWindow::default() },
+    |s| {
+        if s.period == 0 || s.window.range(highs, lows, s.period.saturating_add(1)).is_none() {
+            return (None, None);
+        }
+        let (high, low) = s.window.ages();
+        let score = |age| Some((s.period - age) as f64 * 100. / s.period as f64);
+        (score(high), score(low))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +82,21 @@ mod tests {
                 symbol
             );
         }
+    }
+
+    #[test]
+    fn previews_leave_prior_candidates_intact_and_ties_select_the_newest_bar() {
+        let mut state = stream::Aroon::new(2);
+        state.commit(8., 1.);
+        state.commit(7., 2.);
+        assert_eq!(state.preview(9., 0.), (Some(100.), Some(100.)));
+        assert_eq!(state.preview(None, None), (None, None));
+        assert_eq!(state.commit(6., 3.), (Some(0.), Some(0.)));
+        let mut branch = state.clone();
+        assert_eq!(branch.commit(7., 4.), (Some(100.), Some(0.)));
+        assert_eq!(state.commit(5., 2.), (Some(0.), Some(100.)));
+        assert_eq!(branch.commit(9., 3.), (Some(100.), Some(100.)));
+        assert_eq!(state.commit(4., 5.), (Some(0.), Some(50.)));
     }
 
     #[test]

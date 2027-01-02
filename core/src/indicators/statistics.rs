@@ -1,59 +1,163 @@
+use super::rolling::Block;
 use crate::utils::{for_each_rolling_block, map_window_chunks, WindowValue};
 
-pub(super) fn shape<const KURT: bool, T: WindowValue>(data: &[T], p: usize) -> Vec<Option<f64>> {
-    if p < 3 + usize::from(KURT) || p > if KURT { 10_000 } else { 100_000 } {
-        return vec![None; data.len()];
+type ShapeSummary = (f64, f64, f64, f64, f64, f64);
+
+fn valid_shape<const KURT: bool>(p: usize) -> bool {
+    if KURT {
+        (4..=10_000).contains(&p)
+    } else {
+        (3..=100_000).contains(&p)
     }
-    let n = p as f64;
+}
+
+fn observation(x: f64) -> ShapeSummary {
+    (1., x, 0., 0., 0., 0.)
+}
+
+fn combine_shape<const KURT: bool>(
+    (n, a, x, x2, x3, x4): ShapeSummary,
+    (m, b, y, y2, y3, y4): ShapeSummary,
+) -> ShapeSummary {
+    let d = b - a;
+    let d2 = d * d;
+    (
+        n + m,
+        a,
+        x + y + m * d,
+        x2 + y2 + d * (2. * y + m * d),
+        x3 + y3 + d * (3. * y2 + d * (3. * y + m * d)),
+        if KURT {
+            x4 + y4 + 4. * d * y3 + d2 * (6. * y2 + d * (4. * y + m * d))
+        } else {
+            0.
+        },
+    )
+}
+
+fn project_shape<const KURT: bool>((n, _, s, s2, s3, s4): ShapeSummary) -> Option<f64> {
     let a = n * (n + 1.) / ((n - 1.) * (n - 2.) * (n - 3.));
     let b = 3. * (n - 1.).powi(2) / ((n - 2.) * (n - 3.));
     let scale = n * (n - 1.).sqrt() / (n - 2.);
+    let d = s / n;
+    let m2 = s2 - d * s;
+    if m2 <= 0. {
+        (!KURT).then_some(0.)
+    } else if KURT {
+        let m4 = s4 - 4. * d * s3 + d * d * (6. * s2 - 3. * d * s);
+        Some(a * (m4 / (m2 / (n - 1.)).powi(2)) - b)
+    } else {
+        Some(scale * (s3 - d * (3. * s2 - 2. * d * s)) / (m2 * m2.sqrt()))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ShapeWindow(Block<ShapeSummary>);
+
+impl ShapeWindow {
+    pub(super) fn update<const KURT: bool>(&mut self, x: Option<f64>, p: usize) -> Option<f64> {
+        if !valid_shape::<KURT>(p) {
+            return None;
+        }
+        let values = self
+            .0
+            .update(p, x.finite().map(observation), combine_shape::<KURT>)?;
+        project_shape::<KURT>(values)
+    }
+}
+
+pub(super) fn shape<const KURT: bool, T: WindowValue>(data: &[T], p: usize) -> Vec<Option<f64>> {
+    if !valid_shape::<KURT>(p) {
+        return vec![None; data.len()];
+    }
     // Keep the origin inside each partial window so large expired outliers
     // cannot leave cancellation errors in the next window.
     map_window_chunks(data, p, |_, data, out| {
         for_each_rolling_block(
             data.len(),
             p,
-            |i| {
-                Some((
-                    1.,
-                    data[i].into().filter(|x| x.is_finite())?,
-                    0.,
-                    0.,
-                    0.,
-                    0.,
-                ))
-            },
-            |(n, a, x, x2, x3, x4), (m, b, y, y2, y3, y4)| {
-                let d = b - a;
-                let d2 = d * d;
-                (
-                    n + m,
-                    a,
-                    x + y + m * d,
-                    x2 + y2 + d * (2. * y + m * d),
-                    x3 + y3 + d * (3. * y2 + d * (3. * y + m * d)),
-                    if KURT {
-                        x4 + y4 + 4. * d * y3 + d2 * (6. * y2 + d * (4. * y + m * d))
-                    } else {
-                        0.
-                    },
-                )
-            },
-            |i, (_, _, s, s2, s3, s4)| {
-                let d = s / n;
-                let m2 = s2 - d * s;
-                out[i + 1 - p] = if m2 <= 0. {
-                    (!KURT).then_some(0.)
-                } else if KURT {
-                    let m4 = s4 - 4. * d * s3 + d * d * (6. * s2 - 3. * d * s);
-                    Some(a * (m4 / (m2 / (n - 1.)).powi(2)) - b)
-                } else {
-                    Some(scale * (s3 - d * (3. * s2 - 2. * d * s)) / (m2 * m2.sqrt()))
-                };
-            },
+            |i| data[i].into().finite().map(observation),
+            combine_shape::<KURT>,
+            |i, values| out[i + 1 - p] = project_shape::<KURT>(values),
         );
     })
+}
+
+pub(super) fn relative(x: f64, prev: f64) -> f64 {
+    if prev == 0. {
+        0.
+    } else {
+        (x - prev) / prev
+    }
+}
+
+type RatioSummary = (f64, f64, f64);
+
+fn valid_ratio(p: usize, target: f64, annual: f64) -> bool {
+    (2..=100_000).contains(&p) && (-3e37..=3e37).contains(&target) && (0.0..=3e37).contains(&annual)
+}
+
+fn excess<const DOWN: bool>(x: f64, prev: f64, target: f64) -> RatioSummary {
+    let r = relative(x, prev);
+    (
+        1.,
+        r,
+        if DOWN {
+            (r - target).min(0.).powi(2)
+        } else {
+            0.
+        },
+    )
+}
+
+fn combine_ratio<const DOWN: bool>(
+    (n, a, s): RatioSummary,
+    (m, b, t): RatioSummary,
+) -> RatioSummary {
+    let d = b - a;
+    (
+        n + m,
+        a + d * (m / (n + m)),
+        s + t + if DOWN { 0. } else { d * d * (n * m / (n + m)) },
+    )
+}
+
+fn project_ratio<const DOWN: bool>(
+    (n, mean, m2): RatioSummary,
+    scale: f64,
+    target: f64,
+) -> Option<f64> {
+    let std = (m2 / if DOWN { n } else { n - 1. }).sqrt();
+    let result = scale * ((mean - target) / std);
+    (!result.is_nan()).then_some(result)
+}
+
+#[derive(Clone, Default)]
+pub(super) struct RatioWindow {
+    previous: Option<Option<f64>>,
+    values: Block<RatioSummary>,
+}
+
+impl RatioWindow {
+    pub(super) fn update<const DOWN: bool>(
+        &mut self,
+        price: Option<f64>,
+        p: usize,
+        target: f64,
+        annual: f64,
+    ) -> Option<f64> {
+        if !valid_ratio(p, target, annual) {
+            return None;
+        }
+        let price = price.finite();
+        // The first price precedes the first return block, even when it is missing.
+        let prev = self.previous.replace(price)?;
+        let item = price
+            .zip(prev)
+            .map(|(x, prev)| excess::<DOWN>(x, prev, target));
+        let summary = self.values.update(p, item, combine_ratio::<DOWN>)?;
+        project_ratio::<DOWN>(summary, annual.sqrt(), target)
+    }
 }
 
 pub(super) fn ratio<const DOWN: bool, T: WindowValue>(
@@ -62,11 +166,7 @@ pub(super) fn ratio<const DOWN: bool, T: WindowValue>(
     target: f64,
     annual: f64,
 ) -> Vec<Option<f64>> {
-    if !(2..=100_000).contains(&p)
-        || p >= data.len()
-        || !(-3e37..=3e37).contains(&target)
-        || !(0.0..=3e37).contains(&annual)
-    {
+    if !valid_ratio(p, target, annual) || p >= data.len() {
         return vec![None; data.len()];
     }
     let scale = annual.sqrt();
@@ -77,33 +177,14 @@ pub(super) fn ratio<const DOWN: bool, T: WindowValue>(
             prices.len(),
             p,
             |i| {
-                let (prev, x) = (data[offset + i].into()?, prices[i].into()?);
-                let r = if prev == 0. { 0. } else { (x - prev) / prev };
-                (prev.is_finite() && x.is_finite()).then_some((
-                    1.,
-                    r,
-                    if DOWN {
-                        (r - target).min(0.).powi(2)
-                    } else {
-                        0.
-                    },
+                Some(excess::<DOWN>(
+                    prices[i].into().finite()?,
+                    data[offset + i].into().finite()?,
+                    target,
                 ))
             },
-            |(n, a, s), (m, b, t)| {
-                let d = b - a;
-                (
-                    n + m,
-                    a + d * (m / (n + m)),
-                    s + t + if DOWN { 0. } else { d * d * (n * m / (n + m)) },
-                )
-            },
-            |i, (n, mean, m2): (f64, f64, f64)| {
-                let std = (m2 / if DOWN { n } else { n - 1. }).sqrt();
-                let result = scale * ((mean - target) / std);
-                if !result.is_nan() {
-                    rows[i + 1 - p] = Some(result)
-                }
-            },
+            combine_ratio::<DOWN>,
+            |i, values| rows[i + 1 - p] = project_ratio::<DOWN>(values, scale, target),
         );
     });
     out

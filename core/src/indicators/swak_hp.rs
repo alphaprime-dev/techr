@@ -8,25 +8,52 @@ pub fn swak_hp(data: &[Option<f64>], period: usize) -> Line {
 }
 
 fn hp<T: WindowValue>(data: &[T], period: usize) -> Vec<T> {
-    if !(5..=100000).contains(&period) {
+    let Some(mut state) = HighPass::new(period) else {
         return vec![T::default(); data.len()];
-    }
-    let (s, c) = (PI / period as f64).sin_cos();
-    let a = 2. * s * (c - s) / (1. - 2. * s * s);
-    let (mut prev, mut y) = (None, 0.);
+    };
     data.iter()
-        .map(|&item| {
-            let Some(v) = item.finite() else {
-                prev = None;
-                y = 0.;
-                return T::default();
-            };
-            y = (1. - a).mul_add(y, (1. - a / 2.) * (v - prev.unwrap_or(v)));
-            prev = Some(v);
-            T::from(y)
-        })
+        .map(|&v| state.update(v.finite()).map(T::from).unwrap_or_default())
         .collect()
 }
+
+#[derive(Clone)]
+struct HighPass {
+    a: f64,
+    prev: Option<f64>,
+    y: f64,
+}
+
+impl HighPass {
+    fn new(period: usize) -> Option<Self> {
+        if !(5..=100000).contains(&period) {
+            return None;
+        }
+        let (s, c) = (PI / period as f64).sin_cos();
+        let a = 2. * s * (c - s) / (1. - 2. * s * s);
+        Some(Self {
+            a,
+            prev: None,
+            y: 0.,
+        })
+    }
+
+    fn update(&mut self, price: Option<f64>) -> Option<f64> {
+        let Some(v) = price.finite() else {
+            self.prev = None;
+            self.y = 0.;
+            return None;
+        };
+        self.y = (1. - self.a).mul_add(self.y, (1. - self.a / 2.) * (v - self.prev.unwrap_or(v)));
+        self.prev = Some(v);
+        Some(self.y)
+    }
+}
+
+composite_stream!(
+    SwakHp, (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    { filter: Option<super::HighPass> = super::HighPass::new(period) },
+    |s| { s.filter.as_mut()?.update(data) }
+);
 
 impl super::FinitePrices<'_> {
     /// Compute [`swak_hp`] on a gap-free price series.

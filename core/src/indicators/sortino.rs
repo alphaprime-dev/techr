@@ -20,6 +20,19 @@ pub fn sortino_dense(
     ratio::<true, _>(data, period, mar, annualization)
 }
 
+composite_stream!(
+    Sortino,
+    use super::super::statistics::RatioWindow;
+    (close),
+    (period: usize = 20 => DEFAULT_PERIOD,
+     mar: f64 = 0.0 => DEFAULT_MAR,
+     annualization: f64 = 252.0 => DEFAULT_ANNUALIZATION), 1,
+    { window: RatioWindow = RatioWindow::default() },
+    |s| {
+        s.window.update::<true>(close, s.period, s.mar, s.annualization)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,34 +9,10 @@ pub fn tsi_iter<T: Copy + Into<Option<f64>>>(
     first_period: usize,
     second_period: usize,
 ) -> impl Iterator<Item = Option<f64>> + '_ {
-    let valid = first_period >= 2
-        && second_period >= 2
-        && first_period <= data.len().saturating_sub(second_period);
-    let mut first = MomentumEma::new(first_period);
-    let mut second = MomentumEma::new(second_period);
-    let mut previous = None;
-    data.iter().map(move |&price| {
-        if !valid {
-            return None;
-        }
-        let current = price.into();
-        let prev = previous;
-        previous = current;
-        let change: f64 = current? - prev?;
-        if !change.is_finite() {
-            return None;
-        }
-        let smoothed = first.update([change, change.abs()])?;
-        let [momentum, magnitude] = second.update(smoothed)?;
-        // A subnormal magnitude can persist after a long flat stretch.
-        Some(if magnitude < f64::MIN_POSITIVE {
-            0.0
-        } else {
-            100.0 * (momentum / magnitude)
-        })
-    })
+    let mut state = stream::Tsi::new(first_period, second_period);
+    data.iter().map(move |&v| state.commit(v))
 }
-
+#[derive(Clone)]
 struct MomentumEma {
     values: [f64; 2],
     period: usize,
@@ -72,5 +48,57 @@ impl MomentumEma {
             }
         }
         Some(self.values)
+    }
+}
+
+composite_stream!(
+    Tsi,
+    (value),
+    (
+        first_period: usize = 25 => DEFAULT_FIRST_PERIOD,
+        second_period: usize = 13 => DEFAULT_SECOND_PERIOD
+    ), 1,
+    {
+        first: super::MomentumEma = super::MomentumEma::new(first_period),
+        second: super::MomentumEma = super::MomentumEma::new(second_period),
+        previous: Option<f64> = None,
+    },
+    |s| {
+        if s.first_period < 2 || s.second_period < 2 {
+            return None;
+        }
+        let previous = std::mem::replace(&mut s.previous, value);
+        let change = value? - previous?;
+        if !change.is_finite() {
+            return None;
+        }
+        let smoothed = s.first.update([change, change.abs()])?;
+        let [momentum, magnitude] = s.second.update(smoothed)?;
+        Some(if magnitude < f64::MIN_POSITIVE {
+            0.
+        } else {
+            100. * (momentum / magnitude)
+        })
+    }
+);
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn stream_tracks_changes_across_gaps_and_reinitialization() {
+        let mut data: Vec<_> = (0..100)
+            .map(|i| Some(((i * 13) % 29) as f64 / 5.))
+            .collect();
+        data[48] = None;
+        let expected = super::tsi(&data, 25, 13);
+        let mut state = super::stream::Tsi::default();
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(999.);
+            let point = expected[i];
+            assert_eq!(state.preview(v), point);
+            assert_eq!(state.commit(v), point);
+        }
+        assert_eq!(state.initialize(&data), expected);
     }
 }

@@ -70,3 +70,39 @@ mod tests {
         &x, &x, &x, 3, 2
     ));
 }
+
+composite_stream!(
+    Pso,
+    use super::super::rolling::RangeWindow;
+    use super::super::momentum::Average;
+    (high, low, close),
+    (fastk_period: usize = 8 => DEFAULT_FASTK_PERIOD,
+     ema_period: usize = 5 => DEFAULT_EMA_PERIOD), 1,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        first: Average = Average::new(ema_period),
+        second: Average = Average::new(ema_period),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return None;
+        };
+        if !((1..=100_000).contains(&s.fastk_period) && (1..=100_000).contains(&s.ema_period)) {
+            return None;
+        }
+
+        let (hi, lo) = s.window.update(high, low, s.fastk_period)?;
+        let k = if hi == lo {
+            50.
+        } else {
+            (close - lo) / (hi - lo) * 100.
+        };
+        let x = s.first.update(0.1 * (k - 50.))?;
+        Some((0.5 * s.second.update(x)?).tanh())
+    }
+);

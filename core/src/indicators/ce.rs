@@ -92,6 +92,46 @@ pub(super) fn ce_impl<T: WindowValue>(
     (long, short)
 }
 
+composite_stream!(
+    Ce,
+    use super::super::rolling::RangeWindow;
+    (high, low, close),
+    (period: usize = 22 => DEFAULT_PERIOD,
+     multiplier: f64 = 3.0 => DEFAULT_MULTIPLIER), 2,
+    { prev: Option<f64> = None, run: usize = 0, atr: f64 = 0., stops: RangeWindow = RangeWindow::default() },
+    |s| {
+        if !(2..=100_000).contains(&s.period) || !(0.0..=3e37).contains(&s.multiplier) {
+            return (None, None);
+        }
+        let Some(((h, l), c)) = high
+            .zip(low)
+            .zip(close)
+            .filter(|((h, l), c)| h.is_finite() && l.is_finite() && c.is_finite())
+        else {
+            s.reset();
+            return (None, None);
+        };
+        let Some(previous) = s.prev.replace(c) else {
+            return (None, None);
+        };
+        let tr = h.max(previous) - l.min(previous);
+        s.run += 1;
+        if s.run <= s.period {
+            s.atr += tr;
+            if s.run == s.period {
+                s.atr /= s.period as f64;
+            }
+        } else {
+            s.atr += (tr - s.atr) / s.period as f64;
+        }
+        let Some((hi, lo)) = s.stops.update(h, l, s.period) else {
+            return (None, None);
+        };
+        let band = s.multiplier * s.atr;
+        (Some(hi - band), Some(lo + band))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

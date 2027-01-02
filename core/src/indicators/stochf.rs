@@ -107,6 +107,40 @@ pub fn stochf(
     (percent_k, percent_d)
 }
 
+pub(super) fn fast_k(
+    window: &mut super::rolling::RangeWindow,
+    high: Option<f64>,
+    low: Option<f64>,
+    close: Option<f64>,
+    period: usize,
+) -> Option<f64> {
+    let (h, l) = window.range(high, low, period)?;
+    let close = close?;
+    (h != l).then(|| (close - l) / (h - l) * 100.)
+}
+
+composite_stream!(
+    Stochf,
+    use super::super::rolling::RangeWindow;
+    use crate::stream::Sma;
+    (highs, lows, closes),
+    (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD,
+     fastd_period: usize = 3 => DEFAULT_FASTD_PERIOD), 2,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        mean: Sma = Sma::new(fastd_period),
+        previous: Option<f64> = None,
+        same: usize = 0,
+    },
+    |s| {
+        let k = super::fast_k(&mut s.window, highs, lows, closes, s.fastk_period);
+        s.same = if k == s.previous { s.same + 1 } else { 1 };
+        s.previous = k;
+        let d = s.mean.commit(k);
+        (k, if s.fastd_period != 0 && s.same >= s.fastd_period { k } else { d })
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

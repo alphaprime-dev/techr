@@ -102,29 +102,75 @@ fn scan(
     expired: impl Fn(usize) -> f64,
     mut emit: impl FnMut(usize, f64),
 ) {
-    let longest = fast_period.max(slow_period);
-    let (mut fast, mut slow, mut count) = (0., 0., 0);
+    let mut sums = Sums::default();
     for i in 0..len {
         let Some(price) = median(i) else {
-            (fast, slow, count) = (0., 0., 0);
+            sums = Sums::default();
             continue;
         };
-        if count >= longest {
-            fast -= expired(i - fast_period);
-            slow -= expired(i - slow_period);
-        } else {
-            if count >= fast_period {
-                fast -= expired(i - fast_period);
-            }
-            if count >= slow_period {
-                slow -= expired(i - slow_period);
-            }
-            count += 1;
-        }
-        fast += price;
-        slow += price;
-        if count == longest {
-            emit(i, fast / fast_period as f64 - slow / slow_period as f64);
+        if let Some(value) = sums.push(price, fast_period, slow_period, |lag| expired(i - lag)) {
+            emit(i, value);
         }
     }
 }
+
+#[derive(Clone, Default)]
+struct Sums {
+    fast: f64,
+    slow: f64,
+    count: usize,
+}
+
+impl Sums {
+    fn push(
+        &mut self,
+        price: f64,
+        fast: usize,
+        slow: usize,
+        expired: impl Fn(usize) -> f64,
+    ) -> Option<f64> {
+        if self.count >= fast {
+            self.fast -= expired(fast);
+        }
+        if self.count >= slow {
+            self.slow -= expired(slow);
+        }
+        self.fast += price;
+        self.slow += price;
+        let longest = fast.max(slow);
+        self.count = (self.count + 1).min(longest);
+        (self.count == longest).then(|| self.fast / fast as f64 - self.slow / slow as f64)
+    }
+}
+
+composite_stream!(
+    Ao,
+    use super::Sums;
+    use crate::indicators::history::History;
+    (high, low),
+    (fast_period: usize = 5 => DEFAULT_FAST_PERIOD, slow_period: usize = 34 => DEFAULT_SLOW_PERIOD),
+    1,
+    {
+        sums: Sums = Sums::default(),
+        prices: History<f64> = History::new(),
+    },
+    |s| {
+        if s.fast_period.min(s.slow_period) < 2 {
+            return None;
+        }
+        let Some((h, l)) = high.zip(low).filter(|(h, l)| h.is_finite() && l.is_finite()) else {
+            s.sums = Sums::default();
+            s.prices.clear();
+            return None;
+        };
+        let price = (h + l) * 0.5;
+        let result = s.sums.push(price, s.fast_period, s.slow_period, |lag| {
+            s.prices[s.prices.len() - lag]
+        });
+        if s.prices.len() == s.fast_period.max(s.slow_period) {
+            s.prices.pop_front();
+        }
+        s.prices.push_back(price);
+        result
+    }
+);

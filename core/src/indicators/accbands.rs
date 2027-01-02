@@ -41,16 +41,8 @@ fn accbands_impl<T: WindowValue>(
         for_each_rolling_block(
             n,
             period,
-            |i| {
-                let (x, y, z) = (h[i].finite()?, l[i].finite()?, c[i].finite()?);
-                let factor = if x + y == 0. {
-                    0.
-                } else {
-                    4. * (x - y) / (x + y)
-                };
-                Some((x * (1. + factor), z, y * (1. - factor)))
-            },
-            |(a, b, c), (x, y, z)| (a + x, b + y, c + z),
+            |i| terms(h[i], l[i], c[i]),
+            combine,
             |i, (a, b, c)| {
                 upper[i] = T::from(a / period as f64);
                 mid[i] = T::from(b / period as f64);
@@ -60,6 +52,38 @@ fn accbands_impl<T: WindowValue>(
     }
     (upper, mid, lower)
 }
+
+fn terms<T: WindowValue>(h: T, l: T, c: T) -> Option<(f64, f64, f64)> {
+    let (x, y, z) = (h.finite()?, l.finite()?, c.finite()?);
+    let factor = if x + y == 0. {
+        0.
+    } else {
+        4. * (x - y) / (x + y)
+    };
+    Some((x * (1. + factor), z, y * (1. - factor)))
+}
+fn combine((a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)) -> (f64, f64, f64) {
+    (a + x, b + y, c + z)
+}
+
+composite_stream!(
+    Accbands,
+    use super::super::rolling::Block;
+    (high, low, close), (period: usize = 20 => DEFAULT_PERIOD), 3,
+    {
+        window: Block<(f64, f64, f64)> = Block::default(),
+    },
+    |s| {
+        if !(2..=100_000).contains(&s.period) {
+            return Default::default();
+        }
+        let values = super::terms(high, low, close);
+        let n = s.period as f64;
+        s.window.update(s.period, values, super::combine)
+            .map(|(a, b, c)| (Some(a / n), Some(b / n), Some(c / n)))
+            .unwrap_or_default()
+    }
+);
 
 #[cfg(test)]
 mod tests {

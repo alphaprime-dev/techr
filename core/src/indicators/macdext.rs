@@ -134,6 +134,22 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn weighted_legs_converge_to_zero_when_prices_flatten() {
+        use MaType::{Hma, Sma, Wma};
+        let mut prices: Vec<_> = (0..60).map(|i| Some(1e9 + (i % 7) as f64 * 0.1)).collect();
+        prices.resize(150, Some(1e9));
+        for (kind, fast, slow) in [(Wma, 17, 30), (Hma, 20, 36)] {
+            let (line, signal, hist) = macdext(&prices, fast, kind, slow, kind, 2, Sma);
+            let mut state = stream::Macdext::new(fast, kind, slow, kind, 2, Sma);
+            state.initialize(&prices[..149]);
+            let expected = (line[149], signal[149], hist[149]);
+            assert_eq!(expected, (Some(0.), Some(0.), Some(0.)));
+            assert_eq!(state.preview(1e9), expected);
+            assert_eq!(state.commit(1e9), expected);
+        }
+    }
+
+    #[test]
     fn recovers_after_dominant_value_expires() {
         let x = [1e20, 1., 1., 1., 1., 1.].map(Some);
         for signal in [1, 2] {
@@ -193,3 +209,82 @@ mod tests {
         macdext(&x, 2, MaType::Sma, 4, MaType::Ema, 2, MaType::Sma).0
     });
 }
+
+#[derive(Clone)]
+struct Leg {
+    offset: usize,
+    first: usize,
+    average: super::momentum::MovingMean,
+}
+impl Leg {
+    fn new(period: usize, kind: MaType, other: usize, other_kind: MaType, signal: MaType) -> Self {
+        let (offset, first) = if valid(period, other, 1) {
+            let lookback = kind.lookback(period);
+            let first = lookback.max(other_kind.lookback(other));
+            (first - lookback, first)
+        } else {
+            (0, 0)
+        };
+        Self {
+            offset,
+            first,
+            ..Self::signal(period, kind, other_kind, signal)
+        }
+    }
+    fn signal(period: usize, kind: MaType, a: MaType, b: MaType) -> Self {
+        Self {
+            offset: 0,
+            first: 0,
+            average: super::momentum::MovingMean::new(period, kind, simple([kind, a, b])),
+        }
+    }
+    fn update(&mut self, i: usize, value: f64) -> Option<f64> {
+        if i < self.offset {
+            return None;
+        }
+        self.average.update(value).filter(|_| i >= self.first)
+    }
+}
+
+composite_stream!(
+    Macdext, batch macdext;
+    use crate::MaType;
+    (close),
+    (fast_period: usize = 12 => DEFAULT_FAST_PERIOD,
+     fast_ma_type: MaType = MaType::Sma => DEFAULT_FAST_MA_TYPE,
+     slow_period: usize = 26 => DEFAULT_SLOW_PERIOD,
+     slow_ma_type: MaType = MaType::Sma => DEFAULT_SLOW_MA_TYPE,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD,
+     signal_ma_type: MaType = MaType::Sma => DEFAULT_SIGNAL_MA_TYPE), 3,
+    {
+        count: usize = 0,
+        fast: super::Leg = super::Leg::new(fast_period, fast_ma_type, slow_period, slow_ma_type, signal_ma_type),
+        slow: super::Leg = super::Leg::new(slow_period, slow_ma_type, fast_period, fast_ma_type, signal_ma_type),
+        signal: super::Leg = super::Leg::signal(signal_period, signal_ma_type, fast_ma_type, slow_ma_type),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return (None, None, None);
+        };
+        if !super::valid(s.fast_period, s.slow_period, s.signal_period) {
+            return (None, None, None);
+        }
+
+        let a = s.fast.update(s.count, close);
+        let b = s.slow.update(s.count, close);
+        s.count += 1;
+        let Some((x, y)) = a.zip(b) else {
+            return (None, None, None);
+        };
+        let line = if s.fast_period > s.slow_period {
+            y - x
+        } else {
+            x - y
+        };
+        let Some(signal) = s.signal.update(s.count, line) else {
+            return (None, None, None);
+        };
+        (Some(line), Some(signal), Some(line - signal))
+    }
+);

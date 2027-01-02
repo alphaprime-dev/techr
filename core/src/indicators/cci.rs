@@ -91,6 +91,28 @@ pub fn cci_signal(
     ema(&line, signal_period)
 }
 
+composite_stream!(
+    Cci,
+    use crate::stream::Ema;
+    (highs, lows, closes),
+    (period: usize = 14 => DEFAULT_PERIOD, signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD),
+    2,
+    {
+        prices: super::super::distribution::OrderWindow = Default::default(),
+        signal: Ema = Ema::new(signal_period),
+    },
+    |s| {
+        let price = highs
+            .zip(lows)
+            .zip(closes)
+            .map(|((h, l), c)| (h + l + c) / 3.);
+        let v = s.prices.deviation(price, s.period, |_| None).and_then(|(mean, dev)| {
+            super::cci_point(price?, mean, dev, s.period)
+        });
+        (v, s.signal.commit(v))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

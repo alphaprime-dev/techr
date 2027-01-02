@@ -30,6 +30,22 @@ impl FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    HtPhasor, (data), (), 2,
+    { state: super::super::mama::Transforms<()> = Default::default() },
+    |s| {
+        s.state.update(data, 12, |_, _, row, scale| {
+            let Some(row) = row else {
+                return (None, None);
+            };
+            if row.i < 32 {
+                return (None, None);
+            }
+            (Some(row.in_phase * scale), Some(row.quadrature * scale))
+        })
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

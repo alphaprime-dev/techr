@@ -16,6 +16,21 @@ pub fn calc_avgprice([o, h, l, c]: [f64; 4]) -> f64 {
     (o + h + l + c) / 4.0
 }
 
+composite_stream!(
+    Avgprice,
+    (opens, highs, lows, closes),
+    (),
+    1,
+    {},
+    |_state| {
+        let values = [opens?, highs?, lows?, closes?];
+        values
+            .into_iter()
+            .all(f64::is_finite)
+            .then(|| super::calc_avgprice(values))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

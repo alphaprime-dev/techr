@@ -2,7 +2,7 @@ pub fn roc(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     let len = closes.len();
     let mut result = vec![None; len];
 
-    if period == 0 || len < period + 1 {
+    if period == 0 || period >= len {
         return result;
     }
 
@@ -16,6 +16,18 @@ pub fn roc(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
 
     result
 }
+
+composite_stream!(
+    Roc,
+    use crate::indicators::history::History;
+    (data), (period: usize = 10 => DEFAULT_PERIOD), 1,
+    { prices: History<Option<f64>> = History::new() },
+    |s| {
+        let previous = s.prices.lag(data, s.period)??;
+        let now = data?;
+        (previous != 0.).then(|| (now - previous) / previous * 100.)
+    }
+);
 
 #[cfg(test)]
 mod tests {

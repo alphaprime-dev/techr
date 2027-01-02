@@ -49,36 +49,98 @@ fn compute<O: From<f64> + Send>(x: &[f64], period: usize, out: &mut [O]) {
 }
 
 fn run<O: From<f64>>(x: &[f64], period: usize, block_size: usize, out: &mut [O]) {
-    let left = period.div_ceil(2);
-    let right = period + 1 - left;
-    let scale = 1.0 / (left as f64 * right as f64);
-
-    // The triangular weights are the convolution of two box windows.
     for start in (0..=x.len() - period).step_by(block_size) {
-        let base = x[start];
-        let mut weighted = 0.0;
-        let mut first = 0.0;
-        let mut last = 0.0;
-        for (j, &v) in x[start..start + period].iter().enumerate() {
-            weighted += (v - base) * (j + 1).min(period - j) as f64;
-            if j < left {
-                first += v - base;
-            }
-            if j >= right {
-                last += v - base;
-            }
-        }
+        let mut sums = Triangle::seed(x[start..start + period].iter().copied());
         let end = start + period - 1;
-        out[start] = O::from(base + weighted * scale);
+        out[start] = O::from(sums.value());
         for i in end + 1..x.len().min(end + block_size) {
-            last += x[i] - base;
-            weighted += last - first;
-            first += x[i - right + 1] - x[i - period];
-            last -= x[i - left + 1] - base;
-            out[i + 1 - period] = O::from(base + weighted * scale);
+            sums.slide(x[i - period], &x[i + 1 - period..=i], period);
+            out[i + 1 - period] = O::from(sums.value());
         }
     }
 }
+
+// The triangular weights are the convolution of two box windows.
+#[derive(Clone, Default)]
+struct Triangle {
+    base: f64,
+    first: f64,
+    last: f64,
+    weighted: f64,
+    scale: f64,
+}
+
+impl Triangle {
+    fn seed(window: impl ExactSizeIterator<Item = f64> + Clone) -> Self {
+        let period = window.len();
+        let left = period.div_ceil(2);
+        let right = period + 1 - left;
+        let scale = 1.0 / (left as f64 * right as f64);
+        let base = window.clone().next().unwrap();
+        let mut sums = Self {
+            base,
+            scale,
+            ..Self::default()
+        };
+        for (j, v) in window.enumerate() {
+            sums.weighted += (v - base) * (j + 1).min(period - j) as f64;
+            if j < left {
+                sums.first += v - base;
+            }
+            if j >= right {
+                sums.last += v - base;
+            }
+        }
+        sums
+    }
+
+    fn slide<W: std::ops::Index<usize, Output = f64> + ?Sized>(
+        &mut self,
+        expired: f64,
+        window: &W,
+        period: usize,
+    ) {
+        let left = period.div_ceil(2);
+        let right = period + 1 - left;
+        self.last += window[period - 1] - self.base;
+        self.weighted += self.last - self.first;
+        self.first += window[left - 1] - expired;
+        self.last -= window[right - 1] - self.base;
+    }
+
+    fn value(&self) -> f64 {
+        self.base + self.weighted * self.scale
+    }
+}
+
+composite_stream!(
+    Trima,
+    use super::Triangle;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    {
+        prices: crate::indicators::history::History<f64> = Default::default(),
+        offset: usize = 0,
+        sums: Triangle = Triangle::default(),
+    },
+    |s| {
+        let Some(price) = data.filter(|p| p.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        if s.period == 0 { return None; }
+        if s.period == 1 { return Some(price); }
+        let old = if s.prices.len() == s.period { s.prices.pop_front() } else { None };
+        s.prices.push_back(price);
+        if s.prices.len() < s.period { return None; }
+        if s.offset == 0 {
+            s.sums = Triangle::seed(s.prices.iter().copied());
+        } else {
+            s.sums.slide(old?, &s.prices, s.period);
+        }
+        s.offset = (s.offset + 1) % s.period.max(256);
+        Some(s.sums.value())
+    }
+);
 
 #[cfg(test)]
 mod tests {
@@ -96,5 +158,16 @@ mod tests {
         });
 
         assert_eq!(trima(&prices, 257), serial);
+        let mut stream = super::stream::Trima::new(257);
+        assert_eq!(stream.initialize(&prices), serial);
+    }
+
+    #[test]
+    fn trima_keeps_the_same_origin_after_an_outlier_expires() {
+        let mut state = super::stream::Trima::new(2);
+        let values = [1., 1e12, 1.2, 2.4].map(Some);
+        assert_eq!(super::stream::Trima::new(1).initialize(&values), values);
+        state.initialize(&values[..3]);
+        assert_eq!(state.preview(2.4), trima(&values, 2)[3]);
     }
 }

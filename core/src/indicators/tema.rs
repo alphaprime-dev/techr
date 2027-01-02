@@ -12,6 +12,25 @@ pub fn tema(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
+composite_stream!(
+    Tema,
+    use crate::stream::Ema;
+    (data),
+    (period: usize = 30 => DEFAULT_PERIOD),
+    1,
+    {
+        first: Ema = Ema::new(period),
+        second: Ema = Ema::new(period),
+        third: Ema = Ema::new(period),
+    },
+    |s| {
+        let a = s.first.commit(data);
+        let b = s.second.commit(a);
+        let c = s.third.commit(b);
+        Some(3.0 * a? - 3.0 * b? + c?)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

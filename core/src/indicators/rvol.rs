@@ -72,3 +72,18 @@ fn rvol_recovers_after_successive_drops_in_volume() {
     assert_eq!(rvol(&v, 2)[4], Some(1.));
     assert_eq!(rvol(&v, 3)[5], Some(1.));
 }
+composite_stream!(
+    Rvol,
+    use crate::stream::Sma;
+    (volumes), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    {
+        mean: Sma = Sma::new(period),
+        previous: Option<f64> = None,
+    },
+    |s| {
+        let volume = volumes.filter(|v| v.is_finite());
+        let mean = s.previous;
+        s.previous = s.mean.commit(volume);
+        Some(volume? / mean.filter(|&v| v != 0.)?)
+    }
+);

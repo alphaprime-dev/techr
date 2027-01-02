@@ -60,6 +60,18 @@ pub fn pchan_middle(
     middle
 }
 
+composite_stream!(
+    Pchan,
+    use super::super::rolling::RangeWindow;
+    (highs, lows), (period: usize = 20 => DEFAULT_PERIOD), 3,
+    { window: RangeWindow = RangeWindow::default(), previous: Option<(f64, f64)> = None },
+    |s| {
+        let prior = s.previous;
+        s.previous = s.window.range(highs, lows, s.period);
+        prior.map(|(h, l)| (Some(h), Some((h + l) / 2.), Some(l))).unwrap_or_default()
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

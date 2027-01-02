@@ -119,6 +119,22 @@ pub fn ma(data: &[Option<f64>], period: usize, kind: MaType) -> Vec<Option<f64>>
     kind.apply(&x, period)
 }
 
+// WMA caps its period at available history, so prior previews cannot
+// replace the warm-up rows produced by the batch function.
+composite_stream!(
+    Ma, batch ma;
+    use super::super::momentum::Smoother;
+    use crate::MaType;
+    (data),
+    (period: usize = 30 => DEFAULT_PERIOD, ma_type: MaType = MaType::Sma => DEFAULT_MA_TYPE), 1,
+    {
+        average: Option<Smoother> = (1..=10000).contains(&period).then(|| Smoother::new(ma_type, period))
+    },
+    |s| {
+        s.average.as_mut()?.update(data.filter(|v| v.is_finite()))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +161,37 @@ mod tests {
                     Some(kind.lookback(period)),
                     "{kind:?} {period}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn selected_averages_preserve_warmup_and_gap_behavior() {
+        let mut prices: Vec<_> = (0..160).map(|i| Some(((i * 7) % 23) as f64)).collect();
+        prices[47] = None;
+        prices[88] = Some(f64::INFINITY);
+        for code in 0..=16 {
+            let kind = MaType::from_code(code).unwrap();
+            for period in [1, 2, 7] {
+                let mut state = stream::Ma::new(period, kind);
+                let expected = ma(&prices, period, kind);
+                assert_eq!(
+                    state.initialize(&prices[..36]),
+                    expected[..36],
+                    "{kind:?} {period}"
+                );
+                for i in 36..prices.len() {
+                    assert_eq!(
+                        state.preview(prices[i]),
+                        expected[i],
+                        "{kind:?} {period} at {i}"
+                    );
+                    assert_eq!(
+                        state.commit(prices[i]),
+                        expected[i],
+                        "{kind:?} {period} at {i}"
+                    );
+                }
             }
         }
     }

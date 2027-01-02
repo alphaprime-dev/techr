@@ -33,6 +33,19 @@ pub fn disparity(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+composite_stream!(
+    Disparity,
+    use super::super::rolling::PriceMean;
+    (data), (period: usize = 20 => DEFAULT_PERIOD), 1,
+    {
+        mean: PriceMean = PriceMean::default(),
+    },
+    |s| {
+        let mean = s.mean.update(data, s.period)?;
+        (mean != 0.).then_some(data? / mean * 100.)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

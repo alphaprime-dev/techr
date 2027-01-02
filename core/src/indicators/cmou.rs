@@ -19,3 +19,14 @@ impl super::FinitePrices<'_> {
         self.independent_efficiency(period, cmou_step)
     }
 }
+composite_stream!(
+    Cmou,
+    use super::super::efficiency::Efficiency;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        state: Efficiency = Efficiency::default(),
+    },
+    |s| {
+        s.state.next(data, s.period, super::cmou_step)
+    }
+);

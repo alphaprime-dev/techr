@@ -33,27 +33,9 @@ pub(super) fn swings<const ACCUMULATE: bool>(
     if !(1e-8..=3e37).contains(&limit) || [h, l, c].iter().any(|x| x.len() != len) {
         return vec![None; len];
     }
-    let mut previous = None;
-    let mut sum = 0.;
+    let mut state = Swing::default();
     (0..len)
-        .map(|i| {
-            let (Some(open), Some(high), Some(low), Some(close)) = (o[i], h[i], l[i], c[i]) else {
-                previous = None;
-                return None;
-            };
-            if !(open.is_finite() & high.is_finite() & low.is_finite() & close.is_finite()) {
-                previous = None;
-                return None;
-            }
-            let current = close - open;
-            let Some((prev, body)) = previous.replace((close, current)) else {
-                sum = 0.;
-                return ACCUMULATE.then_some(0.);
-            };
-            let swing = swing_index(high, low, close, prev, current, body, limit);
-            sum += swing;
-            Some(if ACCUMULATE { sum } else { swing })
-        })
+        .map(|i| state.next(o[i], h[i], l[i], c[i], limit, ACCUMULATE))
         .collect()
 }
 
@@ -116,6 +98,54 @@ pub(super) fn dense_swings<const ACCUMULATE: bool>(
         }
     }
     Some((values, usize::from(!ACCUMULATE)))
+}
+
+composite_stream!(
+    Si,
+    use super::super::si::Swing;
+    (open, high, low, close),
+    (limit_move: f64 = 3.0 => DEFAULT_LIMIT_MOVE), 1,
+    { swing: Swing = Swing::default() },
+    |s| {
+        s.swing.next(open, high, low, close, s.limit_move, false)
+    }
+);
+
+#[derive(Default, Clone)]
+pub(super) struct Swing {
+    previous: Option<(f64, f64)>,
+    sum: f64,
+}
+impl Swing {
+    pub(super) fn next(
+        &mut self,
+        open: Option<f64>,
+        high: Option<f64>,
+        low: Option<f64>,
+        close: Option<f64>,
+        limit: f64,
+        accumulate: bool,
+    ) -> Option<f64> {
+        if !(1e-8..=3e37).contains(&limit) {
+            return None;
+        }
+        let (Some(open), Some(high), Some(low), Some(close)) = (open, high, low, close) else {
+            self.previous = None;
+            return None;
+        };
+        if ![open, high, low, close].into_iter().all(f64::is_finite) {
+            self.previous = None;
+            return None;
+        }
+        let current = close - open;
+        let Some((prev, body)) = self.previous.replace((close, current)) else {
+            self.sum = 0.;
+            return accumulate.then_some(0.);
+        };
+        let swing = swing_index(high, low, close, prev, current, body, limit);
+        self.sum += swing;
+        Some(if accumulate { self.sum } else { swing })
+    }
 }
 
 #[cfg(test)]

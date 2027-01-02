@@ -39,6 +39,27 @@ pub fn percentb_with_ma(
     bands_with_ma(data, period, up, down, ma, band_position)
 }
 
+composite_stream!(
+    Percentb,
+    use super::super::stddev::Dispersion;
+    (data),
+    (period: usize = 20 => DEFAULT_PERIOD,
+     dev_up: f64 = 2.0 => DEFAULT_DEV_UP,
+     dev_down: f64 = 2.0 => DEFAULT_DEV_DOWN), 1,
+    { bands: Dispersion = Dispersion::default() },
+    |s| {
+        if s.period < 2 || !s.dev_up.is_finite() || !s.dev_down.is_finite() {
+            return None;
+        }
+        let (mean, dev) = s.bands.update(data, s.period)?;
+        Some(super::band_position(
+            data? - mean + s.dev_down * dev,
+            mean,
+            (s.dev_up + s.dev_down) * dev,
+        ))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

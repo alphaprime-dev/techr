@@ -32,6 +32,19 @@ impl super::FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    Dx,
+    use super::super::directional::Movement;
+    (high, low, close), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { movement: Movement = Movement::new(period) },
+    |s| {
+        let bar = high.zip(low).filter(|(h, l)| {
+            h.is_finite() && l.is_finite() && close.is_some_and(f64::is_finite)
+        });
+        s.movement.step(bar, true, super::dx_value)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -67,6 +67,31 @@ fn cksp_impl<T: WindowValue>(
     (high, low)
 }
 
+composite_stream!(
+    Cksp,
+    use super::super::rolling::RangeWindow;
+    use crate::stream::Ce;
+    (high, low, close),
+    (period: usize = 10 => DEFAULT_PERIOD,
+     multiplier: f64 = 1.0 => DEFAULT_MULTIPLIER,
+     stop_period: usize = 9 => DEFAULT_STOP_PERIOD), 2,
+    { ce: Ce = Ce::new(period, multiplier), stops: RangeWindow = RangeWindow::default() },
+    |s| {
+        let (hi, lo) = s.ce.commit(high, low, close);
+        if !(1..=100_000).contains(&s.stop_period) {
+            return (None, None);
+        }
+        let Some((h, l)) = hi.zip(lo) else {
+            s.stops = RangeWindow::default();
+            return (None, None);
+        };
+        s.stops
+            .update(h, l, s.stop_period)
+            .map(|(x, y)| (Some(x), Some(y)))
+            .unwrap_or_default()
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

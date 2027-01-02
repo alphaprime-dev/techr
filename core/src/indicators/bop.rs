@@ -24,3 +24,6 @@ pub fn calc_bop(open: f64, high: f64, low: f64, close: f64) -> Option<f64> {
     }
     Some(if range <= 0.0 { 0.0 } else { body / range })
 }
+composite_stream!(Bop, (opens, highs, lows, closes), (), 1, {}, |_state| {
+    super::calc_bop(opens?, highs?, lows?, closes?)
+});

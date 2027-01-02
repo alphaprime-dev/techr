@@ -5,6 +5,14 @@ pub fn midpoint(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     midprice(data, data, period)
 }
 
+composite_stream!(
+    Midpoint,
+    use crate::stream::Midprice;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { range: Midprice = Midprice::new(period) },
+    |s| { s.range.commit(data, data) }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

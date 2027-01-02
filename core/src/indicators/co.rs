@@ -8,92 +8,63 @@ pub fn co(
     period_short: usize,
     period_long: usize,
 ) -> Vec<Option<f64>> {
-    let len = highs.len();
-    let mut co = vec![None; len];
-
-    if len != lows.len()
-        || len != closes.len()
-        || len != volumes.len()
-        || period_short == 0
-        || period_long == 0
-    {
-        return co;
-    }
-
-    if len < period_long {
-        return co;
-    }
-
-    if period_long == period_short {
-        for i in (period_long - 1).max(1)..len {
-            if highs[i].is_some()
-                && highs[i] != lows[i]
-                && lows[i].is_some()
-                && closes[i].is_some()
-                && volumes[i].is_some()
-            {
-                co[i] = Some(0.0);
-            }
-        }
-        return co;
-    }
-
-    let short_k = 2.0 / (period_short as f64 + 1.0);
-    let long_k = 2.0 / (period_long as f64 + 1.0);
-    let mut short_ema = None;
-    let mut long_ema = None;
-    let mut seeded_rows = 0usize;
-    let mut output_seeded = false;
-    let mut ad_point = 0.0;
-
-    for i in 0..len {
-        let (Some(high), Some(low), Some(close), Some(volume)) =
-            (highs[i], lows[i], closes[i], volumes[i])
-        else {
-            if !output_seeded {
-                short_ema = None;
-                long_ema = None;
-                seeded_rows = 0;
-            }
-            continue;
-        };
-
-        if high == low {
-            if !output_seeded {
-                seeded_rows += 1;
-                output_seeded = seeded_rows >= period_long;
-            }
-            continue;
-        }
-        ad_point += calc_clv(high, low, close) * volume;
-        let ad = ad_point;
-        let next_short = if period_short == 1 {
-            ad
-        } else {
-            short_ema.map_or(ad, |prev| ad * short_k + prev * (1.0 - short_k))
-        };
-        let next_long = if period_long == 1 {
-            ad
-        } else {
-            long_ema.map_or(ad, |prev| ad * long_k + prev * (1.0 - long_k))
-        };
-        short_ema = Some(next_short);
-        long_ema = Some(next_long);
-
-        if output_seeded {
-            co[i] = Some(next_short - next_long);
-            continue;
-        }
-
-        seeded_rows += 1;
-        if seeded_rows == period_long {
-            output_seeded = true;
-            co[i] = Some(next_short - next_long);
-        }
-    }
-
-    co
+    stream::Co::new(period_short, period_long).initialize(highs, lows, closes, volumes)
 }
+
+composite_stream!(
+    Co,
+    (high, low, close, volume),
+    (
+        period_short: usize = 3 => DEFAULT_PERIOD_SHORT,
+        period_long: usize = 10 => DEFAULT_PERIOD_LONG
+    ), 1,
+    {
+        ad: f64 = 0.,
+        short: Option<f64> = None,
+        long: Option<f64> = None,
+        count: usize = 0,
+    },
+    |s| {
+        if s.period_short == 0 || s.period_long == 0 {
+            return None;
+        }
+        if s.period_short == s.period_long {
+            s.count += 1;
+            return (s.count >= s.period_long.max(2)
+                && high? != low?
+                && close.is_some()
+                && volume.is_some())
+            .then_some(0.);
+        }
+        let (Some(high), Some(low), Some(close), Some(volume)) = (high, low, close, volume)
+        else {
+            if s.count < s.period_long {
+                s.count = 0;
+                s.short = None;
+                s.long = None;
+            }
+            return None;
+        };
+        s.count += 1;
+        if high == low {
+            return None;
+        }
+        s.ad += super::calc_clv(high, low, close) * volume;
+        let smooth = |previous: Option<f64>, period: usize| {
+            let alpha = 2. / (period as f64 + 1.);
+            if period == 1 {
+                s.ad
+            } else {
+                previous.map_or(s.ad, |prev| s.ad * alpha + prev * (1. - alpha))
+            }
+        };
+        let short = smooth(s.short, s.period_short);
+        let long = smooth(s.long, s.period_long);
+        s.short = Some(short);
+        s.long = Some(long);
+        (s.count >= s.period_long).then_some(short - long)
+    }
+);
 
 #[cfg(test)]
 mod tests {

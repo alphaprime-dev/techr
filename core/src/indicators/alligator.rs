@@ -55,11 +55,7 @@ pub(super) fn averages<'a, const N: usize>(
         let n = periods[k];
         let i = first - lags[k];
         let seed = (i + 1 - n..=i).map(|j| midpoint(high[j], low[j]));
-        let mut avg = seed.clone().sum::<f64>() / n as f64;
-        if !avg.is_finite() {
-            let scale = seed.clone().map(f64::abs).fold(0., f64::max);
-            avg = seed.map(|v| v / scale).sum::<f64>() / n as f64 * scale;
-        }
+        let mut avg = seed_average(seed, n);
         let beta = (n - 1) as f64 / n as f64;
         let end = high.len() - lags[k];
         std::iter::once(avg).chain(high[i + 1..end].iter().zip(&low[i + 1..end]).map(
@@ -71,6 +67,70 @@ pub(super) fn averages<'a, const N: usize>(
         ))
     })
 }
+
+#[derive(Clone, Default)]
+pub(super) struct Jaws<const N: usize> {
+    prices: crate::indicators::history::History<f64>,
+    averages: Option<[f64; N]>,
+}
+impl<const N: usize> Jaws<N> {
+    pub(super) fn next(
+        &mut self,
+        h: Option<f64>,
+        l: Option<f64>,
+        periods: [usize; N],
+        lags: [usize; N],
+    ) -> Option<[f64; N]> {
+        let Some((h, l)) = h.zip(l).filter(|(h, l)| h.is_finite() && l.is_finite()) else {
+            *self = Self::default();
+            return None;
+        };
+        if periods.iter().any(|p| !(1..=100000).contains(p)) {
+            return None;
+        }
+        self.prices.push_back(midpoint(h, l));
+        let len = periods.iter().zip(lags).map(|(p, b)| p + b).max()?;
+        if self.prices.len() < len {
+            return None;
+        }
+        let values = std::array::from_fn(|k| {
+            let n = periods[k];
+            let end = len - lags[k];
+            if let Some(prev) = self.averages {
+                let beta = (n - 1) as f64 / n as f64;
+                beta.mul_add(prev[k], (1. - beta) * self.prices[end - 1])
+            } else {
+                seed_average(self.prices.range(end - n..end).copied(), n)
+            }
+        });
+        self.averages = Some(values);
+        self.prices.pop_front();
+        Some(values)
+    }
+}
+
+fn seed_average(seed: impl Iterator<Item = f64> + Clone, n: usize) -> f64 {
+    let mut avg = seed.clone().sum::<f64>() / n as f64;
+    if !avg.is_finite() {
+        let scale = seed.clone().map(f64::abs).fold(0., f64::max);
+        avg = seed.map(|v| v / scale).sum::<f64>() / n as f64 * scale;
+    }
+    avg
+}
+
+composite_stream!(
+    Alligator,
+    use super::Jaws;
+    (high, low),
+    (periods: [usize; 3] = [13, 8, 5] => DEFAULT_PERIODS), 3,
+    { jaws: Jaws<3> = Jaws::default() },
+    |s| {
+        s.jaws
+            .next(high, low, s.periods, [0; 3])
+            .map(|[a, b, c]| (Some(a), Some(b), Some(c)))
+            .unwrap_or_default()
+    }
+);
 
 #[cfg(test)]
 mod tests {

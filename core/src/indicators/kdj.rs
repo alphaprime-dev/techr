@@ -124,6 +124,28 @@ mod tests {
     use crate::testutils::{assert_indicator, load_data_nullable};
 
     #[test]
+    fn provisional_k_is_visible_without_seeding_d() {
+        let high = [Some(10.); 6];
+        let low = [Some(0.); 6];
+        let close = [1., 7., 4., 2., 5., 8.].map(Some);
+        let mut state = stream::Kdj::new(2, 3, MaType::Wma, 2, MaType::Wma);
+        for n in 1..=close.len() {
+            let (k, d, j) = kdj(
+                &high[..n],
+                &low[..n],
+                &close[..n],
+                2,
+                3,
+                MaType::Wma,
+                2,
+                MaType::Wma,
+            );
+            let i = n - 1;
+            assert_eq!(state.commit(high[i], low[i], close[i]), (k[i], d[i], j[i]));
+        }
+    }
+
+    #[test]
     fn matches_talib_on_daily_prices() {
         for symbol in ["TSLA", "005930"] {
             let path = format!("../data/{symbol}.json");
@@ -147,3 +169,79 @@ mod tests {
     )
     .2);
 }
+
+#[derive(Clone)]
+enum Leg {
+    Wilder(Average),
+    Selected(super::momentum::Smoother),
+}
+impl Leg {
+    fn new(period: usize, kind: MaType, other: MaType) -> Self {
+        let normalize = |k| if k == MaType::Default { MaType::Rma } else { k };
+        if normalize(kind) == MaType::Rma && normalize(other) == MaType::Rma {
+            Self::Wilder(Average::wilder(period))
+        } else {
+            Self::Selected(super::momentum::Smoother::new(normalize(kind), period))
+        }
+    }
+    fn update(&mut self, x: f64) -> Option<f64> {
+        match self {
+            Self::Wilder(a) => a.update(x),
+            Self::Selected(a) => a.update(Some(x)),
+        }
+    }
+}
+
+composite_stream!(
+    Kdj, batch kdj;
+    use super::super::rolling::RangeWindow;
+    use crate::MaType;
+    (high, low, close),
+    (fastk_period: usize = 9 => DEFAULT_FASTK_PERIOD,
+     slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD,
+     slowk_ma_type: MaType = MaType::Rma => DEFAULT_SLOWK_MA_TYPE,
+     slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD,
+     slowd_ma_type: MaType = MaType::Rma => DEFAULT_SLOWD_MA_TYPE), 3,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        k: super::Leg = super::Leg::new(slowk_period, slowk_ma_type, slowd_ma_type),
+        d: super::Leg = super::Leg::new(slowd_period, slowd_ma_type, slowk_ma_type),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None, None);
+        };
+        if !((1..=100_000).contains(&s.fastk_period)
+            && (1..=10000).contains(&s.slowk_period)
+            && (1..=10000).contains(&s.slowd_period))
+        {
+            return (None, None, None);
+        }
+
+        let Some((hi, lo)) = s.window.update(high, low, s.fastk_period) else {
+            return (None, None, None);
+        };
+        let value = if hi == lo {
+            0.
+        } else {
+            (close - lo) / (hi - lo) * 100.
+        };
+        let Some(k) = s.k.update(value) else {
+            return (None, None, None);
+        };
+        // A provisional K can be displayed, but must not seed future D values.
+        let d = match &s.k {
+            super::Leg::Selected(k_state) if k_state.is_provisional() => s.d.clone().update(k),
+            _ => s.d.update(k),
+        };
+        let Some(d) = d else {
+            return (None, None, None);
+        };
+        (Some(k), Some(d), Some(3. * k - 2. * d))
+    }
+);

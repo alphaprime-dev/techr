@@ -174,3 +174,100 @@ mod tests {
         assert_eq!(run(), sequential);
     }
 }
+
+use super::momentum::MovingMean;
+
+#[derive(Clone)]
+pub(super) struct Curve {
+    rates: [usize; 4],
+    starts: [usize; 4],
+    averages: [MovingMean; 4],
+    signal: MovingMean,
+    prices: crate::indicators::history::History<f64>,
+    index: usize,
+    first: usize,
+    ready: usize,
+}
+impl Curve {
+    pub(super) fn new(
+        roc: [usize; 4],
+        periods: [usize; 4],
+        signal: usize,
+        kind: MaType,
+        trigger: MaType,
+    ) -> Option<Self> {
+        if !roc
+            .into_iter()
+            .chain(periods)
+            .chain([signal])
+            .all(|p| (1..=100000).contains(&p))
+        {
+            return None;
+        }
+        let back = periods.map(|p| kind.lookback(p));
+        let first = roc.iter().zip(back).map(|(r, b)| r + b).max()?;
+        let average = |p, k| MovingMean::new(p, k, matches!(k, MaType::Sma | MaType::Default));
+        Some(Self {
+            rates: roc,
+            starts: back.map(|b| first - b),
+            averages: periods.map(|p| average(p, kind)),
+            signal: average(signal, trigger),
+            prices: Default::default(),
+            index: 0,
+            first,
+            ready: first + trigger.lookback(signal),
+        })
+    }
+    pub(super) fn update(&mut self, x: f64) -> (Option<f64>, Option<f64>) {
+        let i = self.index;
+        self.index += 1;
+        let mut line = 0.;
+        for j in 0..4 {
+            if i >= self.starts[j] {
+                let old = self.prices[self.prices.len() - self.rates[j]];
+                let rate = if old == 0. { 0. } else { (x / old - 1.) * 100. };
+                line += (j + 1) as f64 * self.averages[j].update(rate).unwrap_or(f64::NAN);
+            }
+        }
+        if self.prices.len() == *self.rates.iter().max().unwrap() {
+            self.prices.pop_front();
+        }
+        self.prices.push_back(x);
+        if i < self.first {
+            return (None, None);
+        }
+        let Some(sig) = self.signal.update(line) else {
+            return (None, None);
+        };
+        if i < self.ready {
+            return (None, None);
+        }
+        (
+            (!line.is_nan()).then_some(line),
+            (!sig.is_nan()).then_some(sig),
+        )
+    }
+}
+
+composite_stream!(
+    Kst,
+    use crate::MaType;
+    (close),
+    (roc: [usize; 4] = [10, 15, 20, 30] => DEFAULT_ROC,
+     periods: [usize; 4] = [10, 10, 10, 15] => DEFAULT_PERIODS,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 2,
+    {
+        state: Option<super::super::kst::Curve> = super::super::kst::Curve::new(roc, periods, signal_period, MaType::Sma, MaType::Sma),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return (None, None);
+        };
+
+        let Some(curve) = &mut s.state else {
+            return (None, None);
+        };
+        curve.update(close)
+    }
+);

@@ -47,29 +47,63 @@ pub(super) fn for_each_mean_stddev<T: crate::utils::WindowValue>(
         data.len(),
         period,
         |i| data[i].finite().map(|v| (1usize, v, 0.0, v)),
-        |(n, mean_a, ss_a, sum_a), (m, mean_b, ss_b, sum_b)| {
-            let delta = mean_b - mean_a;
-            let weight = weight(n, m);
-            (
-                n + m,
-                mean_a + delta * weight,
-                ss_a + ss_b + delta * delta * (n as f64 * weight),
-                sum_a + sum_b,
-            )
-        },
-        |i, (n, mean, squares, sum)| {
-            write(
-                i,
-                if squares == 0.0 || !sum.is_finite() {
-                    mean
-                } else {
-                    sum / n as f64
-                },
-                (squares / n as f64).sqrt(),
-            )
+        |a, b| merge(a, b, weight(a.0, b.0)),
+        |i, values| {
+            let (mean, dev) = finish(values);
+            write(i, mean, dev);
         },
     );
 }
+
+type Summary = (usize, f64, f64, f64);
+
+fn merge(
+    (n, mean_a, ss_a, sum_a): Summary,
+    (m, mean_b, ss_b, sum_b): Summary,
+    weight: f64,
+) -> Summary {
+    let delta = mean_b - mean_a;
+    (
+        n + m,
+        mean_a + delta * weight,
+        ss_a + ss_b + delta * delta * (n as f64 * weight),
+        sum_a + sum_b,
+    )
+}
+
+fn finish((n, mean, squares, sum): Summary) -> (f64, f64) {
+    let center = if squares == 0.0 || !sum.is_finite() {
+        mean
+    } else {
+        sum / n as f64
+    };
+    (center, (squares / n as f64).sqrt())
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Dispersion(super::rolling::Block<Summary>);
+
+impl Dispersion {
+    pub(super) fn update(&mut self, value: Option<f64>, period: usize) -> Option<(f64, f64)> {
+        let item = value.filter(|v| v.is_finite()).map(|v| (1, v, 0., v));
+        self.0
+            .update(period, item, |a, b| {
+                merge(a, b, b.0 as f64 / (a.0 + b.0) as f64)
+            })
+            .map(finish)
+    }
+}
+
+composite_stream!(
+    Stddev,
+    use super::super::stddev::Dispersion;
+    (data),
+    (period: usize = 5 => DEFAULT_PERIOD), 1,
+    { bands: Dispersion = Dispersion::default() },
+    |s| {
+        s.bands.update(data, s.period).map(|(_, dev)| dev)
+    }
+);
 
 #[cfg(test)]
 mod tests {

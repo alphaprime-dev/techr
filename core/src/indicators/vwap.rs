@@ -7,32 +7,98 @@ pub fn vwap(
     volume: &[Option<f64>],
     trading_value: Option<&[Option<f64>]>,
 ) -> Vec<Option<f64>> {
-    let mut result = vec![None; high.len()];
-    if high.len() != low.len()
-        || high.len() != close.len()
-        || high.len() != volume.len()
-        || trading_value.is_some_and(|values| values.len() != high.len())
-    {
-        return result;
+    stream::Vwap::new().initialize(high, low, close, volume, trading_value)
+}
+
+pub mod stream {
+    #[derive(Clone)]
+    pub struct Vwap {
+        total: f64,
+        weighted: f64,
     }
-    let mut total = 0.0;
-    let mut weighted = 0.0;
-    for i in 0..high.len() {
-        let Some(v) = volume[i].filter(|v| v.is_finite() && *v > 0.0) else {
-            continue;
-        };
-        let amount = trading_value
-            .and_then(|values| values[i])
-            .filter(|amount| amount.is_finite() && *amount > 0.0)
-            .or_else(|| Some((high[i]? + low[i]? + close[i]?) / 3.0 * v));
-        let Some(amount) = amount.filter(|amount| amount.is_finite()) else {
-            continue;
-        };
-        total += v;
-        weighted += amount;
-        result[i] = Some(weighted / total);
+
+    impl Default for Vwap {
+        fn default() -> Self {
+            Self::new()
+        }
     }
-    result
+
+    impl Vwap {
+        pub fn new() -> Self {
+            Self {
+                total: 0.,
+                weighted: 0.,
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            close: &[Option<f64>],
+            volume: &[Option<f64>],
+            trading_value: Option<&[Option<f64>]>,
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if low.len() != high.len()
+                || close.len() != high.len()
+                || volume.len() != high.len()
+                || trading_value.is_some_and(|a| a.len() != high.len())
+            {
+                return vec![None; high.len()];
+            }
+
+            (0..high.len())
+                .map(|i| {
+                    self.commit(
+                        high[i],
+                        low[i],
+                        close[i],
+                        volume[i],
+                        trading_value.and_then(|values| values[i]),
+                    )
+                })
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+            trading_value: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.clone().commit(high, low, close, volume, trading_value)
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+            volume: impl Into<Option<f64>>,
+            trading_value: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+            let volume = volume.into();
+            let trading_value = trading_value.into();
+            let volume = volume.filter(|v| v.is_finite() && *v > 0.)?;
+            let amount = trading_value
+                .filter(|v| v.is_finite() && *v > 0.)
+                .or_else(|| Some((high? + low? + close?) / 3. * volume))
+                .filter(|v| v.is_finite())?;
+            self.total += volume;
+            self.weighted += amount;
+            Some(self.weighted / self.total)
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new();
+        }
+    }
 }
 
 #[cfg(test)]

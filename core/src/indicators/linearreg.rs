@@ -57,49 +57,18 @@ impl Regression {
             }
             return;
         }
-        let project = |mean: f64, slope: f64, mid: f64| match self {
-            Self::Value => mean + slope * mid,
-            Self::Slope => slope,
-            Self::Angle => slope.atan().to_degrees(),
-            Self::Intercept => mean - slope * mid,
-            Self::Forecast => mean + slope * (mid + 1.),
-        };
-        let n = period as f64;
-        let mid = (n - 1.0) / 2.0;
-        let scale = 12.0 / (n * (n * n - 1.0));
         let block_size = regression_block_size(period);
-        // Scale both sides of the dominance check by the same power of two.
-        let magnitude_scale = 0.5 / period.next_power_of_two() as f64;
-
-        // Each block starts at the same recentering point as the serial scan.
         let compute_block = |(block, rows): (usize, &mut [O])| {
             let start = block * block_size;
-            let seed = |start: usize| {
-                let base = x[start];
-                let (mut sum, mut cov, mut magnitude) = (0.0, 0.0, 0.0);
-                for (j, &v) in x[start..start + period].iter().enumerate() {
-                    magnitude += v.abs() * magnitude_scale;
-                    sum += v - base;
-                    cov += (j as f64 - mid) * (v - base);
-                }
-                (base, sum, cov, magnitude)
-            };
-            let (mut base, mut sum, mut cov, mut magnitude) = seed(start);
-            let end = start + period - 1;
-            rows[0] = O::from(project(base + sum / n, cov * scale, mid));
+            let seed = |i| Fit::seed(x[i], x[i..i + period].iter().copied(), period);
+            let mut fit = seed(start);
+            rows[0] = O::from(fit.project(self));
             for (j, row) in rows.iter_mut().enumerate().skip(1) {
-                let i = end + j;
-                let old = x[i - period] - base;
-                let new = x[i] - base;
-                cov += mid * (old + new) - (sum - old);
-                sum += new - old;
-                // Opposite signs can cancel on every bar without any dominant price.
-                let expired = x[i - period].abs() * magnitude_scale;
-                magnitude += x[i].abs() * magnitude_scale - expired;
-                if crate::utils::needs_rebuild(magnitude, expired) || !sum.is_finite() {
-                    (base, sum, cov, magnitude) = seed(i + 1 - period);
+                let i = start + j;
+                if fit.slide(x[i - 1], x[i + period - 1]) {
+                    fit = seed(i);
                 }
-                *row = O::from(project(base + sum / n, cov * scale, mid));
+                *row = O::from(fit.project(self));
             }
         };
         #[cfg(feature = "parallel")]
@@ -140,3 +109,119 @@ fn falling_alternating_values_recover_after_a_pair_of_outliers() {
     assert_eq!(&values[1001..], &fresh[999..]);
     assert!((values.last().unwrap().unwrap() + 1.).abs() < 1e-10);
 }
+#[derive(Clone, Default)]
+pub(super) struct RollingFit {
+    prices: crate::indicators::history::History<f64>,
+    offset: usize,
+    fit: Fit,
+}
+
+impl RollingFit {
+    pub(super) fn update(
+        &mut self,
+        price: Option<f64>,
+        period: usize,
+        kind: Regression,
+    ) -> Option<f64> {
+        let Some(price) = price.filter(|p| p.is_finite()) else {
+            self.prices.clear();
+            self.offset = 0;
+            return None;
+        };
+        if period < 2 {
+            return None;
+        }
+        self.prices.push_back(price);
+        if self.prices.len() < period {
+            return None;
+        }
+        let old = self.prices[0];
+        if self.prices.len() > period {
+            self.prices.pop_front();
+        }
+        if period == 2 {
+            match kind {
+                Regression::Value => return Some(price),
+                Regression::Intercept => return Some(self.prices[0]),
+                _ => {}
+            }
+        }
+        if self.offset == 0 || self.fit.slide(old, price) {
+            self.fit = Fit::seed(self.prices[0], self.prices.iter().copied(), period);
+        }
+        self.offset = (self.offset + 1) % regression_block_size(period);
+        Some(self.fit.project(kind))
+    }
+}
+
+#[derive(Clone, Default)]
+struct Fit {
+    n: f64,
+    mid: f64,
+    scale: f64,
+    base: f64,
+    sum: f64,
+    cov: f64,
+    magnitude: f64,
+    magnitude_scale: f64,
+}
+
+impl Fit {
+    fn seed(base: f64, prices: impl Iterator<Item = f64>, period: usize) -> Self {
+        let n = period as f64;
+        let mid = (n - 1.) / 2.;
+        let scale = 12. / (n * (n * n - 1.));
+        // Scale both sides of the dominance check by the same power of two.
+        let magnitude_scale = 0.5 / period.next_power_of_two() as f64;
+        let mut magnitude = 0.;
+        let (mut sum, mut cov) = (0., 0.);
+        for (j, v) in prices.enumerate() {
+            magnitude += v.abs() * magnitude_scale;
+            sum += v - base;
+            cov += (j as f64 - mid) * (v - base);
+        }
+        Self {
+            n,
+            mid,
+            scale,
+            base,
+            sum,
+            cov,
+            magnitude,
+            magnitude_scale,
+        }
+    }
+
+    fn slide(&mut self, old: f64, new: f64) -> bool {
+        let expired = old.abs() * self.magnitude_scale;
+        self.magnitude += new.abs() * self.magnitude_scale - expired;
+        let old = old - self.base;
+        let new = new - self.base;
+        self.cov += self.mid * (old + new) - (self.sum - old);
+        self.sum += new - old;
+        crate::utils::needs_rebuild(self.magnitude, expired) || !self.sum.is_finite()
+    }
+
+    fn project(&self, kind: Regression) -> f64 {
+        let mean = self.base + self.sum / self.n;
+        let slope = self.cov * self.scale;
+        match kind {
+            Regression::Value => mean + slope * self.mid,
+            Regression::Slope => slope,
+            Regression::Angle => slope.atan().to_degrees(),
+            Regression::Intercept => mean - slope * self.mid,
+            Regression::Forecast => mean + slope * (self.mid + 1.),
+        }
+    }
+}
+
+composite_stream!(
+    Linearreg,
+    use super::super::linearreg::RollingFit;
+    use crate::Regression;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { fit: RollingFit = RollingFit::default() },
+    |s| {
+        s.fit.update(data, s.period, Regression::Value)
+    }
+);

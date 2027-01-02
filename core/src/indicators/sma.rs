@@ -46,11 +46,102 @@ fn sma_impl<T: crate::utils::WindowValue>(data: &[T], period: usize) -> Vec<T> {
     result
 }
 
+pub mod stream {
+
+    #[derive(Clone)]
+    pub struct Sma {
+        period: usize,
+        window: crate::indicators::history::History<f64>,
+        sum: f64,
+        nonzero: usize,
+    }
+
+    impl Default for Sma {
+        fn default() -> Self {
+            Self::new(Self::DEFAULT_PERIOD)
+        }
+    }
+
+    impl Sma {
+        pub const DEFAULT_PERIOD: usize = 30;
+
+        pub fn new(period: usize) -> Self {
+            Self {
+                period,
+                window: Default::default(),
+                sum: 0.,
+                nonzero: 0,
+            }
+        }
+
+        pub fn initialize(&mut self, data: &[Option<f64>]) -> Vec<Option<f64>> {
+            self.reset();
+            data.iter().map(|&v| self.commit(v)).collect()
+        }
+
+        pub fn preview(&self, value: impl Into<Option<f64>>) -> Option<f64> {
+            let price = value.into()?;
+            (self.window.len() + 1 == self.period).then(|| (self.sum + price) / self.period as f64)
+        }
+
+        pub fn commit(&mut self, value: impl Into<Option<f64>>) -> Option<f64> {
+            let Some(value) = value.into() else {
+                self.reset();
+                return None;
+            };
+            let result = self.preview(value);
+            if self.period > 1 {
+                self.sum += value;
+                self.nonzero += usize::from(value != 0.);
+                self.window.push_back(value);
+                if self.window.len() == self.period {
+                    let old = self.window.pop_front().unwrap();
+                    self.nonzero -= usize::from(old != 0.);
+                    self.sum =
+                        crate::utils::remaining_sum(self.sum, old, self.nonzero == 0, || {
+                            self.window.iter().copied()
+                        });
+                }
+            }
+            result
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.period);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn stream_tracks_latest_average_through_gaps_and_reinitialization() {
+        let data = [
+            Some(0.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(5.),
+            Some(6.),
+            Some(7.),
+            Some(0.),
+        ];
+        for period in [0, 1, 3, 10] {
+            let mut state = super::stream::Sma::new(period);
+            for (i, &v) in data.iter().enumerate() {
+                let expected = super::sma(&data[..=i], period)[i];
+                state.preview(500.);
+                assert_eq!(state.preview(v), expected);
+                assert_eq!(state.commit(v), expected);
+            }
+            assert_eq!(state.initialize(&data[..6]), super::sma(&data[..6], period));
+            assert_eq!(state.commit(7.), super::sma(&data[..7], period)[6]);
+        }
+    }
 
     /// Verifies the standard SMA output against fixture data.
     #[test]

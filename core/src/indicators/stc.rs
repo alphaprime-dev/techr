@@ -107,3 +107,65 @@ mod tests {
         assert_eq!(stc(&x, 23, 50, 10)[67], Some(0.));
     }
 }
+
+#[derive(Clone, Default)]
+struct Stage {
+    window: super::rolling::RangeWindow,
+    fraction: f64,
+    smooth: Option<f64>,
+}
+impl Stage {
+    fn update(&mut self, x: f64, cycle: usize) -> Option<f64> {
+        let (high, low) = self.window.update(x, x, cycle)?;
+        if high > low {
+            self.fraction = (x - low) / (high - low) * 100.;
+        }
+        self.smooth = Some(
+            self.smooth
+                .map_or(self.fraction, |v| 0.5_f64.mul_add(self.fraction - v, v)),
+        );
+        self.smooth
+    }
+}
+
+composite_stream!(
+    Stc,
+    use super::super::momentum::Average;
+    (close),
+    (fast_period: usize = 23 => DEFAULT_FAST_PERIOD,
+     slow_period: usize = 50 => DEFAULT_SLOW_PERIOD,
+     cycle_period: usize = 10 => DEFAULT_CYCLE_PERIOD), 1,
+    {
+        short: Average = Average::with_decay(fast_period.min(slow_period)),
+        long: Average = Average::with_decay(fast_period.max(slow_period)),
+        count: usize = 0,
+        first: super::Stage = super::Stage::default(),
+        second: super::Stage = super::Stage::default(),
+    },
+    |s| {
+        let Some(close) = close.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        if !([s.fast_period, s.slow_period, s.cycle_period]
+            .iter()
+            .all(|n| (2..=100_000).contains(n)))
+        {
+            return None;
+        }
+
+        let (fast, slow) = (
+            s.fast_period.min(s.slow_period),
+            s.fast_period.max(s.slow_period),
+        );
+        let scaled = close * (0.25 / slow.next_power_of_two() as f64);
+        let long = s.long.update(scaled);
+        s.count += 1;
+        if s.count <= slow - fast {
+            return None;
+        }
+        let line = s.short.update(scaled)? - long?;
+        let first = s.first.update(line, s.cycle_period)?;
+        s.second.update(first, s.cycle_period)
+    }
+);

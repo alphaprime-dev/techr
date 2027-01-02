@@ -1,0 +1,32 @@
+{
+  "name": "techr",
+  "version": "0.1.0",
+  "description": "Batch and streaming technical indicators powered by Rust and WebAssembly",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alphaprime-dev/techr.git",
+    "directory": "wasm"
+  },
+  "type": "module",
+  "files": ["dist"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./manual": {
+      "types": "./dist/manual.d.ts",
+      "import": "./dist/manual.js"
+    },
+    "./native_bg.wasm": "./dist/native_bg.wasm"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "pretest": "npm run build",
+    "test": "node --test test.mjs",
+    "prepack": "npm run build"
+  }
+}

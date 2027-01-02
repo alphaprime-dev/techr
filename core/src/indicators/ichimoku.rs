@@ -149,6 +149,124 @@ pub fn ichimoku(
     )
 }
 
+pub mod stream {
+    use super::super::rolling::RangeWindow;
+    use super::Series;
+
+    type Point = (
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    );
+
+    #[derive(Clone)]
+    pub struct Ichimoku {
+        conversion: usize,
+        base: usize,
+        span: usize,
+        count: usize,
+        windows: [RangeWindow; 3],
+    }
+
+    impl Default for Ichimoku {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_CONVERSION_LINE_PERIOD,
+                Self::DEFAULT_BASE_LINE_PERIOD,
+                Self::DEFAULT_LEADING_SPAN_B_PERIOD,
+            )
+        }
+    }
+
+    impl Ichimoku {
+        pub const DEFAULT_CONVERSION_LINE_PERIOD: usize = 9;
+        pub const DEFAULT_BASE_LINE_PERIOD: usize = 26;
+        pub const DEFAULT_LEADING_SPAN_B_PERIOD: usize = 52;
+
+        pub fn new(conversion: usize, base: usize, span: usize) -> Self {
+            Self {
+                conversion,
+                base,
+                span,
+                count: 0,
+                windows: Default::default(),
+            }
+        }
+
+        /// Bars to subtract for the lagging span and add for the two leading spans.
+        pub fn displacement(&self) -> usize {
+            self.base.saturating_sub(1)
+        }
+
+        pub fn initialize(
+            &mut self,
+            high: &[Option<f64>],
+            low: &[Option<f64>],
+            close: &[Option<f64>],
+        ) -> (Series, Series, Series, Series, Series) {
+            self.reset();
+            if high.len() == low.len() && high.len() == close.len() {
+                for (&h, &l) in high.iter().zip(low) {
+                    self.commit(h, l, None);
+                }
+            }
+            super::ichimoku(high, low, close, self.conversion, self.base, self.span)
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Point {
+            self.clone().commit(high, low, close)
+        }
+
+        /// Return newly computed points at their respective chart offsets.
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Point {
+            self.count += 1;
+            let (h, l) = (high.into(), low.into());
+            let mut midpoint = |i: usize, period| {
+                self.windows[i]
+                    .range(h, l, period)
+                    .map(|(h, l)| (h + l) / 2.)
+            };
+            let conversion = midpoint(0, self.conversion);
+            let base = midpoint(1, self.base);
+            let span = midpoint(2, self.span);
+            if self.base == 0 || self.count < self.base {
+                return Point::default();
+            }
+            let a = conversion
+                .zip(base)
+                .map(|(c, b)| (c + b) / 2.)
+                .filter(|v| *v != 0.);
+            let b = span.filter(|v| *v != 0.);
+            if self.base == 1 {
+                return (None, None, None, a, b);
+            }
+            (
+                conversion.filter(|v| *v != 0.),
+                base.filter(|v| *v != 0.),
+                close.into(),
+                a,
+                b,
+            )
+        }
+
+        pub fn reset(&mut self) {
+            *self = Self::new(self.conversion, self.base, self.span);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

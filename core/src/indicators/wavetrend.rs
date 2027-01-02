@@ -149,3 +149,63 @@ mod tests {
         assert_eq!((a[41], b[41]), (Some(0.), Some(0.)));
     }
 }
+
+composite_stream!(
+    Wavetrend,
+    use super::super::momentum::Average;
+    use super::super::rolling::Mean;
+    (high, low, close),
+    (channel_period: usize = 10 => DEFAULT_CHANNEL_PERIOD,
+     average_period: usize = 21 => DEFAULT_AVERAGE_PERIOD,
+     signal_period: usize = 4 => DEFAULT_SIGNAL_PERIOD), 2,
+    {
+        esa: Average = Average::with_decay(channel_period),
+        dev: Average = Average::with_decay(channel_period),
+        wave: Average = Average::with_decay(average_period),
+        signal: Mean = Mean::default(),
+        prev: Option<(f64, f64)> = None,
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None);
+        };
+        if !(s.channel_period >= 2
+            && [s.channel_period, s.average_period, s.signal_period]
+                .iter()
+                .all(|n| (1..=100_000).contains(n)))
+        {
+            return (None, None);
+        }
+
+        let scale = 0.25 / s.channel_period.next_power_of_two() as f64;
+        let price = (high * scale + low * scale + close * scale) / 3.;
+        let Some(esa) = s.esa.update(price) else {
+            return (None, None);
+        };
+        let z = if s.prev.replace((price, esa)) == Some((price, esa)) {
+            0.
+        } else {
+            price - esa
+        };
+        let Some(dev) = s.dev.update(z.abs()) else {
+            return (None, None);
+        };
+        let ci = if dev * 0.015 > 0. {
+            z / (0.015 * dev)
+        } else {
+            0.
+        };
+        let Some(wave) = s.wave.update(ci) else {
+            return (None, None);
+        };
+        let Some(signal) = s.signal.update(wave, s.signal_period) else {
+            return (None, None);
+        };
+        (Some(wave), Some(signal))
+    }
+);

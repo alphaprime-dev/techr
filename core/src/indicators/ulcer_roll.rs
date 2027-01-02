@@ -26,6 +26,31 @@ pub fn ulcer_roll(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     })
 }
 
+composite_stream!(
+    UlcerRoll,
+    use super::super::rolling::Block;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        peaks: Block<f64> = Block::default(),
+        drawdowns: Block<f64> = Block::default(),
+        warmup: usize = 0,
+    },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let price = data.filter(|v| v.is_finite());
+        let peak = s.peaks.update(s.period, price, f64::max);
+        s.warmup += 1;
+        if s.warmup < s.period {
+            return None;
+        }
+        let drawdown = price.zip(peak).map(|(v, p)| super::drawdown_squared(v, p));
+        let sum = s.drawdowns.update(s.period, drawdown, |a, b| a + b)?;
+        Some((sum / s.period as f64).sqrt())
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

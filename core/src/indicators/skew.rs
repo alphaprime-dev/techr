@@ -10,6 +10,17 @@ pub fn skew_dense(data: &[f64], period: usize) -> Vec<Option<f64>> {
     shape::<false, _>(data, period)
 }
 
+composite_stream!(
+    Skew,
+    use super::super::statistics::ShapeWindow;
+    (close),
+    (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { window: ShapeWindow = ShapeWindow::default() },
+    |s| {
+        s.window.update::<false>(close, s.period)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -26,9 +37,10 @@ mod tests {
 
     #[test]
     fn skew_is_zero_for_a_symmetric_window_after_a_gap() {
-        assert_eq!(
-            skew(&[None, Some(1.), Some(2.), Some(3.)], 3),
-            [None, None, None, Some(0.)]
-        );
+        let expected = [None, None, None, Some(0.)];
+        let data = [f64::INFINITY, 1., 2., 3.];
+        assert_eq!(skew_dense(&data, 3), expected);
+        assert_eq!(skew(&data.map(Some), 3), expected);
+        assert_eq!(stream::Skew::new(3).initialize(&data.map(Some)), expected);
     }
 }

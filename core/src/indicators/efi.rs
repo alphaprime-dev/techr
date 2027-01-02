@@ -1,30 +1,26 @@
-use crate::indicators::ema::ema;
-
 pub fn efi(closes: &[Option<f64>], volumes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
-    let len = closes.len();
-    let mut efi = vec![None; len];
-
-    if len != volumes.len() || len < 2 {
-        return efi;
-    }
-
-    let mut force = vec![None; len];
-    for i in 1..len {
-        let (Some(close), Some(prev_close), Some(volume)) = (closes[i], closes[i - 1], volumes[i])
-        else {
-            continue;
-        };
-        force[i] = Some((close - prev_close) * volume);
-    }
-
-    if period == 1 {
-        efi = force;
-    } else {
-        efi = ema(&force, period);
-    }
-
-    efi
+    stream::Efi::new(period).initialize(closes, volumes)
 }
+
+composite_stream!(
+    Efi,
+    use crate::stream::Ema;
+    (close, volume),
+    (period: usize = 13 => DEFAULT_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        average: Ema = Ema::new(period),
+    },
+    |s| {
+        let previous = std::mem::replace(&mut s.previous, close)?;
+        let force = (close? - previous) * volume?;
+        if s.period == 1 {
+            Some(force)
+        } else {
+            s.average.commit(force)
+        }
+    }
+);
 
 #[cfg(test)]
 mod tests {

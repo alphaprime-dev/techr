@@ -51,6 +51,32 @@ fn ha_impl<T: WindowValue>(o: &[T], h: &[T], l: &[T], c: &[T]) -> (Vec<T>, Vec<T
     (open, high, low, close)
 }
 
+composite_stream!(
+    Ha,
+    (open, high, low, close),
+    (), 4,
+    { next: Option<f64> = None },
+    |s| {
+        let (Some(a), Some(x), Some(y), Some(b)) = (open, high, low, close) else {
+            s.next = None;
+            return Default::default();
+        };
+        if ![a, x, y, b].into_iter().all(f64::is_finite) {
+            s.next = None;
+            return Default::default();
+        }
+        let start = s.next.unwrap_or((a + b) / 2.);
+        let end = (a + x + y + b) / 4.;
+        s.next = Some((start + end) / 2.);
+        (
+            Some(start),
+            Some(x.max(start).max(end)),
+            Some(y.min(start).min(end)),
+            Some(end),
+        )
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

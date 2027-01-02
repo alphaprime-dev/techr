@@ -78,6 +78,26 @@ fn fractal_impl<T: WindowValue>(h: &[T], l: &[T], left: usize, right: usize) -> 
     (high, low)
 }
 
+composite_stream!(
+    Fractal,
+    use super::super::rolling::RangeWindow;
+    (high, low),
+    (left_bars: usize = 2 => DEFAULT_LEFT_BARS, right_bars: usize = 2 => DEFAULT_RIGHT_BARS), 2,
+    { window: RangeWindow = RangeWindow::default() },
+    |s| {
+        if !(1..=100_000).contains(&s.left_bars) || !(1..=100_000).contains(&s.right_bars) {
+            return (None, None);
+        }
+        let Some((h,l)) = high.zip(low).filter(|(h,l)| h.is_finite() && l.is_finite()) else {
+            s.reset();
+            return (None, None);
+        };
+        s.window.pivots(h, l, s.left_bars, s.right_bars)
+            .map(|(up, down)| (Some(f64::from(up) * 100.), Some(f64::from(down) * 100.)))
+            .unwrap_or_default()
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +122,11 @@ mod tests {
         let (upper, lower) = fractal(&h, &l, 1, 1);
         assert_eq!(upper, expected);
         assert_eq!(lower, expected);
+
+        let mut state = stream::Fractal::new(1, 1);
+        state.initialize(&h[..2], &l[..2]);
+        assert_eq!(state.preview(3., 1.), (Some(0.), Some(100.)));
+        assert_eq!(state.commit(2., 0.), (Some(100.), Some(0.)));
+        assert_eq!(state.commit(1., 1.), (Some(0.), Some(0.)));
     }
 }

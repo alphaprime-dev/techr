@@ -20,3 +20,53 @@ impl super::FinitePrices<'_> {
         self.efficiency(period, kama_step)
     }
 }
+
+composite_stream!(
+    Kama,
+    use super::super::efficiency::Efficiency;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    { state: Efficiency = Efficiency::default() },
+    |s| {
+        if s.period == 1 {
+            return data.filter(|x| x.is_finite());
+        }
+        s.state.next(data, s.period, super::kama_step)
+    }
+);
+
+#[cfg(test)]
+mod tests {
+    use super::{kama, stream::Kama};
+
+    #[test]
+    fn previews_preserve_kama_through_flat_windows_and_gaps() {
+        let prices = [
+            3.,
+            1.,
+            2.,
+            4.,
+            4.,
+            4.,
+            4.,
+            5.,
+            2.,
+            f64::NAN,
+            3.,
+            4.,
+            2.,
+            8.,
+            9.,
+        ]
+        .map(Some);
+        for period in [0, 1, 2, 3, 4] {
+            let expected = kama(&prices, period);
+            let mut state = Kama::new(period);
+            assert_eq!(state.initialize(&prices[..4]), expected[..4]);
+            for (&price, &value) in prices[4..].iter().zip(&expected[4..]) {
+                state.preview(123.);
+                assert_eq!(state.preview(price), value);
+                assert_eq!(state.commit(price), value);
+            }
+        }
+    }
+}

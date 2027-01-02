@@ -62,6 +62,25 @@ impl super::FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    Coppock,
+    use crate::stream::Rocp;
+    use crate::stream::Wma;
+    (data),
+    (wma_period: usize = 10 => DEFAULT_WMA_PERIOD,
+     roc1_period: usize = 11 => DEFAULT_ROC1_PERIOD,
+     roc2_period: usize = 14 => DEFAULT_ROC2_PERIOD), 1,
+    {
+        first: Rocp = Rocp::new(roc1_period),
+        second: Rocp = Rocp::new(roc2_period),
+        average: Wma = Wma::new(wma_period)
+    },
+    |s| {
+        let pair = s.first.commit(data).zip(s.second.commit(data));
+        s.average.commit(pair.map(|(a,b)| 100. * (a + b)))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

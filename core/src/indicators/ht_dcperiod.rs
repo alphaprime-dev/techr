@@ -30,6 +30,18 @@ impl FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    HtDcperiod, (data), (), 1,
+    { state: super::super::mama::Transforms<f64> = Default::default() },
+    |s| {
+        s.state.update(data, 12, |length, _, row, _| {
+            let row = row?;
+            *length = 0.67_f64.mul_add(*length, 0.33 * row.period);
+            (row.i >= 32).then_some(*length)
+        })
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

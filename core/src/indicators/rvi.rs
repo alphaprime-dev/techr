@@ -145,6 +145,27 @@ mod tests {
     }
 
     #[test]
+    fn stream_preserves_centering_across_rollovers_and_gaps() {
+        let mut prices: Vec<_> = (0..80)
+            .map(|i| Some(100. + ((i * 17) % 23) as f64 * 1e-8))
+            .collect();
+        prices[19] = None; // Missing center on a five-bar block boundary.
+        prices[31] = Some(1e40);
+        prices[43] = None;
+        let expected = rvi(&prices, 3, 5);
+        let mut state = stream::Rvi::new(3, 5);
+        assert_eq!(state.initialize(&prices), expected);
+
+        // Resume one bar before a rollover with a valid directional average.
+        assert_eq!(state.initialize(&prices[..9]), expected[..9]);
+        for i in 9..prices.len() {
+            assert_eq!(state.preview(None), None, "gap preview at {i}");
+            assert_eq!(state.preview(prices[i]), expected[i], "preview at {i}");
+            assert_eq!(state.commit(prices[i]), expected[i], "commit at {i}");
+        }
+    }
+
+    #[test]
     fn one_bar_rvi_tracks_the_current_direction() {
         let x = [1., 2., 1., 1.].map(Some);
         assert_eq!(rvi(&x, 1, 2), [None, Some(100.), Some(0.), Some(50.)]);
@@ -155,3 +176,67 @@ mod tests {
         assert_eq!(rvi(&[Some(2.); 3], 2, 2), [None, None, Some(50.)]);
     }
 }
+
+composite_stream!(
+    Rvi,
+    use super::super::momentum::Average;
+    (close),
+    (period: usize = 14 => DEFAULT_PERIOD,
+     stddev_period: usize = 10 => DEFAULT_STDDEV_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        base: f64 = 0.,
+        block: super::super::rolling::Block<(f64, f64, f64)> = Default::default(),
+        up: Average = Average::new(period),
+        down: Average = Average::new(period),
+    },
+    |s| {
+        if !((1..=100_000).contains(&s.period) && (2..=100_000).contains(&s.stddev_period)) {
+            return None;
+        }
+
+        let close = close.filter(|x| x.is_finite());
+        let prev = std::mem::replace(&mut s.previous, close);
+        let period = s.stddev_period;
+        let rollover = s.block.will_rollover(period);
+        if rollover {
+            s.base = close.unwrap_or_default();
+        }
+        // Keep raw prices for the next reverse scan. The forward prefix
+        // and reverse suffix must both use the batch block's last price.
+        let base = s.base;
+        let row = close.map(|x| {
+            let d = x - base;
+            (x, d, d * d)
+        });
+        let dev = s.block.update(period, row, |(x, sum, squares), (_, a, b)| {
+            if rollover {
+                let d = x - base;
+                (x, a + d, b + d * d)
+            } else {
+                (x, sum + a, squares + b)
+            }
+        }).map(|(_, sum, squares)| {
+            let n = period as f64;
+            ((squares - sum * sum / n) / n).max(0.).sqrt()
+        });
+        let Some(dev) = dev else {
+            s.up = Average::new(s.period);
+            s.down = Average::new(s.period);
+            return None;
+        };
+        let beta = (s.period - 1) as f64 / s.period as f64;
+        let delta = close? - prev?;
+        let u =
+            s.up.update_with_beta(if delta > 0. { dev } else { 0. }, beta);
+        let d = s
+            .down
+            .update_with_beta(if delta < 0. { dev } else { 0. }, beta);
+        let (u, d) = u.zip(d)?;
+        Some(if u + d == 0. {
+            50.
+        } else {
+            100. * (u / (u + d))
+        })
+    }
+);

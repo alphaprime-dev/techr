@@ -1,5 +1,3 @@
-use crate::indicators::adx::adx;
-
 pub fn adxr(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -8,21 +6,103 @@ pub fn adxr(
     adx_period: usize,
     adxr_period: usize,
 ) -> Vec<Option<f64>> {
-    let mut adxr = vec![None; highs.len()];
+    stream::Adxr::new(dmi_period, adx_period, adxr_period).initialize(highs, lows, closes)
+}
 
-    let adx_values = adx(highs, lows, closes, dmi_period, adx_period);
-    let initial_period = dmi_period + adx_period + adxr_period - 2;
+pub mod stream {
+    use super::super::adx::stream::Adx;
+    use crate::indicators::history::History;
 
-    for i in initial_period..adxr.len() {
-        if let (Some(current_adx), Some(past_adx)) =
-            (adx_values[i], adx_values[i - adxr_period + 1])
-        {
-            let adxr_point = (current_adx + past_adx) / 2.0;
-            adxr[i] = Some(adxr_point);
+    #[derive(Clone)]
+    pub struct Adxr {
+        adx: Adx,
+        adxr_period: usize,
+        history: History<Option<f64>>,
+    }
+
+    impl Default for Adxr {
+        fn default() -> Self {
+            Self::new(
+                Self::DEFAULT_DMI_PERIOD,
+                Self::DEFAULT_ADX_PERIOD,
+                Self::DEFAULT_ADXR_PERIOD,
+            )
         }
     }
 
-    adxr
+    impl Adxr {
+        pub const DEFAULT_DMI_PERIOD: usize = 14;
+        pub const DEFAULT_ADX_PERIOD: usize = 14;
+        pub const DEFAULT_ADXR_PERIOD: usize = 14;
+
+        pub fn new(dmi_period: usize, adx_period: usize, adxr_period: usize) -> Self {
+            Self {
+                adx: Adx::new(dmi_period, adx_period),
+                adxr_period,
+                history: History::new(),
+            }
+        }
+
+        pub fn initialize(
+            &mut self,
+            highs: &[Option<f64>],
+            lows: &[Option<f64>],
+            closes: &[Option<f64>],
+        ) -> Vec<Option<f64>> {
+            self.reset();
+            if highs.len() != lows.len() || highs.len() != closes.len() {
+                return vec![None; highs.len()];
+            }
+            (0..highs.len())
+                .map(|i| self.commit(highs[i], lows[i], closes[i]))
+                .collect()
+        }
+
+        pub fn preview(
+            &self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            self.rating(self.adx.preview(high, low, close))
+        }
+
+        pub fn commit(
+            &mut self,
+            high: impl Into<Option<f64>>,
+            low: impl Into<Option<f64>>,
+            close: impl Into<Option<f64>>,
+        ) -> Option<f64> {
+            let high = high.into();
+            let low = low.into();
+            let close = close.into();
+
+            let current = self.adx.commit(high, low, close);
+            let value = self.rating(current);
+            if self.adxr_period > 1 {
+                self.history.push_back(current);
+                if self.history.len() == self.adxr_period {
+                    self.history.pop_front();
+                }
+            }
+            value
+        }
+
+        pub fn reset(&mut self) {
+            self.adx.reset();
+            self.history.clear();
+        }
+
+        fn rating(&self, current: Option<f64>) -> Option<f64> {
+            match self.adxr_period {
+                1 => current,
+                n if n == self.history.len() + 1 => {
+                    Some((current? + self.history.front().copied().flatten()?) / 2.)
+                }
+                _ => None,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +199,22 @@ mod tests {
                 Some(100.0)
             ]
         );
+    }
+
+    #[test]
+    fn previews_preserve_the_lagged_adx_across_gaps() {
+        let prices = [1., 2., 3., 4., 5.].map(Some);
+        let mut state = stream::Adxr::new(2, 2, 3);
+        assert_eq!(state.initialize(&prices, &prices, &prices), vec![None; 5]);
+        assert_eq!(state.preview(6., 6., 6.), Some(100.));
+        assert_eq!(state.commit(None, None, None), None);
+        assert_eq!(state.commit(7., 7., 7.), None);
+        assert_eq!(state.preview(8., 8., 8.), None);
+        assert_eq!(state.commit(8., 8., 8.), None);
+        assert_eq!(state.commit(9., 9., 9.), None);
+        assert_eq!(state.commit(10., 10., 10.), Some(100.));
+        state.reset();
+        assert_eq!(state.commit(11., 11., 11.), None);
     }
 
     #[test]

@@ -40,15 +40,7 @@ pub fn eom_line(
         .iter()
         .zip(lows)
         .zip(volumes)
-        .map(|((&high, &low), &volume)| {
-            let (Some(high), Some(low)) = (high, low) else {
-                previous_midpoint = None;
-                return None;
-            };
-            let midpoint = (high + low) / 2.0;
-            let previous = previous_midpoint.replace(midpoint)?;
-            raw_eom(midpoint - previous, high - low, volume?, scale)
-        });
+        .map(|((&high, &low), &volume)| movement(&mut previous_midpoint, high, low, volume, scale));
     eom_sma(raw_values, volumes, period)
 }
 
@@ -63,56 +55,83 @@ fn eom_sma(
         return result;
     }
 
-    let mut window = vec![0.0; period];
-    let mut sum = 0.0;
-    let mut valid_start = 0;
-    let mut last_nonzero_end = 0;
-    let mut previous = None;
-    let mut same_count = 0;
-    let mut end = 0usize;
-
-    for (i, (value, result)) in values.zip(&mut result).enumerate() {
-        if volumes[i] == Some(0.0) {
-            continue;
-        }
-        end += 1;
-        let slot = (end - 1) % period;
-        let old = std::mem::take(&mut window[slot]);
-        sum = crate::utils::remaining_sum(
-            sum,
-            old,
-            last_nonzero_end <= end.saturating_sub(period),
-            || window.iter().copied(),
-        );
-        window[slot] = value.unwrap_or(0.0);
-        if let Some(value) = value {
-            sum += value;
-            same_count = if Some(value) == previous {
-                same_count + 1
-            } else {
-                1
-            };
-            if value != 0.0 {
-                last_nonzero_end = end;
-            }
-        } else {
-            valid_start = end;
-            same_count = 0;
-        }
-
-        previous = value;
-        if same_count >= period {
-            let value = value.unwrap();
-            sum = value * period as f64;
-            *result = Some(value);
-            continue;
-        }
-        if end - valid_start >= period {
-            *result = Some(sum / period as f64);
+    let mut average = Average::default();
+    for ((value, volume), out) in values.zip(volumes).zip(&mut result) {
+        if *volume != Some(0.) {
+            *out = average.next(value, period);
         }
     }
-
     result
+}
+
+fn movement(
+    previous: &mut Option<f64>,
+    high: Option<f64>,
+    low: Option<f64>,
+    volume: Option<f64>,
+    scale: f64,
+) -> Option<f64> {
+    let (Some(high), Some(low)) = (high, low) else {
+        *previous = None;
+        return None;
+    };
+    let midpoint = (high + low) / 2.;
+    let previous = previous.replace(midpoint)?;
+    raw_eom(midpoint - previous, high - low, volume?, scale)
+}
+
+#[derive(Clone, Default)]
+struct Average {
+    window: crate::indicators::history::History<f64>,
+    sum: f64,
+    run: usize,
+    last_nonzero: usize,
+    previous: Option<f64>,
+    same: usize,
+    end: usize,
+}
+
+impl Average {
+    fn next(&mut self, value: Option<f64>, period: usize) -> Option<f64> {
+        if period == 0 {
+            return None;
+        }
+        let slot = self.end % period;
+        self.end += 1;
+        let old = if self.window.len() == period {
+            self.window.pop_front().unwrap()
+        } else {
+            Default::default()
+        };
+        self.sum = crate::utils::remaining_sum(
+            self.sum,
+            old,
+            self.last_nonzero <= self.end.saturating_sub(period),
+            || self.window.remaining(slot).copied(),
+        );
+        self.window.push_back(value.unwrap_or(0.));
+        let previous = std::mem::replace(&mut self.previous, value);
+        let Some(value) = value else {
+            self.run = 0;
+            self.same = 0;
+            return None;
+        };
+        self.run += 1;
+        self.sum += value;
+        self.same = if previous == Some(value) {
+            self.same + 1
+        } else {
+            1
+        };
+        if value != 0. {
+            self.last_nonzero = self.end;
+        }
+        if self.same >= period {
+            self.sum = value * period as f64;
+            return Some(value);
+        }
+        (self.run >= period).then(|| self.sum / period as f64)
+    }
 }
 
 fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
@@ -123,6 +142,29 @@ fn raw_eom(distance: f64, range: f64, volume: f64, scale: f64) -> Option<f64> {
     let raw = (distance * range * scale) / volume;
     raw.is_finite().then_some(raw)
 }
+
+composite_stream!(
+    Eom,
+    (high, low, volume),
+    (
+        period: usize = 14 => DEFAULT_PERIOD,
+        signal_period: usize = 3 => DEFAULT_SIGNAL_PERIOD,
+        scale: f64 = 10000.0 => DEFAULT_SCALE
+    ), 2,
+    {
+        previous: Option<f64> = None,
+        line: super::Average = super::Average::default(),
+        signal: super::Average = super::Average::default(),
+    },
+    |s| {
+        let raw = super::movement(&mut s.previous, high, low, volume, s.scale);
+        if volume == Some(0.) {
+            return (None, None);
+        }
+        let line = s.line.next(raw, s.period);
+        (line, s.signal.next(line, s.signal_period))
+    }
+);
 
 #[cfg(test)]
 mod tests {

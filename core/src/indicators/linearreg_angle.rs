@@ -27,3 +27,13 @@ fn dense_regression_preserves_recenter_boundaries() {
             .all(|(&a, b)| a.to_bits() == b.unwrap().to_bits()));
     }
 }
+composite_stream!(
+    LinearregAngle,
+    use super::super::linearreg::RollingFit;
+    use crate::Regression;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { fit: RollingFit = RollingFit::default() },
+    |s| {
+        s.fit.update(data, s.period, Regression::Angle)
+    }
+);

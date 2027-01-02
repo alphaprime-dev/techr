@@ -15,6 +15,18 @@ pub fn calc_rocr([x, y]: [f64; 2]) -> f64 {
     }
 }
 
+composite_stream!(
+    Rocr,
+    use crate::indicators::history::History;
+    (data), (period: usize = 10 => DEFAULT_PERIOD), 1,
+    { prices: History<Option<f64>> = History::new() },
+    |s| {
+        let previous = s.prices.lag(data, s.period)??;
+        let now = data?;
+        (now.is_finite() && previous.is_finite()).then(|| super::calc_rocr([now, previous]))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

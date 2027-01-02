@@ -15,19 +15,15 @@ pub fn mfi(
     {
         return vec![None; len];
     }
-    let typical_price_at = |i: usize| Some((highs[i]? + lows[i]? + closes[i]?) / 3.0);
+    let typical_price_at = |i: usize| typical(highs[i], lows[i], closes[i]);
     let mut previous_price = typical_price_at(0);
     let mut flows = Vec::with_capacity(len - 1);
     let mut result = Vec::with_capacity(len);
     for (i, &volume) in volumes.iter().enumerate().skip(1) {
         let current_price = typical_price_at(i);
         let preceding_price = std::mem::replace(&mut previous_price, current_price);
-        if let (Some(prev), Some(price), Some(volume)) = (preceding_price, current_price, volume) {
-            let amount = price * volume;
-            flows.push((
-                if price > prev { amount } else { 0.0 },
-                if price < prev { amount } else { 0.0 },
-            ));
+        if let Some(amounts) = flow(preceding_price, current_price, volume) {
+            flows.push(amounts);
         } else {
             write_money_flows(&flows, period, i, &mut result);
             flows.clear();
@@ -36,6 +32,19 @@ pub fn mfi(
     write_money_flows(&flows, period, len, &mut result);
     result.resize(len, None);
     result
+}
+
+fn typical(high: Option<f64>, low: Option<f64>, close: Option<f64>) -> Option<f64> {
+    Some((high? + low? + close?) / 3.)
+}
+
+fn flow(previous: Option<f64>, current: Option<f64>, volume: Option<f64>) -> Option<(f64, f64)> {
+    let (prev, price) = (previous?, current?);
+    let amount = price * volume?;
+    Some((
+        if price > prev { amount } else { 0. },
+        if price < prev { amount } else { 0. },
+    ))
 }
 
 fn write_money_flows(
@@ -78,6 +87,21 @@ fn flow_index(positive: f64, negative: f64) -> Option<f64> {
     let total = positive + negative;
     (total > 0.0).then(|| (positive / total) * 100.0)
 }
+
+composite_stream!(
+    Mfi,
+    use super::super::rolling::Block;
+    (high, low, close, volume), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { previous: Option<f64> = None, flows: Block<(f64, f64)> = Block::default() },
+    |s| {
+        if s.period <= 1 { return None; }
+        let current = super::typical(high, low, close);
+        let previous = std::mem::replace(&mut s.previous, current);
+        let value = super::flow(previous, current, volume);
+        let (up, down) = s.flows.update(s.period, value, |(u, d), (a,b)| (u+a, d+b))?;
+        super::flow_index(up, down)
+    }
+);
 
 #[cfg(test)]
 mod tests {

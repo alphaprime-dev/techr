@@ -41,21 +41,7 @@ impl FinitePrices<'_> {
                     if i < period {
                         return;
                     }
-                    // The ratio is unchanged by a common scale, even when
-                    // the sum of the two half-window ranges exceeds f64::MAX.
-                    let ranges =
-                        |h: f64, l: f64, ph: f64, pl: f64| (h - l, ph - pl, h.max(ph) - l.min(pl));
-                    let (a, b, r) = ranges(h, l, ph, pl);
-                    let (a, b, r) = if (a + b).is_finite() {
-                        (a, b, r)
-                    } else {
-                        ranges(h * 0.125, l * 0.125, ph * 0.125, pl * 0.125)
-                    };
-                    dst[i - period] = if a > 0. && b > 0. && a + b > r {
-                        (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp()
-                    } else {
-                        1.
-                    };
+                    dst[i - period] = alpha(h, l, ph, pl);
                 },
             );
         };
@@ -85,6 +71,57 @@ impl FinitePrices<'_> {
         Some(([out], period))
     }
 }
+
+fn alpha(h: f64, l: f64, ph: f64, pl: f64) -> f64 {
+    // The ratio is unchanged by a common scale, even when
+    // the sum of the two half-window ranges exceeds f64::MAX.
+    let ranges = |h: f64, l: f64, ph: f64, pl: f64| (h - l, ph - pl, h.max(ph) - l.min(pl));
+    let (a, b, r) = ranges(h, l, ph, pl);
+    let (a, b, r) = if (a + b).is_finite() {
+        (a, b, r)
+    } else {
+        ranges(h * 0.125, l * 0.125, ph * 0.125, pl * 0.125)
+    };
+    if a > 0. && b > 0. && a + b > r {
+        (-4.6 / std::f64::consts::LN_2 * ((a + b) / r).ln()).exp()
+    } else {
+        1.
+    }
+}
+
+composite_stream!(
+    Frama,
+    use super::midpoint;
+    (high, low),
+    (period: usize = 16 => DEFAULT_PERIOD), 1,
+    {
+        window: super::super::rolling::RangeWindow = Default::default(),
+        ranges: super::super::history::History<(f64, f64)> = Default::default(),
+        avg: Option<f64> = None,
+    },
+    |s| {
+        if !s.period.is_multiple_of(2) || !(2..=100000).contains(&s.period) {
+            return None;
+        }
+        let Some((h, l)) = high.zip(low).filter(|(h, l)| h.is_finite() && l.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        let price = midpoint(h, l);
+        let half = s.period / 2;
+        let (h, l) = s.window.update(h, l, half)?;
+        let (ph, pl) = s.ranges.lag((h, l), half)?;
+        let avg = s.avg.replace(price)?;
+        let alpha = super::alpha(h, l, ph, pl);
+        let next = if alpha == 1. {
+            price
+        } else {
+            (1. - alpha).mul_add(avg, alpha * price)
+        };
+        s.avg = Some(next);
+        Some(next)
+    }
+);
 
 #[cfg(test)]
 mod tests {

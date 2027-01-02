@@ -24,11 +24,132 @@ pub fn wma(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
     result
 }
 
+composite_stream!(
+    Wma, batch wma;
+    use crate::indicators::history::History;
+    (data), (period: usize = 30 => DEFAULT_PERIOD), 1,
+    {
+        window: History<f64> = History::new(),
+        width: usize = 0,
+        sum: f64 = 0.,
+        weighted: f64 = 0.,
+        slides: usize = 0,
+        peak: f64 = 0.,
+        integral: bool = true
+    },
+    |s| {
+        if s.period == 0 { return None; }
+        // Only the initial prefix uses a shortened period. A gap never shortens it.
+        s.width = (s.width + 1).min(s.period);
+        let Some(x) = data else {
+            s.window.clear();
+            s.peak = 0.;
+            s.integral = true;
+            s.sum = 0.;
+            s.weighted = 0.;
+            s.slides = 0;
+            return None;
+        };
+        if s.period == 1 { return Some(x); }
+        s.window.push_back(x);
+        s.peak = s.peak.max(x.abs());
+        s.integral &= x.fract() == 0.;
+        s.sum += x;
+        s.weighted += s.window.len() as f64 * x;
+        if s.window.len() < s.width { return None; }
+        let n = s.width as f64;
+        let divisor = (n + 1.) / 2. * n;
+        // Subtracting two averages can expose absolute rounding error even
+        // when each price has tiny relative error. Track the scale since the
+        // last rebuild, including expired prices that affected the sums.
+        let exact = s.integral && s.peak * divisor <= (1_u64 << 52) as f64;
+        let slides = s.slides as f64;
+        // Estimate one rounding per term and the accumulated sum error
+        // carried into each slide. Reserve a tenth of the SDK absolute tolerance.
+        let roundoff = s.peak * f64::EPSILON * (n + slides * (2. + slides / n));
+        // Before the first slide, the running sum is already in batch order.
+        let numerator = if s.period <= 16 || (s.slides != 0 && !exact && roundoff > 1e-9) {
+            s.window.iter().enumerate().fold(0., |sum,(i,v)| sum + *v * (i+1) as f64)
+        } else {
+            s.weighted
+        };
+        let result = numerator / divisor;
+        if s.width == s.period {
+            // Every surviving weight decreases by one as the window advances.
+            let old = s.window.pop_front()?;
+            if s.period <= 16 { return Some(result); }
+            s.weighted -= s.sum;
+            s.sum -= old;
+            s.slides += 1;
+            if s.slides >= s.period.max(256) || crate::utils::needs_rebuild(s.sum, old) || !s.weighted.is_finite() {
+                s.sum = 0.;
+                s.weighted = 0.;
+                s.peak = 0.;
+                s.integral = true;
+                for (i, &v) in s.window.iter().enumerate() {
+                    s.peak = s.peak.max(v.abs());
+                    s.integral &= v.fract() == 0.;
+                    s.sum += v;
+                    s.weighted += (i + 1) as f64 * v;
+                }
+                s.slides = 0;
+            }
+        }
+        Some(result)
+    }
+
+    pub(crate) fn full_window(period: usize) -> Self {
+        Self { width: period, ..Self::new(period) }
+    }
+
+    pub(crate) fn is_provisional(&self) -> bool {
+        self.width < self.period
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils;
     use crate::utils::round_vec;
+
+    #[test]
+    fn opposite_signed_prices_cancel_to_zero_after_a_slide() {
+        let mut prices: Vec<_> = (0..30).map(|i| Some(1e12 + i as f64 * 0.1)).collect();
+        // The last price cancels the preceding 29 weighted terms in batch order.
+        let next = -14_500_000_000_028.518;
+        let mut state = stream::Wma::new(30);
+        state.initialize(&prices);
+        prices.push(Some(next));
+        assert_eq!(wma(&prices, 30)[30], Some(0.));
+        assert_eq!(state.preview(next), Some(0.));
+        assert_eq!(state.commit(next), Some(0.));
+    }
+
+    #[test]
+    fn stream_tracks_latest_average_through_gaps_and_reinitialization() {
+        let data = [
+            Some(0.),
+            Some(2.),
+            Some(3.),
+            None,
+            Some(5.),
+            Some(6.),
+            Some(7.),
+            Some(0.),
+        ];
+        for period in [0, 1, 3, 10] {
+            let mut state = super::stream::Wma::new(period);
+            for (i, &v) in data.iter().enumerate() {
+                let expected = super::wma(&data[..=i], period)[i];
+                state.preview(500.);
+                assert_eq!(state.preview(v), expected);
+                assert_eq!(state.commit(v), expected);
+            }
+            assert_eq!(state.initialize(&data[..6]), super::wma(&data[..6], period));
+            assert_eq!(state.commit(7.), super::wma(&data[..7], period)[6]);
+        }
+    }
 
     #[test]
     fn test_wma() {

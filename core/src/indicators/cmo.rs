@@ -58,3 +58,62 @@ fn compute<T: Default + From<f64> + Copy>(
     }
     out
 }
+
+composite_stream!(
+    Cmo,
+    (value),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        previous: Option<f64> = None,
+        count: usize = 0,
+        up: f64 = 0.,
+        down: f64 = 0.,
+    },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let Some(price) = value.filter(|x| x.is_finite()) else {
+            s.reset();
+            return None;
+        };
+        let delta = price - s.previous.replace(price)?;
+        s.up += delta.max(0.);
+        s.down += (-delta).max(0.);
+        s.count += 1;
+        if s.count < s.period {
+            return None;
+        }
+        let inv = (s.period as f64).recip();
+        let up = s.up * inv;
+        let down = s.down * inv;
+        s.up = up * (s.period as f64 - 1.);
+        s.down = down * (s.period as f64 - 1.);
+        Some(if up + down == 0. {
+            0.
+        } else {
+            100. * ((up - down) / (up + down))
+        })
+    }
+);
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn stream_tracks_changes_across_gaps_and_reinitialization() {
+        let mut data: Vec<_> = (0..100)
+            .map(|i| Some(((i * 13) % 29) as f64 / 5.))
+            .collect();
+        data[48] = None;
+        let expected = super::cmo(&data, 14);
+        let mut state = super::stream::Cmo::default();
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(999.);
+            let point = expected[i];
+            assert_eq!(state.preview(v), point);
+            assert_eq!(state.commit(v), point);
+        }
+        assert_eq!(state.initialize(&data), expected);
+    }
+}

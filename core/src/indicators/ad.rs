@@ -6,31 +6,21 @@ pub fn ad(
     closes: &[Option<f64>],
     volumes: &[Option<f64>],
 ) -> Vec<Option<f64>> {
-    let mut ad = vec![None; highs.len()];
-
-    let len = highs.len();
-
-    if len == 0 || len != lows.len() || len != closes.len() || len != volumes.len() {
-        return ad;
-    }
-
-    let mut ad_point = 0.0;
-    for i in 0..len {
-        let (Some(high), Some(low), Some(close), Some(volume)) =
-            (highs[i], lows[i], closes[i], volumes[i])
-        else {
-            continue;
-        };
-
-        if high == low {
-            continue;
-        }
-        ad_point += calc_clv(high, low, close) * volume;
-        ad[i] = Some(ad_point);
-    }
-
-    ad
+    stream::Ad::new().initialize(highs, lows, closes, volumes)
 }
+
+composite_stream!(
+    Ad, (high, low, close, volume), (), 1,
+    { total: f64 = 0. },
+    |s| {
+        let (high, low, close, volume) = (high?, low?, close?, volume?);
+        if high == low {
+            return None;
+        }
+        s.total += super::calc_clv(high, low, close) * volume;
+        Some(s.total)
+    }
+);
 
 #[cfg(test)]
 mod tests {

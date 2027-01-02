@@ -12,6 +12,14 @@ pub fn percentile_dense(data: &[f64], period: usize, p: f64) -> Option<(Vec<f64>
         .then(|| (quantile(data, period, Some(p)), period - 1))
 }
 
+composite_stream!(
+    Percentile,
+    use super::super::distribution::OrderWindow;
+    (data), (period: usize = 100 => DEFAULT_PERIOD, percentile: f64 = 50.0 => DEFAULT_PERCENTILE), 1,
+    { prices: OrderWindow = OrderWindow::default() },
+    |s| { s.prices.quantile(data, s.period, Some(s.percentile)) }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

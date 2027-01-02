@@ -15,3 +15,14 @@ impl super::FinitePrices<'_> {
         self.independent_efficiency(period, er_step)
     }
 }
+composite_stream!(
+    Er,
+    use super::super::efficiency::Efficiency;
+    (data), (period: usize = 10 => DEFAULT_PERIOD), 1,
+    {
+        state: Efficiency = Efficiency::default(),
+    },
+    |s| {
+        s.state.next(data, s.period, super::er_step)
+    }
+);

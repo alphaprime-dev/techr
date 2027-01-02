@@ -113,3 +113,67 @@ mod tests {
         |x| { macdv(&x, &x, &x, 2, 4, 2).2 }
     );
 }
+
+composite_stream!(
+    Macdv,
+    use super::super::momentum::Average;
+    (high, low, close),
+    (fast_period: usize = 12 => DEFAULT_FAST_PERIOD,
+     slow_period: usize = 26 => DEFAULT_SLOW_PERIOD,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 3,
+    {
+        prev: Option<f64> = None,
+        count: usize = 0,
+        short: Average = Average::new(fast_period.min(slow_period)),
+        long: Average = Average::new(fast_period.max(slow_period)),
+        atr: Average = Average::wilder(fast_period.max(slow_period)),
+        signal: Average = Average::new(signal_period),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None, None);
+        };
+        if !(s.fast_period.min(s.slow_period) >= 2
+            && s.fast_period.max(s.slow_period) <= 100_000
+            && (1..=100_000).contains(&s.signal_period))
+        {
+            return (None, None, None);
+        }
+
+        let Some(prev) = s.prev.replace(close) else {
+            return (None, None, None);
+        };
+        let (fast, slow) = (
+            s.fast_period.min(s.slow_period),
+            s.fast_period.max(s.slow_period),
+        );
+        s.count += 1;
+        let tr = (high - low)
+            .max((high - prev).abs())
+            .max((low - prev).abs());
+        let atr = s.atr.update(tr);
+        let y = s.long.update(close);
+        if s.count <= slow - fast {
+            return (None, None, None);
+        }
+        let x = s.short.update(close);
+        let (Some(x), Some(y), Some(atr)) = (x, y, atr) else {
+            return (None, None, None);
+        };
+        let eps = 1e-14 * x.abs().max(y.abs()) * (slow + 1) as f64;
+        let line = if (x - y).abs() > eps && atr > eps && atr >= f64::MIN_POSITIVE {
+            (x - y) / atr * 100.
+        } else {
+            0.
+        };
+        let Some(signal) = s.signal.update(line) else {
+            return (None, None, None);
+        };
+        (Some(line), Some(signal), Some(line - signal))
+    }
+);

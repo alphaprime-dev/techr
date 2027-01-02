@@ -1,5 +1,3 @@
-use super::atr;
-
 /// ATR as a percentage of close, using Techr's ATR warm-up and gap rules.
 /// A zero close produces zero.
 pub fn natr(
@@ -8,19 +6,23 @@ pub fn natr(
     close: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    if high.len() != low.len() || high.len() != close.len() {
-        return vec![None; high.len()];
-    }
-    atr(high, low, close, period)
-        .into_iter()
-        .zip(close)
-        .map(|(a, c)| {
-            let a = a.filter(|v| v.is_finite())?;
-            let c = c.filter(|v| v.is_finite())?;
-            Some(if c == 0.0 { 0.0 } else { 100.0 * a / c })
-        })
-        .collect()
+    stream::Natr::new(period).initialize(high, low, close)
 }
+
+composite_stream!(
+    Natr,
+    use crate::stream::Atr;
+    (high, low, close),
+    (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        atr: Atr = Atr::new(period),
+    },
+    |s| {
+        let a = s.atr.commit(high, low, close).filter(|x| x.is_finite())?;
+        let c = close.filter(|x| x.is_finite())?;
+        Some(if c == 0. { 0. } else { 100. * a / c })
+    }
+);
 
 #[cfg(test)]
 mod tests {

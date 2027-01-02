@@ -34,6 +34,51 @@ pub fn chop(
     result
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Choppiness {
+    previous: Option<Option<f64>>,
+    window: super::rolling::Block<(f64, f64, f64)>,
+}
+
+impl Choppiness {
+    pub(super) fn next(
+        &mut self,
+        high: Option<f64>,
+        low: Option<f64>,
+        close: Option<f64>,
+        period: usize,
+        include_gap: bool,
+    ) -> Option<(f64, f64, f64)> {
+        let prev = self.previous.replace(close)?;
+        let value = (|| {
+            let h = high.filter(|x| x.is_finite())?;
+            let l = low.filter(|x| x.is_finite())?;
+            let p = prev.filter(|x| x.is_finite())?;
+            close.filter(|x| x.is_finite())?;
+            let top = h.max(p);
+            let bottom = l.min(p);
+            let (high, low) = if include_gap { (top, bottom) } else { (h, l) };
+            Some((high, low, top - bottom))
+        })();
+        self.window.update(period, value, |(h, l, t), (x, y, tr)| {
+            (h.max(x), l.min(y), t + tr)
+        })
+    }
+}
+
+composite_stream!(
+    Chop,
+    (high, low, close), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { state: super::Choppiness = Default::default() },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let (h, l, total) = s.state.next(high, low, close, s.period, false)?;
+        (h > l && total > 0.).then(|| 100. * ((total / (h - l)).ln() / (s.period as f64).ln()))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

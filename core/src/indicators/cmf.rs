@@ -7,64 +7,61 @@ pub fn cmf(
     volumes: &[Option<f64>],
     period: usize,
 ) -> Vec<Option<f64>> {
-    let mut cmf = vec![None; highs.len()];
-    let len = highs.len();
+    stream::Cmf::new(period).initialize(highs, lows, closes, volumes)
+}
 
-    if len != lows.len()
-        || len != closes.len()
-        || len != volumes.len()
-        || len < period
-        || period == 0
+composite_stream!(
+    Cmf,
+    (high, low, close, volume),
+    (period: usize = 20 => DEFAULT_PERIOD), 1,
     {
-        return cmf;
-    }
-
-    let mut window = vec![(0.0, 0.0); period];
-    let mut sum_money_flow = 0.0;
-    let mut sum_volume = 0.0;
-    let mut valid_start = 0;
-    let mut last_nonzero_volume_end = 0;
-
-    let rows = highs.iter().zip(lows).zip(closes).zip(volumes);
-    for (i, ((((high, low), close), volume), result)) in rows.zip(&mut cmf).enumerate() {
-        let slot = i % period;
-        let (old_flow, old_volume) = std::mem::take(&mut window[slot]);
-        let empty = last_nonzero_volume_end <= i.saturating_sub(period - 1);
-        sum_money_flow = crate::utils::remaining_sum(sum_money_flow, old_flow, empty, || {
-            window.iter().map(|x| x.0)
+        window: crate::indicators::history::History<(f64, f64)> = Default::default(),
+        flow: f64 = 0.,
+        volume: f64 = 0.,
+        count: usize = 0,
+        last_nonzero: usize = 0,
+        run: usize = 0,
+    },
+    |s| {
+        if s.period == 0 {
+            return None;
+        }
+        let slot = s.count % s.period;
+        s.count += 1;
+        let (old_flow, old_volume) = if s.window.len() == s.period {
+            s.window.pop_front().unwrap()
+        } else {
+            Default::default()
+        };
+        let empty = s.last_nonzero <= s.count.saturating_sub(s.period);
+        s.flow = crate::utils::remaining_sum(s.flow, old_flow, empty, || {
+            s.window.remaining(slot).map(|v| v.0)
         });
-        sum_volume = crate::utils::remaining_sum(sum_volume, old_volume, empty, || {
-            window.iter().map(|x| x.1)
+        s.volume = crate::utils::remaining_sum(s.volume, old_volume, empty, || {
+            s.window.remaining(slot).map(|v| v.1)
         });
-
-        let (Some(high), Some(low), Some(close), Some(volume)) = (
-            *high,
-            *low,
-            *close,
-            volume.filter(|volume| volume.is_finite()),
-        ) else {
-            valid_start = i + 1;
-            continue;
+        let (Some(high), Some(low), Some(close), Some(volume)) =
+            (high, low, close, volume.filter(|v| v.is_finite()))
+        else {
+            s.window.push_back((0., 0.));
+            s.run = 0;
+            return None;
         };
         let (flow, volume) = if high == low {
-            (0.0, 0.0)
+            (0., 0.)
         } else {
-            (calc_clv(high, low, close) * volume, volume)
+            (super::calc_clv(high, low, close) * volume, volume)
         };
-        window[slot] = (flow, volume);
-        sum_money_flow += flow;
-        sum_volume += volume;
-        if volume != 0.0 {
-            last_nonzero_volume_end = i + 1;
+        s.window.push_back((flow, volume));
+        s.flow += flow;
+        s.volume += volume;
+        if volume != 0. {
+            s.last_nonzero = s.count;
         }
-
-        if i + 1 - valid_start >= period && sum_volume != 0.0 {
-            *result = Some(sum_money_flow / sum_volume);
-        }
+        s.run += 1;
+        (s.run >= s.period && s.volume != 0.).then(|| s.flow / s.volume)
     }
-
-    cmf
-}
+);
 
 #[cfg(test)]
 mod tests {

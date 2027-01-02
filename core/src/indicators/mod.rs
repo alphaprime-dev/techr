@@ -1,3 +1,8 @@
+#[macro_use]
+mod streaming;
+mod history;
+mod rolling;
+
 type Series = Vec<Option<f64>>;
 
 mod ac;
@@ -380,10 +385,216 @@ impl<'a> FinitePrices<'a> {
     }
 }
 
+pub mod stream {
+    pub use super::ac::stream::Ac;
+    pub use super::accbands::stream::Accbands;
+    pub use super::ad::stream::Ad;
+    pub use super::adr::stream::Adr;
+    pub use super::adx::stream::Adx;
+    pub use super::adxr::stream::Adxr;
+    pub use super::alligator::stream::Alligator;
+    pub use super::alma::stream::Alma;
+    pub use super::ao::stream::Ao;
+    pub use super::apo::stream::Apo;
+    pub use super::aroon::stream::Aroon;
+    pub use super::aroonosc::stream::Aroonosc;
+    pub use super::asi::stream::Asi;
+    pub use super::atr::stream::Atr;
+    pub use super::avgdev::stream::Avgdev;
+    pub use super::avgprice::stream::Avgprice;
+    pub use super::bband::stream::Bband;
+    pub use super::bbw::stream::Bbw;
+    pub use super::beta::stream::Beta;
+    pub use super::bop::stream::Bop;
+    pub use super::candles::stream::*;
+    pub use super::cci::stream::Cci;
+    pub use super::ce::stream::Ce;
+    pub use super::cg::stream::Cg;
+    pub use super::chop::stream::Chop;
+    pub use super::choptr::stream::Choptr;
+    pub use super::cksp::stream::Cksp;
+    pub use super::cmf::stream::Cmf;
+    pub use super::cmo::stream::Cmo;
+    pub use super::cmou::stream::Cmou;
+    pub use super::co::stream::Co;
+    pub use super::coppock::stream::Coppock;
+    pub use super::correl::stream::Correl;
+    pub use super::cpr::stream::Cpr;
+    pub use super::crsi::stream::Crsi;
+    pub use super::cti::stream::Cti;
+    pub use super::cv::stream::Cv;
+    pub use super::dema::stream::Dema;
+    pub use super::disparity::stream::Disparity;
+    pub use super::dmi::stream::Dmi;
+    pub use super::dosc::stream::Dosc;
+    pub use super::dpo::stream::Dpo;
+    pub use super::dx::stream::Dx;
+    pub use super::efi::stream::Efi;
+    pub use super::ema::stream::Ema;
+    pub use super::env::stream::Env;
+    pub use super::eom::stream::Eom;
+    pub use super::er::stream::Er;
+    pub use super::erbear::stream::Erbear;
+    pub use super::erbull::stream::Erbull;
+    pub use super::fisher::stream::Fisher;
+    pub use super::fosc::stream::Fosc;
+    pub use super::fractal::stream::Fractal;
+    pub use super::frama::stream::Frama;
+    pub use super::gator::stream::Gator;
+    pub use super::ha::stream::Ha;
+    pub use super::hma::stream::Hma;
+    pub use super::ht_dcperiod::stream::HtDcperiod;
+    pub use super::ht_dcphase::stream::HtDcphase;
+    pub use super::ht_phasor::stream::HtPhasor;
+    pub use super::ht_sine::stream::HtSine;
+    pub use super::ht_trendline::stream::HtTrendline;
+    pub use super::ht_trendmode::stream::HtTrendmode;
+    pub use super::ibs::stream::Ibs;
+    pub use super::ichimoku::stream::Ichimoku;
+    pub use super::imi::stream::Imi;
+    pub use super::kama::stream::Kama;
+    pub use super::kc::stream::Kc;
+    pub use super::kdj::stream::Kdj;
+    pub use super::kst::stream::Kst;
+    pub use super::kstext::stream::Kstext;
+    pub use super::kurtosis::stream::Kurtosis;
+    pub use super::kvo::stream::Kvo;
+    pub use super::linearreg::stream::Linearreg;
+    pub use super::linearreg_angle::stream::LinearregAngle;
+    pub use super::linearreg_intercept::stream::LinearregIntercept;
+    pub use super::linearreg_slope::stream::LinearregSlope;
+    pub use super::ma::stream::Ma;
+    pub use super::macd::stream::Macd;
+    pub use super::macdext::stream::Macdext;
+    pub use super::macdfix::stream::Macdfix;
+    pub use super::macdv::stream::Macdv;
+    pub use super::mama::stream::Mama;
+    pub use super::marketfi::stream::Marketfi;
+    pub use super::massi::stream::Massi;
+    pub use super::mavp::stream::Mavp;
+    pub use super::mcgd::stream::Mcgd;
+    pub use super::median::stream::Median;
+    pub use super::medprice::stream::Medprice;
+    pub use super::mfi::stream::Mfi;
+    pub use super::midpoint::stream::Midpoint;
+    pub use super::midprice::stream::Midprice;
+    pub use super::minus_dm::stream::MinusDm;
+    pub use super::mom::stream::Mom;
+    pub use super::natr::stream::Natr;
+    pub use super::nvi::stream::Nvi;
+    pub use super::obv::stream::Obv;
+    pub use super::pchan::stream::Pchan;
+    pub use super::percentb::stream::Percentb;
+    pub use super::percentile::stream::Percentile;
+    pub use super::percentrank::stream::Percentrank;
+    pub use super::plus_dm::stream::PlusDm;
+    pub use super::ppo::stream::Ppo;
+    pub use super::psar::stream::Psar;
+    pub use super::psl::stream::Psl;
+    pub use super::pso::stream::Pso;
+    pub use super::pvi::stream::Pvi;
+    pub use super::pvo::stream::Pvo;
+    pub use super::pvt::stream::Pvt;
+    pub use super::qstick::stream::Qstick;
+    pub use super::rma::stream::Rma;
+    pub use super::roc::stream::Roc;
+    pub use super::rocp::stream::Rocp;
+    pub use super::rocr::stream::Rocr;
+    pub use super::rocr100::stream::Rocr100;
+    pub use super::rogerssatchell::stream::Rogerssatchell;
+    pub use super::rsi::stream::Rsi;
+    pub use super::rvi::stream::Rvi;
+    pub use super::rvir::stream::Rvir;
+    pub use super::rvol::stream::Rvol;
+    pub use super::sarext::stream::Sarext;
+    pub use super::sharpe::stream::Sharpe;
+    pub use super::si::stream::Si;
+    pub use super::skew::stream::Skew;
+    pub use super::sma::stream::Sma;
+    pub use super::smi::stream::Smi;
+    pub use super::sonar::stream::Sonar;
+    pub use super::sortino::stream::Sortino;
+    pub use super::sqzmom::stream::Sqzmom;
+    pub use super::ssf::stream::Ssf;
+    pub use super::stc::stream::Stc;
+    pub use super::stddev::stream::Stddev;
+    pub use super::stochf::stream::Stochf;
+    pub use super::stochrsi::stream::Stochrsi;
+    pub use super::stochs::stream::Stochs;
+    pub use super::supertrend::stream::Supertrend;
+    pub use super::swak_2php::stream::Swak2php;
+    pub use super::swak_bp::stream::SwakBp;
+    pub use super::swak_butter::stream::SwakButter;
+    pub use super::swak_gauss::stream::SwakGauss;
+    pub use super::swak_hp::stream::SwakHp;
+    pub use super::t3::stream::T3;
+    pub use super::tema::stream::Tema;
+    pub use super::trange::stream::Trange;
+    pub use super::trima::stream::Trima;
+    pub use super::trix::stream::Trix;
+    pub use super::tsf::stream::Tsf;
+    pub use super::tsi::stream::Tsi;
+    pub use super::typprice::stream::Typprice;
+    pub use super::ulcer::stream::Ulcer;
+    pub use super::ulcer_roll::stream::UlcerRoll;
+    pub use super::ultosc::stream::Ultosc;
+    pub use super::var::stream::Var;
+    pub use super::vhf::stream::Vhf;
+    pub use super::vidya::stream::Vidya;
+    pub use super::vortex::stream::Vortex;
+    pub use super::vr::stream::Vr;
+    pub use super::vwap::stream::Vwap;
+    pub use super::vwma::stream::Vwma;
+    pub use super::wad::stream::Wad;
+    pub use super::wavetrend::stream::Wavetrend;
+    pub use super::wclprice::stream::Wclprice;
+    pub use super::willr::stream::Willr;
+    pub use super::wma::stream::Wma;
+    pub use super::zigzag::stream::Zigzag;
+    pub use super::zlema::stream::Zlema;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutils::{assert_indicator, load_data_nullable, load_expected};
+
+    #[test]
+    fn volume_streams_resume_from_history_across_price_and_volume_gaps() {
+        const HISTORY: usize = 30;
+        for symbol in ["TSLA", "005930"] {
+            let path = format!("../data/{symbol}.json");
+            let [h, l, mut c, mut v] =
+                ["h", "l", "c", "v"].map(|key| load_data_nullable(&path, key));
+            c[35] = None;
+            v[53] = None;
+
+            macro_rules! check {
+                ($state:expr, $expected:expr, $($column:ident),+) => {{
+                    let mut state = $state;
+                    state.initialize($(&$column[..HISTORY]),+);
+                    for (i, point) in $expected.into_iter().enumerate().skip(HISTORY) {
+                        assert_eq!(state.preview($($column[i]),+), point, "{symbol} preview at {i}");
+                        assert_eq!(state.commit($($column[i]),+), point, "{symbol} commit at {i}");
+                    }
+                }};
+            }
+
+            check!(stream::Ad::new(), ad(&h, &l, &c, &v), h, l, c, v);
+            check!(stream::Cmf::new(2), cmf(&h, &l, &c, &v, 2), h, l, c, v);
+            check!(stream::Co::new(2, 3), co(&h, &l, &c, &v, 2, 3), h, l, c, v);
+            check!(stream::Mfi::new(2), mfi(&h, &l, &c, &v, 2), h, l, c, v);
+            check!(stream::Efi::new(2), efi(&c, &v, 2), c, v);
+            let (line, signal) = eom(&h, &l, &v, 2, 2, 10000.);
+            check!(
+                stream::Eom::new(2, 2, 10000.),
+                line.into_iter().zip(signal),
+                h,
+                l,
+                v
+            );
+        }
+    }
 
     #[test]
     fn indicators_match_expected_daily_values() {

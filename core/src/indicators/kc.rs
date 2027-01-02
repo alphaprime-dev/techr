@@ -91,6 +91,35 @@ fn band(middle: &[Option<f64>], ranges: &[Option<f64>], factor: f64) -> Vec<Opti
         .collect()
 }
 
+composite_stream!(
+    Kc,
+    use crate::stream::Ema;
+    use crate::stream::Atr;
+    (high, low, close),
+    (period: usize = 20 => DEFAULT_PERIOD, multiplier: f64 = 2.0 => DEFAULT_MULTIPLIER),
+    3,
+    {
+        ema: Ema = Ema::new(period),
+        atr: Atr = Atr::new(period),
+    },
+    |s| {
+        if !s.multiplier.is_finite() || s.multiplier < 0.0 {
+            return Default::default();
+        }
+        let mid = s.ema.commit(
+            high.zip(low)
+                .zip(close)
+                .map(|((h, l), c)| h / 3. + l / 3. + c / 3.),
+        );
+        let band = mid.zip(s.atr.commit(high, low, close));
+        (
+            band.map(|(m, a)| m + s.multiplier * a),
+            mid,
+            band.map(|(m, a)| m - s.multiplier * a),
+        )
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

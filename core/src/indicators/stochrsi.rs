@@ -51,6 +51,35 @@ pub fn stochrsi_percent_k(
     percent_k
 }
 
+composite_stream!(
+    Stochrsi,
+    use super::super::rolling::RangeWindow;
+    use super::super::rolling::StrictMean;
+    use crate::stream::Rsi;
+    (closes),
+    (period_rsi: usize = 14 => DEFAULT_PERIOD_RSI, period_k: usize = 5 => DEFAULT_PERIOD_K, period_d: usize = 3 => DEFAULT_PERIOD_D),
+    2,
+    {
+        rsi: Rsi = Rsi::new(period_rsi,1),
+        window: RangeWindow = RangeWindow::default(),
+        mean: StrictMean = StrictMean::default(),
+    },
+    |s| {
+        if s.period_k <= 1 || s.period_rsi <= 1 {
+            return (None, None);
+        }
+        let v = s.rsi.commit(closes).0;
+        let k = (|| {
+            let (hi, lo) = s.window.range(v, v, s.period_k)?;
+            if hi - lo <= super::FLAT_RANGE_RELATIVE_TOLERANCE * (hi.abs() + lo.abs()) {
+                return None;
+            }
+            Some((v? - lo) / (hi - lo) * 100.)
+        })();
+        (k, s.mean.update(k, s.period_d))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,6 +17,19 @@ impl super::FinitePrices<'_> {
     }
 }
 
+composite_stream!(
+    MinusDm,
+    use super::super::directional::Movement;
+    (high, low), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { movement: Movement = Movement::new(period) },
+    |s| {
+        let bar = high
+            .zip(low)
+            .filter(|(h, l)| h.is_finite() && l.is_finite());
+        s.movement.step(bar, false, |_, m| m)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

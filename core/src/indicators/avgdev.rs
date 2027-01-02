@@ -32,6 +32,30 @@ fn mean_deviation<T: Samples>(data: &[T], period: usize) -> Vec<T> {
     })
 }
 
+composite_stream!(
+    Avgdev,
+    use super::super::distribution::OrderWindow;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        prices: OrderWindow = OrderWindow::default(),
+        flat: Option<(f64, f64)> = None,
+    },
+    |s| {
+        let period = s.period;
+        let (_, dev) = s.prices.deviation(data, period, |price| {
+            // Reuse the batch rounding residual while the window stays flat.
+            if let Some((cached, dev)) = s.flat {
+                if cached == price { return Some((price, dev)); }
+            }
+            let mean = (0..period).map(|_| price).sum::<f64>() / period as f64;
+            let dev = (0..period).map(|_| (price - mean).abs()).sum();
+            s.flat = Some((price, dev));
+            Some((price, dev))
+        })?;
+        Some(dev / period as f64)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

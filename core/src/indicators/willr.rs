@@ -34,6 +34,21 @@ pub fn willr(
     result
 }
 
+composite_stream!(
+    Willr,
+    use super::super::rolling::RangeWindow;
+    (highs, lows, closes), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    { window: RangeWindow = RangeWindow::default() },
+    |s| {
+        if s.period <= 1 {
+            return None;
+        }
+        let (h, l) = s.window.range(highs, lows, s.period)?;
+        let close = closes?;
+        (h != l).then(|| (h - close) / (h - l) * -100.)
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

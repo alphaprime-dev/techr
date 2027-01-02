@@ -1,4 +1,7 @@
-use super::{study::Line, swak::filter};
+use super::{
+    study::Line,
+    swak::{filter, Filter},
+};
 use crate::utils::WindowValue;
 use std::f64::consts::{PI, TAU};
 
@@ -8,19 +11,32 @@ pub fn swak_bp(data: &[Option<f64>], period: usize, delta: f64) -> Line {
 }
 
 fn filter_bp<T: WindowValue>(data: &[T], period: usize, delta: f64) -> Vec<T> {
+    filter(data, band_pass(period, delta), input)
+}
+
+fn band_pass(period: usize, delta: f64) -> Option<Filter> {
     if !(5..=2000).contains(&period) || !(0.05..=0.5).contains(&delta) {
-        return vec![T::default(); data.len()];
+        return None;
     }
     let (s, c) = (4. * PI * delta / period as f64).sin_cos();
     let a = (1. - s) / c;
-    filter(
-        data,
+    Some(Filter::new(
         false,
         (TAU / period as f64).cos() * (1. + a),
         -a,
-        |v, _, b| (1. - a) / 2. * (v - b),
-    )
+        a,
+    ))
 }
+
+fn input(a: f64, v: f64, _: f64, q: f64) -> f64 {
+    (1. - a) / 2. * (v - q)
+}
+
+composite_stream!(
+    SwakBp, (data), (period: usize = 20 => DEFAULT_PERIOD, delta: f64 = 0.1 => DEFAULT_DELTA), 1,
+    { filter: Option<super::Filter> = super::band_pass(period, delta) },
+    |s| { s.filter.as_mut()?.update(data, super::input) }
+);
 
 impl super::FinitePrices<'_> {
     /// Compute [`swak_bp`] on a gap-free price series.

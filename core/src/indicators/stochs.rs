@@ -95,6 +95,27 @@ pub fn stochs(
     (percent_k, percent_d)
 }
 
+composite_stream!(
+    Stochs,
+    use super::super::rolling::RangeWindow;
+    use super::super::stochf::fast_k;
+    use super::super::rolling::StrictMean;
+    (highs, lows, closes),
+    (fastk_period: usize = 5 => DEFAULT_FASTK_PERIOD,
+     slowk_period: usize = 3 => DEFAULT_SLOWK_PERIOD,
+     slowd_period: usize = 3 => DEFAULT_SLOWD_PERIOD), 2,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        k: StrictMean = StrictMean::default(),
+        d: StrictMean = StrictMean::default(),
+    },
+    |s| {
+        let raw = fast_k(&mut s.window, highs, lows, closes, s.fastk_period);
+        let k = s.k.update(raw, s.slowk_period);
+        (k, s.d.update(k, s.slowd_period))
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

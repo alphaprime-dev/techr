@@ -32,16 +32,19 @@ pub fn ulcer(data: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
                 }
             }
             for (slot, w) in out[full..].iter_mut().zip(x[full..].windows(period)) {
-                let mut peak = w[0];
-                let mut sum = 0.0;
-                for &v in &w[1..] {
-                    peak = peak.max(v);
-                    sum += drawdown_squared(v, peak);
-                }
-                *slot = Some((sum / period as f64).sqrt());
+                *slot = Some(from_peak(w[0], w[1..].iter().copied(), period));
             }
         });
     })
+}
+
+fn from_peak(mut peak: f64, prices: impl Iterator<Item = f64>, period: usize) -> f64 {
+    let mut sum = 0.;
+    for price in prices {
+        peak = peak.max(price);
+        sum += drawdown_squared(price, peak);
+    }
+    (sum / period as f64).sqrt()
 }
 
 pub(super) fn drawdown_squared(price: f64, peak: f64) -> f64 {
@@ -51,6 +54,32 @@ pub(super) fn drawdown_squared(price: f64, peak: f64) -> f64 {
         (100.0 * (price - peak) / peak).powi(2)
     }
 }
+
+composite_stream!(
+    Ulcer,
+    use super::super::history::History;
+    (data), (period: usize = 14 => DEFAULT_PERIOD), 1,
+    {
+        prices: History<f64> = History::default(),
+    },
+    |s| {
+        if s.period < 2 {
+            return None;
+        }
+        let Some(price) = data.filter(|v| v.is_finite()) else {
+            s.prices.clear();
+            return None;
+        };
+        s.prices.push_back(price);
+        if s.prices.len() != s.period {
+            return None;
+        }
+        // The peak restarts at the first bar of each window. Only the newest
+        // window is needed, even after its old peak has expired.
+        let first = s.prices.pop_front()?;
+        Some(super::from_peak(first, s.prices.iter().copied(), s.period))
+    }
+);
 
 #[cfg(test)]
 mod tests {

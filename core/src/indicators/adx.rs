@@ -1,5 +1,3 @@
-use crate::indicators::dmi::dmi;
-
 pub fn adx(
     highs: &[Option<f64>],
     lows: &[Option<f64>],
@@ -7,51 +5,49 @@ pub fn adx(
     dmi_period: usize,
     adx_period: usize,
 ) -> Vec<Option<f64>> {
-    let (plus_di, minus_di) = dmi(highs, lows, closes, dmi_period);
-    let mut adx = vec![None; plus_di.len()];
-    let mut dx_sum = 0.0;
-    let mut seeded = 0usize;
-    let mut adx_point = None;
+    stream::Adx::new(dmi_period, adx_period).initialize(highs, lows, closes)
+}
 
-    if adx_period == 0 || dmi_period <= 1 {
-        return adx;
-    }
-
-    for i in 0..plus_di.len() {
-        let Some(dx) = (match (plus_di[i], minus_di[i]) {
-            (Some(plus), Some(minus)) if plus + minus != 0.0 => {
-                Some((plus - minus).abs() / (plus + minus) * 100.0)
+composite_stream!(
+    Adx,
+    use crate::stream::Dmi;
+    (high, low, close),
+    (
+        dmi_period: usize = 14 => DEFAULT_DMI_PERIOD,
+        adx_period: usize = 14 => DEFAULT_ADX_PERIOD
+    ), 1,
+    {
+        dmi: Dmi = Dmi::new(dmi_period),
+        count: usize = 0,
+        sum: f64 = 0.,
+        average: Option<f64> = None,
+    },
+    |s| {
+        if s.adx_period == 0 || s.dmi_period <= 1 {
+            return None;
+        }
+        let (plus, minus) = s.dmi.commit(high, low, close);
+        let Some((p, m)) = plus.zip(minus).filter(|(p, m)| p + m != 0.) else {
+            if s.average.is_none() && (high.is_none() || low.is_none() || close.is_none()) {
+                s.count = 0;
+                s.sum = 0.;
             }
-            _ => None,
-        }) else {
-            if adx_point.is_none()
-                && (highs.get(i).is_some_and(Option::is_none)
-                    || lows.get(i).is_some_and(Option::is_none)
-                    || closes.get(i).is_some_and(Option::is_none))
-            {
-                dx_sum = 0.0;
-                seeded = 0;
-            }
-            continue;
+            return None;
         };
-
-        if let Some(current_adx) = adx_point {
-            let next_adx = (current_adx * (adx_period - 1) as f64 + dx) / adx_period as f64;
-            adx_point = Some(next_adx);
-            adx[i] = Some(next_adx);
+        let dx = (p - m).abs() / (p + m) * 100.;
+        if let Some(avg) = s.average {
+            s.average =
+                Some((avg * (s.adx_period - 1) as f64 + dx) / s.adx_period as f64);
         } else {
-            dx_sum += dx;
-            seeded += 1;
-            if seeded == adx_period {
-                let initial_adx = dx_sum / adx_period as f64;
-                adx_point = Some(initial_adx);
-                adx[i] = Some(initial_adx);
+            s.sum += dx;
+            s.count += 1;
+            if s.count == s.adx_period {
+                s.average = Some(s.sum / s.adx_period as f64);
             }
         }
+        s.average
     }
-
-    adx
-}
+);
 
 #[cfg(test)]
 mod tests {

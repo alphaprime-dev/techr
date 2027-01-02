@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "core",
-    "polars"
+    "polars",
+    "wasm"
 ]
 default-members = ["core"]
 resolver = "2"
@@ -10,3 +11,7 @@ resolver = "2"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# wasm-bindgen reads target_features before stripping the final module.
+[profile.release.package.techr-wasm]
+strip = false

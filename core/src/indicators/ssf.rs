@@ -35,13 +35,7 @@ fn compute<O: From<f64> + Default + Clone>(
     if period == 0 || period > data.len() {
         return out;
     }
-    // Use truncated pi for decay and degrees for the phase.
-    #[allow(clippy::approx_constant)]
-    let decay = (-1.414 * 3.14159 / period as f64).exp();
-    let phase = (1.414 * 180.0 / period as f64).to_radians();
-    let b = 2.0 * decay * phase.cos();
-    let c = -decay * decay;
-    let a = (1.0 - b - c) * 0.5;
+    let (a, b, c) = coefficients(period);
     let warmup = period.max(4);
     let mut rows = data.zip(&mut out);
     'run: loop {
@@ -81,5 +75,70 @@ fn compute<O: From<f64> + Default + Clone>(
                 *row = O::from(value);
             }
         }
+    }
+}
+
+fn coefficients(period: usize) -> (f64, f64, f64) {
+    // TA-Lib uses a truncated pi for decay and degrees for the phase.
+    #[allow(clippy::approx_constant)]
+    let decay = (-1.414 * 3.14159 / period as f64).exp();
+    let phase = (1.414 * 180.0 / period as f64).to_radians();
+    let b = 2.0 * decay * phase.cos();
+    let c = -decay * decay;
+    let a = (1.0 - b - c) * 0.5;
+    (a, b, c)
+}
+
+composite_stream!(
+    Ssf,
+    (value),
+    (period: usize = 10 => DEFAULT_PERIOD), 1,
+    {
+        coefficients: (f64, f64, f64) = super::coefficients(period.max(1)),
+        count: usize = 0,
+        older: f64 = 0.,
+        prev: f64 = 0.,
+        last: f64 = 0.,
+    },
+    |s| {
+        let Some(price) = value.filter(|v| v.is_finite()) else {
+            s.count = 0;
+            return None;
+        };
+        if s.period <= 1 {
+            return (s.period == 1).then_some(price);
+        }
+        s.count += 1;
+        let current = if s.count <= 3 {
+            price
+        } else {
+            let (a, b, c) = s.coefficients;
+            b.mul_add(s.prev, c.mul_add(s.older, a * (price + s.last)))
+        };
+        s.older = s.prev;
+        s.prev = current;
+        s.last = price;
+        (s.count >= s.period.max(4)).then_some(current)
+    }
+);
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn stream_tracks_changes_across_gaps_and_reinitialization() {
+        let mut data: Vec<_> = (0..100)
+            .map(|i| Some(((i * 13) % 29) as f64 / 5.))
+            .collect();
+        data[48] = None;
+        let expected = super::ssf(&data, 10);
+        let mut state = super::stream::Ssf::default();
+        for (i, &v) in data.iter().enumerate() {
+            state.preview(999.);
+            let point = expected[i];
+            assert_eq!(state.preview(v), point);
+            assert_eq!(state.commit(v), point);
+        }
+        assert_eq!(state.initialize(&data), expected);
     }
 }

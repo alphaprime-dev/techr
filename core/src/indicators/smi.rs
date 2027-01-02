@@ -120,3 +120,60 @@ mod tests {
         |x| smi(&x, &x, &x, 3, 2, 2, 2).0
     );
 }
+
+composite_stream!(
+    Smi,
+    use super::super::rolling::RangeWindow;
+    use super::super::momentum::Average;
+    (high, low, close),
+    (period: usize = 13 => DEFAULT_PERIOD,
+     fast_period: usize = 2 => DEFAULT_FAST_PERIOD,
+     slow_period: usize = 25 => DEFAULT_SLOW_PERIOD,
+     signal_period: usize = 9 => DEFAULT_SIGNAL_PERIOD), 2,
+    {
+        window: RangeWindow = RangeWindow::default(),
+        num: Average = Average::new(slow_period),
+        den: Average = Average::new(slow_period),
+        num_fast: Average = Average::new(fast_period),
+        den_fast: Average = Average::new(fast_period),
+        signal: Average = Average::new(signal_period),
+    },
+    |s| {
+        let (Some(high), Some(low), Some(close)) = (
+            high.filter(|x| x.is_finite()),
+            low.filter(|x| x.is_finite()),
+            close.filter(|x| x.is_finite()),
+        ) else {
+            s.reset();
+            return (None, None);
+        };
+        if !([s.period, s.fast_period, s.slow_period, s.signal_period]
+            .iter()
+            .all(|n| (2..=100_000).contains(n)))
+        {
+            return (None, None);
+        }
+
+        let Some((hi, lo)) = s.window.update(high, low, s.period) else {
+            return (None, None);
+        };
+        let num = s
+            .num
+            .update(close - 0.5 * (hi + lo))
+            .and_then(|v| s.num_fast.update(v));
+        let den = s.den.update(hi - lo).and_then(|v| s.den_fast.update(v));
+        let Some((x, y)) = num.zip(den) else {
+            return (None, None);
+        };
+        let half = 0.5 * y;
+        let value = if half >= f64::MIN_POSITIVE {
+            100. * x / half
+        } else {
+            0.
+        };
+        let Some(signal) = s.signal.update(value) else {
+            return (None, None);
+        };
+        (Some(value), Some(signal))
+    }
+);
