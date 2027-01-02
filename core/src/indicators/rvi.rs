@@ -186,7 +186,6 @@ composite_stream!(
     {
         previous: Option<f64> = None,
         base: f64 = 0.,
-        position: usize = 0,
         block: super::super::rolling::Block<(f64, f64, f64)> = Default::default(),
         up: Average = Average::new(period),
         down: Average = Average::new(period),
@@ -199,8 +198,7 @@ composite_stream!(
         let close = close.filter(|x| x.is_finite());
         let prev = std::mem::replace(&mut s.previous, close);
         let period = s.stddev_period;
-        s.position = (s.position + 1) % period;
-        let rollover = s.position == 0;
+        let rollover = s.block.will_rollover(period);
         if rollover {
             s.base = close.unwrap_or_default();
         }

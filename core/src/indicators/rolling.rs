@@ -12,6 +12,11 @@ pub(super) struct Block<T> {
 }
 
 impl<T: Copy> Block<T> {
+    /// Whether the next row completes this block, even if its value is missing.
+    pub(super) fn will_rollover(&self, period: usize) -> bool {
+        self.rows.len() + 1 == period
+    }
+
     pub(super) fn update(
         &mut self,
         period: usize,
@@ -24,8 +29,9 @@ impl<T: Copy> Block<T> {
         if period == 1 {
             return value;
         }
+        let rollover = self.will_rollover(period);
         self.rows.push_back(value);
-        if self.rows.len() == period {
+        if rollover {
             // A preview still shares the old block. No suffix survives the rollover.
             if Arc::strong_count(&self.suffixes) > 1 {
                 self.suffixes = Arc::new(Vec::with_capacity(period - 1));
