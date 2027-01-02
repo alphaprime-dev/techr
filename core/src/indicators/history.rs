@@ -136,3 +136,24 @@ impl<T: Copy> History<T> {
         Some(self.bars[self.end])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::History;
+
+    #[test]
+    fn remaining_restores_ring_order_with_a_pending_preview() {
+        let mut history = History::new();
+        for price in [30, 40, 50, 60] {
+            history.push_back(price);
+        }
+        // After slot 2 expires, slots 3, 4, 0, 1 remain in time order.
+        assert!(history.remaining(2).copied().eq([50, 60, 30, 40]));
+
+        let mut preview = history.clone();
+        preview.push_back(70);
+        assert_eq!(preview.pop_front(), Some(30));
+        assert!(preview.remaining(3).copied().eq([50, 60, 70, 40]));
+        assert!(history.remaining(2).copied().eq([50, 60, 30, 40]));
+    }
+}

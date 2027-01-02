@@ -145,6 +145,27 @@ mod tests {
     }
 
     #[test]
+    fn stream_preserves_centering_across_rollovers_and_gaps() {
+        let mut prices: Vec<_> = (0..80)
+            .map(|i| Some(100. + ((i * 17) % 23) as f64 * 1e-8))
+            .collect();
+        prices[19] = None; // Missing center on a five-bar block boundary.
+        prices[31] = Some(1e40);
+        prices[43] = None;
+        let expected = rvi(&prices, 3, 5);
+        let mut state = stream::Rvi::new(3, 5);
+        assert_eq!(state.initialize(&prices), expected);
+
+        // Resume one bar before a rollover with a valid directional average.
+        assert_eq!(state.initialize(&prices[..9]), expected[..9]);
+        for i in 9..prices.len() {
+            assert_eq!(state.preview(None), None, "gap preview at {i}");
+            assert_eq!(state.preview(prices[i]), expected[i], "preview at {i}");
+            assert_eq!(state.commit(prices[i]), expected[i], "commit at {i}");
+        }
+    }
+
+    #[test]
     fn one_bar_rvi_tracks_the_current_direction() {
         let x = [1., 2., 1., 1.].map(Some);
         assert_eq!(rvi(&x, 1, 2), [None, Some(100.), Some(0.), Some(50.)]);
