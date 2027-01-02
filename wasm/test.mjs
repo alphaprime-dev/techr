@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads'
 import * as api from './dist/index.js'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const camel = key => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
+const camel = key => key.replace(/_([a-z0-9])/g, (_, letter) => letter.toUpperCase())
 const catalog = read('./indicators.txt').trim().split(/\r?\n/)
 const batchNames = { var: 'variance' }
 const index = { open: 1, high: 2, low: 3, close: 4, volume: 5, tradingValue: 6, first: 4, second: 1 }
@@ -23,6 +23,7 @@ function fixture(symbol) {
 const tsla = fixture('TSLA')
 const gapped = fixture('005930')
 for (const column of Object.values(gapped)) {
+  column[0] = NaN
   column[1] = NaN
   column[180] = Infinity
   column[181] = -Infinity
@@ -71,10 +72,12 @@ for (const entry of catalog) {
         initialized[j].forEach((value, i) => checkValue(value, expected[j][i], `${field} initialized row ${i}`))
       }
       state.reset()
+      const gap = inputs(keys, () => NaN)
       for (let i = 0; i < n; i++) {
         // Short-history seeds and displaced lines depend on the available prefix.
         const latest = columns(fields, batch(history(i + 1))).map(newest)
         const bar = point(i)
+        state.preview(gap)
         const preview = columns(fields, state.preview(bar))
         const committed = columns(fields, state.commit(bar))
         for (const [j, field] of fields.entries()) {

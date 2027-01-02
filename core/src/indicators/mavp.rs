@@ -191,11 +191,19 @@ composite_stream!(
                         s.active.remove(0);
                     }
                     let mut average = Smoother::new(kind, p);
-                    for &v in s.prices.range(offset(p)..i) {
+                    let retained_start = i - s.prices.len();
+                    let start = offset(p).saturating_sub(retained_start);
+                    for &v in s.prices.range(start..s.prices.len()) {
                         average.update(Some(v));
                     }
                     s.active.push((p, average));
                 }
+            }
+            // Finite windows need at most the longest lookback before this bar.
+            // Recursive smoothers need the full run to seed an uncached period.
+            if (sma || matches!(kind, MaType::Wma | MaType::Trima | MaType::Alma | MaType::Hma))
+                && s.prices.len() == first {
+                s.prices.pop_front();
             }
             s.prices.push_back(price);
             for (p, average) in &mut s.active {
@@ -258,6 +266,31 @@ mod tests {
                 mavp(&prices, &periods, 1, 129, kind),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn finite_windows_resume_after_wide_period_eviction() {
+        let prices: Vec<_> = (0..600).map(|i| Some(100.1 + (i % 31) as f64)).collect();
+        let periods: Vec<_> = (0..600).map(|i| Some((2 + i % 128) as f64)).collect();
+        for kind in [
+            MaType::Sma,
+            MaType::Wma,
+            MaType::Trima,
+            MaType::Alma,
+            MaType::Hma,
+        ] {
+            let expected = mavp(&prices, &periods, 2, 130, kind);
+            let mut state = stream::Mavp::new(2, 130, kind);
+            state.initialize(&prices[..300], &periods[..300]);
+            for i in 300..600 {
+                let value = state.preview(prices[i], periods[i]);
+                assert_eq!(value, state.commit(prices[i], periods[i]));
+                assert!(
+                    (value.unwrap() - expected[i].unwrap()).abs() < 1e-8,
+                    "{kind:?} row {i}"
+                );
+            }
         }
     }
 

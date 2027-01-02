@@ -163,7 +163,10 @@ composite_stream!(
     (period: usize = 14 => DEFAULT_PERIOD,
      stddev_period: usize = 10 => DEFAULT_STDDEV_PERIOD), 1,
     {
-        prices: Series = vec![],
+        previous: Option<f64> = None,
+        base: f64 = 0.,
+        position: usize = 0,
+        block: super::super::statistics::Block<(f64, f64, f64)> = Default::default(),
         up: Average = Average::new(period),
         down: Average = Average::new(period),
     },
@@ -172,17 +175,32 @@ composite_stream!(
             return None;
         }
 
-        s.prices.push(close);
-        if s.prices.len() < s.stddev_period {
-            return None;
+        let close = close.filter(|x| x.is_finite());
+        let prev = std::mem::replace(&mut s.previous, close);
+        let period = s.stddev_period;
+        s.position = (s.position + 1) % period;
+        let rollover = s.position == 0;
+        if rollover {
+            s.base = close.unwrap_or_default();
         }
-        let prev = s.prices[s.prices.len() - 2];
-        let dev = super::rvi_deviations(&s.prices, s.stddev_period)
-            .pop()
-            .flatten();
-        if s.prices.len() + 1 == 2 * s.stddev_period {
-            s.prices.drain(..s.stddev_period);
-        }
+        // Keep raw prices for the next reverse scan. The forward prefix
+        // and reverse suffix must both use the batch block's last price.
+        let base = s.base;
+        let row = close.map(|x| {
+            let d = x - base;
+            (x, d, d * d)
+        });
+        let dev = s.block.update(period, row, |(x, sum, squares), (_, a, b)| {
+            if rollover {
+                let d = x - base;
+                (x, a + d, b + d * d)
+            } else {
+                (x, sum + a, squares + b)
+            }
+        }).map(|(_, sum, squares)| {
+            let n = period as f64;
+            ((squares - sum * sum / n) / n).max(0.).sqrt()
+        });
         let Some(dev) = dev else {
             s.up = Average::new(s.period);
             s.down = Average::new(s.period);

@@ -13,7 +13,7 @@ execFileSync('wasm-bindgen', [
   '--remove-name-section', '--no-typescript', '--omit-default-module-path', binary,
 ], { stdio: 'inherit' })
 
-const camel = key => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
+const camel = key => key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())
 const fields = text => text ? text.split(',').map(camel) : []
 function shape(keys, type) {
   if (keys.length === 1) return type

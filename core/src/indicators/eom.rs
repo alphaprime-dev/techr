@@ -82,7 +82,7 @@ fn movement(
 
 #[derive(Clone, Default)]
 struct Average {
-    window: Vec<f64>,
+    window: crate::indicators::history::History<f64>,
     sum: f64,
     run: usize,
     last_nonzero: usize,
@@ -98,17 +98,18 @@ impl Average {
         }
         let slot = self.end % period;
         self.end += 1;
-        if self.window.len() < period {
-            self.window.push(0.);
-        }
-        let old = std::mem::take(&mut self.window[slot]);
+        let old = if self.window.len() == period {
+            self.window.pop_front().unwrap()
+        } else {
+            Default::default()
+        };
         self.sum = crate::utils::remaining_sum(
             self.sum,
             old,
             self.last_nonzero <= self.end.saturating_sub(period),
-            || self.window.iter().copied(),
+            || self.window.remaining(slot).copied(),
         );
-        self.window[slot] = value.unwrap_or(0.);
+        self.window.push_back(value.unwrap_or(0.));
         let previous = std::mem::replace(&mut self.previous, value);
         let Some(value) = value else {
             self.run = 0;

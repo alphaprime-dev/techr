@@ -37,6 +37,12 @@ impl<T> Index<usize> for History<T> {
 }
 
 impl<T: Copy> History<T> {
+    // Preserve physical ring order when rebuilding a cancelled rolling sum.
+    pub fn remaining(&self, slot: usize) -> impl Iterator<Item = &T> {
+        let split = self.len() - slot;
+        self.range(split..self.len()).chain(self.range(0..split))
+    }
+
     pub fn lag(&mut self, value: T, period: usize) -> Option<T> {
         if period == 0 {
             return None;

@@ -14,7 +14,7 @@ pub mod stream {
     #[derive(Clone)]
     pub struct Cmf {
         period: usize,
-        window: Vec<(f64, f64)>,
+        window: crate::indicators::history::History<(f64, f64)>,
         flow: f64,
         volume: f64,
         count: usize,
@@ -34,7 +34,7 @@ pub mod stream {
         pub fn new(period: usize) -> Self {
             Self {
                 period,
-                window: Vec::new(),
+                window: Default::default(),
                 flow: 0.,
                 volume: 0.,
                 count: 0,
@@ -86,20 +86,22 @@ pub mod stream {
             }
             let slot = self.count % self.period;
             self.count += 1;
-            if self.window.len() < self.period {
-                self.window.push((0., 0.));
-            }
-            let (old_flow, old_volume) = std::mem::take(&mut self.window[slot]);
+            let (old_flow, old_volume) = if self.window.len() == self.period {
+                self.window.pop_front().unwrap()
+            } else {
+                Default::default()
+            };
             let empty = self.last_nonzero <= self.count.saturating_sub(self.period);
             self.flow = crate::utils::remaining_sum(self.flow, old_flow, empty, || {
-                self.window.iter().map(|v| v.0)
+                self.window.remaining(slot).map(|v| v.0)
             });
             self.volume = crate::utils::remaining_sum(self.volume, old_volume, empty, || {
-                self.window.iter().map(|v| v.1)
+                self.window.remaining(slot).map(|v| v.1)
             });
             let (Some(high), Some(low), Some(close), Some(volume)) =
                 (high, low, close, volume.filter(|v| v.is_finite()))
             else {
+                self.window.push_back((0., 0.));
                 self.run = 0;
                 return None;
             };
@@ -108,7 +110,7 @@ pub mod stream {
             } else {
                 (super::calc_clv(high, low, close) * volume, volume)
             };
-            self.window[slot] = (flow, volume);
+            self.window.push_back((flow, volume));
             self.flow += flow;
             self.volume += volume;
             if volume != 0. {
